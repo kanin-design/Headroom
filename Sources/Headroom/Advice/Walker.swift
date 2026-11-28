@@ -148,8 +148,11 @@ enum Walker {
             var found: [String] = []
             while let folder = next() {
                 found.removeAll(keepingCapacity: true)
-                let look = read(folder.path, &list, buffer, size, &found)
-                finished(look, found, of: folder.root)
+                var look = read(folder.path, root: folder.root, &list, buffer, size, &found)
+                let cut = !look.complete
+                look.complete = true
+                if cut { found.removeAll(keepingCapacity: true) }
+                finished(look, found, cut: cut, of: folder.root)
             }
         }
 
@@ -162,9 +165,17 @@ enum Walker {
             return folder
         }
 
-        private func finished(_ look: Look, _ found: [String], of root: Int) {
+        /// Whether a look has all it may read, counting what a thread has seen in the folder it's in the middle of.
+        private func isOver(_ root: Int, with seen: Int) -> Bool {
+            condition.lock()
+            defer { condition.unlock() }
+            return stopped[root] || totals[root].seen + seen >= limit
+        }
+
+        private func finished(_ look: Look, _ found: [String], cut: Bool, of root: Int) {
             condition.lock()
             totals[root].add(look)
+            if cut { totals[root].complete = false }
             if stopped[root] {
                 if !found.isEmpty { totals[root].complete = false }
             } else if totals[root].seen < limit {
@@ -181,12 +192,21 @@ enum Walker {
             condition.unlock()
         }
 
-        private func read(_ folder: String, _ list: inout attrlist, _ buffer: UnsafeMutableRawPointer, _ size: Int, _ found: inout [String]) -> Look {
+        private func read(
+            _ folder: String, root: Int, _ list: inout attrlist, _ buffer: UnsafeMutableRawPointer, _ size: Int, _ found: inout [String]
+        ) -> Look {
             var look = Look()
             let fd = open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             guard fd >= 0 else { return look }
             defer { close(fd) }
+            var batches = 0
             while true {
+                // A folder of tens of thousands of files is left as soon as the look has all it may read.
+                batches += 1
+                if batches > 1, isOver(root, with: look.seen) {
+                    look.complete = false
+                    break
+                }
                 let count = getattrlistbulk(fd, &list, buffer, size, optionNoFollow)
                 if count <= 0 { break }
                 var entry = UnsafeRawPointer(buffer)
