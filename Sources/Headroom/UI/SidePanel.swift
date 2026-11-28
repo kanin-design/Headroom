@@ -38,6 +38,61 @@ struct SidePanel: View {
 
 // MARK: Shared pieces
 
+extension AppModel {
+    /// Whether the fold of this name in a panel is open, kept here so it stays open while the panel is off screen.
+    func fold(_ name: String) -> Binding<Bool> {
+        Binding(
+            get: { self.openFolds.contains(name) },
+            set: { open in
+                if open { self.openFolds.insert(name) } else { self.openFolds.remove(name) }
+            })
+    }
+
+    /// What a search lights on the ring while no row of it is pointed at: the first of what it found.
+    var searchLit: [UInt32] { Array(searchResults.prefix(400)) }
+}
+
+extension View {
+    /// Keeps a panel's list where it was scrolled to while the panel is off screen: switching mode, view or a search and
+    /// back finds it as it was.
+    func keepsItsPlace(_ panel: String, in model: AppModel) -> some View {
+        modifier(KeepsItsPlace(model: model, panel: panel))
+    }
+}
+
+private struct KeepsItsPlace: ViewModifier {
+    let model: AppModel
+    let panel: String
+    @State private var position: ScrollPosition
+
+    init(model: AppModel, panel: String) {
+        self.model = model
+        self.panel = panel
+        _position = State(initialValue: ScrollPosition(y: model.panelScroll[panel] ?? 0))
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: CGFloat.self) {
+                $0.contentOffset.y + $0.contentInsets.top
+            } action: { _, y in
+                model.panelScroll[panel] = y
+            }
+    }
+}
+
+extension KeptLine {
+    /// The most kept things a fold lists before saying how many more.
+    static let most = 80
+
+    /// The line under a fold of kept things cut short, under their names.
+    static func more(_ count: Int) -> some View {
+        MoreLine(text: UIText.Inspector.more(count))
+            .padding(.leading, Kit.rowInset + Kit.markSlot)
+    }
+}
+
 struct PanelTitle: View {
     let title: String
     var subtitle: String? = nil
@@ -51,14 +106,14 @@ struct PanelTitle: View {
                 .foregroundStyle(Kit.Text.primary)
                 .lineLimit(2)
                 .truncationMode(.middle)
-                .clickToCopy(copyTitle, help: "Click to copy the name")
+                .clickToCopy(copyTitle, help: UIText.Shared.clickToCopyName)
             if let subtitle {
                 Text(subtitle)
                     .font(Kit.Font.detail)
                     .foregroundStyle(Kit.Text.tertiary)
                     .lineLimit(2)
                     .truncationMode(.middle)
-                    .clickToCopy(copySubtitle, help: "Click to copy the path")
+                    .clickToCopy(copySubtitle, help: UIText.Inspector.clickToCopyPath)
             }
         }
     }
@@ -75,7 +130,8 @@ struct DeleteMenu: View {
         Menu {
             ThingMenuItems(actions: model.deleteActions(for: NamedThing(node)))
         } label: {
-            Label(planned ? "Selected" : "Delete", systemImage: planned ? "checkmark.circle.fill" : "trash")
+            Label(
+                planned ? UIText.Inspector.deleteSelected : UIText.Shared.delete, systemImage: planned ? "checkmark.circle.fill" : "trash")
         }
         .menuStyle(.button)
         .buttonStyle(.glass)
@@ -94,11 +150,11 @@ private struct ChangesWindow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Kit.Space.medium) {
-            picker(windows, name: "Changed in")
+            picker(windows, name: UIText.Inspector.Changes.changedIn)
             HStack(spacing: Kit.Space.regular) {
-                PickerLabel(text: "Untouched")
+                PickerLabel(text: UIText.Inspector.untouched)
                     .padding(.leading, Kit.rowInset)
-                picker(ChangeWindow.untouchedWindows, name: "Untouched for")
+                picker(ChangeWindow.untouchedWindows, name: UIText.Inspector.untouchedFor)
             }
             scale
                 .padding(.leading, Kit.rowInset)
@@ -130,13 +186,13 @@ private struct ChangesWindow: View {
             return Gradient.Stop(color: colour(share), location: at)
         }
         return HStack(spacing: 6) {
-            Text("0%")
+            Text(UIText.Inspector.Changes.scaleLow)
             LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing)
                 .frame(width: 112, height: 6)
                 .clipShape(Capsule())
                 // The ring's colours give off light, and so does their scale.
                 .shadow(color: colour(0.8).opacity(0.4), radius: 3)
-            Text("100%")
+            Text(UIText.Inspector.Changes.scaleHigh)
         }
         .font(Kit.Font.caption.weight(.medium).monospacedDigit())
         .foregroundStyle(Kit.Text.tertiary)
@@ -153,8 +209,8 @@ private struct SearchPanel: View {
     /// How many, and where: in the folder in view, or on the map when small files are listed under it too.
     private static func title(_ model: AppModel) -> String {
         let count = model.searchResults.count.formatted()
-        if let folder = model.searchFolderName { return "\(count) in \(folder)" }
-        return "\(count) \(model.searchesSmallFiles ? "on the map" : "found")"
+        if let folder = model.searchFolderName { return UIText.Inspector.Search.inFolder(count, folder) }
+        return model.searchesSmallFiles ? UIText.Inspector.Search.onTheMap(count) : UIText.Inspector.Search.found(count)
     }
 
     var body: some View {
@@ -164,7 +220,7 @@ private struct SearchPanel: View {
                     // Like the list on the Map, it says when there's more than it shows.
                     PanelTitle(
                         title: Self.title(model),
-                        subtitle: model.searchResults.count > 120 ? "Top 120 shown" : nil
+                        subtitle: model.searchResults.count > 120 ? UIText.Inspector.Search.top120Shown : nil
                     )
                     .padding(.horizontal, Kit.rowInset)
                     // The biggest, in the order chosen.
@@ -184,7 +240,8 @@ private struct SearchPanel: View {
                                 details: folder.map { ListNames.folderForms($0) } ?? [], trailing: formatBytes(tree.totals[Int(node)]),
                                 markWidth: ListDot.size, share: (Double(tree.totals[Int(node)]) / biggest, colour),
                                 onHover: { inside in
-                                    if inside { model.highlight(node: node) } else { model.highlight(nodes: Array(model.searchResults.prefix(400))) }
+                                    // Off the row, what was found lights again, unless the next row has lit already.
+                                    if inside { model.light(pointingAt: node) } else { model.letGo(of: [node], lighting: model.searchLit) }
                                 },
                                 onTap: { open(node) }
                             ) {
@@ -216,12 +273,14 @@ private struct SmallFilesFound: View {
         let found = model.smallFound
         // None found says so under the heading, so it has no count.
         let trailing = model.smallFilesGap == nil ? found.flatMap { $0.count == 0 ? nil : Self.counted($0) } : nil
-        PanelSection(title: "Small Files", trailing: trailing, help: "Files under 1 MiB, too small to be on the map") {
+        PanelSection(title: UIText.Inspector.Search.smallFiles, trailing: trailing, help: UIText.Inspector.Search.smallFilesHelp) {
             switch model.smallFilesGap {
             case .onDrive:
-                EmptyNote(title: "Only on the Mac", detail: "Small files on the drive aren't searched")
+                EmptyNote(title: UIText.Inspector.Search.onlyOnTheMac, detail: UIText.Inspector.Search.smallFilesNotSearched)
             case .notRead:
-                EmptyNote(title: model.isScanning ? "Waiting for the scan" : "Not read yet", detail: model.isScanning ? nil : "Scan Again reads them")
+                EmptyNote(
+                    title: model.isScanning ? UIText.Shared.waitingForScan : UIText.Inspector.Search.notReadYet,
+                    detail: model.isScanning ? nil : UIText.Inspector.Search.scanAgainReadsThem)
             case nil:
                 if let found { rows(found) }
             }
@@ -230,7 +289,7 @@ private struct SmallFilesFound: View {
 
     @ViewBuilder
     private func rows(_ found: SmallFileResults) -> some View {
-        if found.count == 0 { EmptyNote(title: "None found") }
+        if found.count == 0 { EmptyNote(title: UIText.Inspector.Search.noneFound) }
         // The biggest, in the order chosen.
         let files =
             model.sortBy == .name
@@ -249,10 +308,11 @@ private struct SmallFilesFound: View {
                     trailing: formatBytes(file.bytes),
                     markWidth: ListDot.size, share: (Double(file.bytes) / biggest, colour),
                     onHover: { inside in
+                        // Files in one folder light the same piece, so each row is known by its file.
                         if inside {
-                            model.highlight(node: file.onScreen)
+                            model.light(pointingAt: file.onScreen, for: file)
                         } else {
-                            model.highlight(nodes: Array(model.searchResults.prefix(400)))
+                            model.letGo(of: file, lighting: model.searchLit)
                         }
                     },
                     onTap: { model.openFromList(file.onScreen) }
@@ -260,15 +320,17 @@ private struct SmallFilesFound: View {
                     ListDot(colour: colour)
                 }
                 .contextMenu {
-                    Button("Open") { model.open(file) }
-                    Button("Show in Finder") { model.reveal(file) }
-                    Button("Copy Path") { model.copyPath(of: file) }
+                    Button(UIText.Shared.open) { model.open(file) }
+                    Button(UIText.Shared.showInFinder) { model.reveal(file) }
+                    Button(UIText.Shared.copyPath) { model.copyPath(of: file) }
                 }
             }
         }
     }
 
     private static func counted(_ found: SmallFileResults) -> String {
-        found.count > SmallFiles.shown ? "\(found.count.formatted()) found · top \(SmallFiles.shown)" : "\(found.count.formatted()) found"
+        found.count > SmallFiles.shown
+            ? UIText.Inspector.Search.smallFilesFound(found.count.formatted(), top: SmallFiles.shown)
+            : UIText.Inspector.Search.smallFilesFound(found.count.formatted())
     }
 }

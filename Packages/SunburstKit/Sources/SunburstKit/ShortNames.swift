@@ -152,7 +152,7 @@ public struct ShortNames: Sendable {
             let word = t[firstWord].text
             if list.count > 1, word.count >= 7, let last = list.last {
                 let headText = t[0..<head].map(\.text).joined()
-                if last.hasPrefix(headText + "…") {
+                if last.hasPrefix(headText + SunburstText.Names.ellipsis) {
                     add(t[0..<firstWord].map(\.text).joined() + String(word.prefix(word.count >= 10 ? 5 : 4)) + last.dropFirst(headText.count))
                 }
             }
@@ -175,7 +175,7 @@ public struct ShortNames: Sendable {
             if k < kept.count - 1 {
                 while let last = piece.last, last.unicodeScalars.allSatisfy(cuttable.contains) { piece.removeLast() }
             }
-            out += (k > 0 ? "…" : "") + piece
+            out += (k > 0 ? SunburstText.Names.ellipsis : "") + piece
         }
         return out
     }

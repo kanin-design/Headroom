@@ -110,12 +110,18 @@ private struct Breadcrumbs: View {
                 // With no steps of its own, the way on starts where the first step would, so nothing shifts.
                 HStack(spacing: 4) {
                     if !here.steps.isEmpty {
+                        // Where you are keeps its own width, so it never changes as the pointer moves; only if it doesn't fit
+                        // even alone is its name cut short.
                         CrumbChain(model: model, steps: here.steps, foldedAt: here.folded ? here.at : nil).equatable()
+                            .fixedSize(horizontal: here.width <= room, vertical: false)
                     }
                     trailView(trail.nodes, folded: trail.folded, last: trail.last)
                 }
-                .fixedSize()
+                // Laid out in its room, not at its own size: the folding above is worked out from the names' widths, and
+                // where the way on still comes out longer than the room left, its names are cut short in the middle and
+                // what's left is clipped, so the path never runs under the drive's selector beside it.
                 .frame(width: room, height: geometry.size.height, alignment: .leading)
+                .clipped()
             }
         }
     }
@@ -207,7 +213,7 @@ private struct Breadcrumbs: View {
     }
 
     fileprivate static func ellipsis(_ opacity: Double) -> some View {
-        Text("…").font(Kit.Font.name).foregroundStyle(.white.opacity(opacity))
+        Text(UIText.Shared.leftOutFolders).font(Kit.Font.name).foregroundStyle(.white.opacity(opacity))
     }
 
     /// The folders between where you are and what's pointed at, and it, top down.
@@ -225,7 +231,7 @@ private struct Breadcrumbs: View {
     /// disks, the Mac's half alone is named by its disk, as the selector names it.
     private func aheadName(_ node: UInt32) -> String {
         if let hover = model.hoverShown, hover.node == node, hover.titles.count > 1 { return hover.titles[1] }
-        if let pair = model.pair, pair.tree === model.tree, node == pair.macSide { return model.volume?.shownName ?? "This Mac" }
+        if let pair = model.pair, pair.tree === model.tree, node == pair.macSide { return model.volume?.shownName ?? UIText.Shared.thisMac }
         return model.displayName(node)
     }
 
@@ -296,9 +302,9 @@ private struct CrumbChain: View, Equatable {
         if case .node(let node) = step.go {
             button
                 .named(NamedThing(node), in: model)
-                .help(here ? "Click to copy the name" : "⌘-click to copy the name")
+                .help(here ? UIText.Shared.clickToCopyName : UIText.PathBar.commandClickToCopyName)
         } else {
-            button.help(here ? "Click to copy the name" : "")
+            button.help(here ? UIText.Shared.clickToCopyName : "")
         }
     }
 

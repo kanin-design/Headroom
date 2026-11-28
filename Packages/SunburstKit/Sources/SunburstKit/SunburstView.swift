@@ -84,9 +84,9 @@ public final class SunburstView: NSView {
     // MARK: VoiceOver
 
     /// What VoiceOver calls the view, and the whole of what it shows.
-    public var accessibilityKind = "chart"
+    public var accessibilityKind = SunburstText.Accessibility.kind
     /// What VoiceOver calls the chart as a whole.
-    public var accessibilityName: () -> String = { "Chart" }
+    public var accessibilityName: () -> String = { SunburstText.Accessibility.chart }
     /// What the pieces of the first ring are now, by a key that changes when they do, and where the ring is in the view.
     /// Nil while there's nothing to describe.
     public var accessibilityPicture: () -> (key: String, center: CGPoint, radius: CGFloat)? = { nil }

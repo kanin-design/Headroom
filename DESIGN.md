@@ -369,7 +369,8 @@ opening it.
 5. **Free Up and Changes want the whole disk.** Opening either one during that first scan puts it back to full
    power. Moving things to the Trash waits for the scan, because the numbers aren't final yet.
 6. **With a saved scan,** the map is there at once, and the refresh stays in the background and only reads what has
-   changed since. ⌘R means you asked, so that reads everything at full power.
+   changed since. When it ends, the map glides to the new numbers. ⌘R means you asked, so that reads everything at full
+   power.
 
 Two details keep it honest while it runs:
 
@@ -521,7 +522,8 @@ The middle answers one thing at a glance: how much, of what. It's a number, a na
 icon. Nothing in it moves when what it says changes, or as the pointer does.
 
 Everything is measured in `u`, the side of the square the middle is drawn in: 0.86 of the hole across, where the hole
-is 0.34 of the ring's radius (`CentreGrid` in `MapLabels.swift`). In a 1400 × 900 window `u` is about 176 points.
+is 0.34 of the ring's radius (`CentreGrid` in `MapLabels.swift`). In a 1440 × 900 window `u` is about 222 points with the
+inspector closed and about 210 with it open.
 Positions are of each part's middle, from the ring's middle, downward positive.
 
 **Places**
@@ -531,14 +533,15 @@ Positions are of each part's middle, from the ring's middle, downward positive.
 | Icon | centred at −0.31 u | Fixed: the same place in every state, whatever the name below it |
 | Name | a room from −0.249 u to −0.100 u (0.149 u high), text at its foot | One line sits right on the number; a second line grows upward toward the icon |
 | Number | its digits centred at 0, frame 0.28 u high | The digits' capitals reach ±0.082 u |
-| Under the number | from +0.103 u down, 0.2 u of room, text at its top | Lines 0.015 u apart |
+| Under the number | from +0.103 u down, 0.2 u of room, text at its top, 0.95 u wide | Lines 0.015 u apart |
 
 The name's foot and the first line's capitals are each 0.035 u (about 7 points) from the digits: the name, the number
 and the line under it read as one group. Everything is inside the hole; where the icon is, the hole is still 0.95 u
 wide.
 
 **Sizes.** Three text sizes a step of ×1.2 apart, all far below the number, so there are two levels: the number, and
-what's said about it.
+what's said about it. Nothing is made smaller to fit: the name follows *The name, when it doesn't fit*, below, and a line
+under the number that's too long is cut once, in the middle.
 
 | Text | Size | Weight | Colour |
 |---|---|---|---|
@@ -564,7 +567,9 @@ what's said about it.
 **The name, when it doesn't fit.** The name is always the real name. In order, the first that fits is used: the whole
 name on one line; the whole name on two lines at 0.062 u within 0.78 u, if it's 48 characters or fewer; then the name
 cut with "…" where its neighbours say the same (see *Names*), each on one line and then on two; last, the
-shortest cut form, cut once more in the middle. Nothing is ever written that isn't in the name, in its order.
+shortest cut form, cut once more in the middle. Nothing is ever written that isn't in the name, in its order. It's the
+same in every state with a name: what's pointed at, the folder you're in, and the folder both disks are of, whose cut
+forms come from its neighbours in the folder it's in. A form fits when it's laid out on no more lines than it's allowed.
 
 **Icons.** The drive for the disk; a house for your home folder; symbols for Desktop, Documents, Downloads, Movies,
 Music, Pictures, Library, Public (in your home folder) and Applications; a folder; the Trash; a gear for macOS's own
@@ -593,6 +598,8 @@ times the symbol's size, read off the main thread with a plain app symbol until 
 | 2026-11-23 | The grid above: the name sits on the number, three text sizes | The parts had no fixed grid: seven sizes, a floating name, an icon pushed up by two-line names |
 | 2026-11-23 | At rest, no icon and no disk name: the free space alone, as decided before | The disk's name was in four places at once; the disk selector is its home (the owner's review of every element) |
 | 2026-11-23 | Both disks at the top of the disk: no disk name either | The same rule as the line above, found in the recheck: the name was in the title, the selector and the middle |
+| 2026-11-26 | A fix, not a change: nothing shrinks to fit. The name follows *The name, when it doesn't fit* in every state that has one; the lines under the number keep their sizes; the unit is white at 0.55 and the name at rest 0.92 | Found in a review of the layout code. Names still shrank to 0.7 of their size and lines to 0.8, the 2026-11-06 way, though the grid of 2026-11-23 has three sizes and no others; the folder you're in was cut by letters; a name of 48 characters or fewer that needed three lines lost its end; the unit was in the number's colour at 0.62 |
+| 2026-11-26 | Proposal: the lines under the number 0.95 u wide, not 0.86 u | Claude's. Without shrinking, lines the app writes would be cut: "Last commit 2 weeks ago" is 0.87 u, "free space in the last 24 hours" 0.89 u. Where the lines are, the hole is at least 1.05 u wide |
 
 ### The path bar
 
@@ -659,6 +666,69 @@ far it's got ("Scanning… 1,204,331 files") instead of what's free.
 | 2026-11-23 | The subtitle only for status | Free space was in four places and the disk's name in four; inside a folder the subtitle was cut short |
 | 2026-11-23 | The title not shown; the scan's progress on the disk selector | "Hide on screen it is already down left, no point." The progress had nowhere else to go; putting it on the selector was Claude's proposal |
 
+### The toolbar
+
+macOS's own, with no background of its own over the map and no title (above). It can't be rearranged.
+
+| Where | What |
+|---|---|
+| At the start | Back and Forward, one group |
+| In the middle of the map | View (Map, Changes, Copies), then Mode (Free Up, Backup): two switches, 16 points apart |
+| At the end of the map | Sort By and Scan Again, one group |
+| Over the inspector | Show or Hide Inspector, then Search |
+
+- **What changes with the mode**: in Backup, Copies is called Backed Up. The View switch keeps one size in both modes:
+  its three segments are each as wide as "Backed Up", so switching modes never moves the Mode switch.
+- **The room between the switches** is the app's own: both switches are one toolbar item, 16 points apart in it, each
+  with its own glass round it as the toolbar draws round an item. The toolbar spaces separate items as it sees fit.
+- **At the narrowest window** nothing goes into the overflow menu, and the switches stay over the middle of the map
+  (within 9 points: at its narrowest the inspector is a little narrower than its button and search field, which reach
+  over the map). The window is at least 860 points wide; with the inspector open, the map is at least 800 and the
+  inspector at least 340, so the window is at least 1140 (or the screen's width, on a narrower screen), and opening the
+  inspector in a narrower window widens it.
+- **Checked** by ScriptRunner's `toolbar` step: each item, the switches' sizes, the room between them, how far they sit
+  off the map's middle, and the search field.
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-11-22 | Two fixed spaces between the switches | One left about 10 points, and the two capsules nearly touched |
+| 2026-11-26 | A fix: the View switch's segments all as wide as "Backed Up", so it's one size in both modes | It changed width with the mode, by about 44 points against a 16-point gap. From the layout review the owner asked to have fixed ("Fix everything that is broken"); one word for both modes would also do it, and is the owner's call |
+| 2026-11-26 | A fix: at least 1140 points wide with the inspector open | At 860 the Mode switch, Sort By and Scan Again went into the overflow menu, and the map was 340 to 520 points wide, too narrow for Backup's row along its bottom |
+| 2026-11-26 | A fix: both switches in one toolbar item, 16 points apart, each with its own glass | Two fixed spaces made 16 points, but in a window that opened at its saved size the toolbar packed its items 6 points tighter (10), and kept it so through resizes; with a clear item between, 44 against 38. Inside one item the toolbar can't change it |
+
+### The rings
+
+The rings are the folder tree as it is on the disk: each ring is one level, and every folder drawn has a piece of its
+own. A folder that's nearly all one subfolder is followed by that subfolder at almost the same angle on the next ring,
+which is worth seeing. Pointing at a piece names that folder, and clicking it opens that folder. Only the band around the
+disk (Your files, Apps, System, Hidden, Free) gathers things that aren't one folder (*Starts where the answer is*).
+
+**View › Compact Folders** draws a folder that's at least 95% one subfolder as one piece with it, "Media › TV",
+and goes on while each folder is 95% the next; with folders in between it's "LLM › … › 78". The next ring shows what's
+in the last folder, with what's left of the folders before it, so the sizes still add up. Clicking it opens that piece,
+and Up from it goes to the folder it's in. The band is never collapsed, nor both disks in Backup, which are compared
+folder by folder. Off by default, and kept like Sort By. Turning it on or off glides. The share is one value in the code
+(`FolderChains.share`).
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-11-27 | Every folder is a piece of its own, on its own ring | The owner: "The real rule should be that disk view is an accurate representation of the folder structure it represents." Since the first build, a folder at least 88% one subfolder had been drawn as one piece with it ("Media › TV"), the subfolder's contents on the next ring, and a click opened the subfolder. The owner hadn't asked for it: "a weird rule that I didnt make" |
+| 2026-11-27 | The band around the disk stays | The owner: "for the first ring its fine, because they are all "links" to things that might as well be roots" |
+| 2026-11-28 | Compact Folders, a choice in View, at 95%; off by default | The owner: "if a folder takes up 95% of space or more, it is obviously there we want to look. However, the "honest" view also has a lot of value. Therefore, it should be a toggle in menu"; "not 88% as before, that was random, try 95% as a start"; "this does not belong in the code for the sunburst itself, but in the underlying data model". It's worked out in the map the ring draws from, so SunburstKit stays free of it |
+| 2026-11-28 | Proposal: the name Compact Folders; "› … ›" for folders in between; both disks in Backup never collapsed | Claude's, the name from a menu review: "compact folders" is what VS Code and IntelliJ call drawing a chain of folders as one, and on the Mac "collapse" closes a disclosure triangle. "LLM › 78" hid three folders. The two halves of both disks are compared folder by folder |
+
+### Where the ring sits
+
+In the middle of the map's part of the window, 8 points below the toolbar however tall the toolbar is (with no toolbar
+shown it moves up into the room), and above the row along the bottom. At each side there's room for the names around
+it: 40 points up to a 700-point map, growing by half of each point after that to 100 at 820 (the names at the sides need
+more than 100), then more slowly to 168 at 1040 and wider. It never grows faster than half the map does, so the ring
+never gets smaller as the window gets wider, and never jumps as the inspector slides or its edge is dragged.
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-11-26 | A fix: the room at the sides grows smoothly; the ring sits under the toolbar as it is | The room changed in steps at map widths of 820, 900 and 1040, so the ring jumped by up to 90 points and got bigger as the window narrowed; with the toolbar hidden it stayed 60 points down |
+
 ### Switching between Free Up and Backup
 
 The switch is macOS's own segmented control in the toolbar. Everything it changes moves together, starting at the click:
@@ -668,22 +738,26 @@ The switch is macOS's own segmented control in the toolbar. Everything it change
   the one it sits on, as rings do when you go into a folder, and settles about 0.4 s later. Going back is the same. Nothing
   carries over, not even a folder that's in both pictures. It's `RingTransition.replace`: one critically damped spring
   (stiffness 80), with the old pieces done by 0.3 of it and the new ones moving in the rest.
-- **The same for every other change to a different picture**: a new map after a scan, and, in Backup, both disks for
-  another folder. After a scan in Backup, both disks are made along with the new map, so the ring changes once, never to
-  the map and then to both disks.
+- **The same for every other change to a different picture**: in Backup, both disks for another folder.
+- **A new map of the same disk glides**: when a scan ends (the refresh when Headroom comes back to the front, the one
+  after a clean or a move, Scan Again), each piece moves to its new size where it is, as after a clean. In Backup, both
+  disks of the same folder do the same. After a scan in Backup, both disks are made along with the new map, so the ring
+  changes once, never to the map and then to both disks. It's `RingTransition.settle`.
 - **The middle and the inspector** change in the same frame as the ring starts.
 - **Both disks are ready before the click**: in Free Up they're made in the background a second after the map or the
   folder stops changing, and kept when Backup goes off screen. That holds about 70 MB while in Free Up, let go as soon as
   macOS says memory is short. Only with the drive unplugged, when its half is what was read there last; with it plugged
   in, the drive is read when Backup is chosen, as before, and the ring changes when that's done.
 - **Never**: a pause before the ring moves; the number in the middle changing before the ring; the old picture and the
-  new one on screen at once, one fading out while the other grows.
+  new one on screen at once, one fading out while the other grows; the ring drawn again from the middle because the
+  disk on screen was read again.
 
 | Date | Decision | Why |
 |---|---|---|
 | 2026-11-23 | The map folds into its half; both disks made ahead | "When switching from free up to backup there is a huge lag/delay"; "It should be a smooth toggle animation". The ring waited 0.4 s, the middle changed first, and the ring broke apart and was drawn again |
 | 2026-11-26 | The old picture goes, then the new one grows out of the middle; also for a new map after a scan. Replaces the fold | "the transition is weird, it kind of starts drawing in a weird way. And kind of just "fades out" the old view. The correct way is to remove old view first, then draw the new disk like we do when we go into a directory" |
 | 2026-11-26 | Proposal: the same for both disks of another folder in Backup | Claude's: it's the same kind of change, a different picture, and it went through the same fold |
+| 2026-11-28 | A new map of the same disk glides to its new sizes, as after a clean, and isn't drawn again from the middle. Replaces "also for a new map after a scan" | "Sometimes when I re-focus the app it redraws the disk... It doesnt really make sense"; "the full redraw is stupid". A refresh that changed a few hundred MB played the opening animation |
 
 ### Names
 
@@ -694,15 +768,15 @@ On the ring and in lists, a name that doesn't fit is handled the same way.
   12.5 points semibold with the size under it at 11 points, digits of equal width; free space 14 and 13. From the second
   ring out a name runs along its piece, clockwise, turned in the bottom third so it's never upside down, at 11 and 9.5.
 - **At the sides**: the name at 12 points medium (white at 0.88) and its size at 11 regular (white at 0.5), rows 35
-  points apart, the column 34 points out from the ring. Sizes only: no percentages. What can't be read ("Hidden") is
+  points apart, the column 34 points out from the ring. Never made smaller. Sizes only: no percentages. What can't be read ("Hidden") is
   named here, so the sizes add up.
 - **A name that doesn't fit** is the real name cut with "…" (`ShortNames`): it keeps its start, the part that tells it
   apart from its neighbours, and its extension, and leaves out what its neighbours share or the folders around it
   already say. For `Northwater Mysteries (2021) - S01E03 - 1080p WEB-DL.mkv` among its season: `Northwater…S01E03 - 1080p
   WEB-DL.mkv`, then `Northwater…S01E03…mkv`, then `North…S01E03…mkv`. It's cut only between words, never inside a pair of brackets, and never around a number alone
   (`IMG_4821.HEIC`, and `Harbour Lights (2020)` beside `Harbour Lights Reunion (2022)`, stay whole). Neighbours are written alike: as far cut as the one with
-  least room needs. A name at the side uses the longest form that fits its column; if none does, the whole name is cut
-  once, in the middle. **Never** cut twice, never rewritten, never reordered.
+  least room needs. A name at the side uses the longest form that fits its column at 12 points; if none does, the whole
+  name is cut once, in the middle. While the ring moves it keeps its form and its room until it's placed again. **Never** cut twice, never rewritten, never reordered.
 - **In lists** (the inspector's rows of files): the same forms, worked out among the list's own rows, so ten episodes of
   one show listed together read `Lantern…S01E02…mkv`, `Lantern…S01E05…mkv`, not ten copies of the same cut. A folder's
   path in a list is cut only between folders, the ones nearest the top first: `~/…/Lanterns (2025)/Season 01`, never
@@ -717,6 +791,7 @@ On the ring and in lists, a name that doesn't fit is handled the same way.
 | 2026-11-23 | Folder paths in lists cut between folders | Found in the recheck: the same flaw in the line under each name, cut inside a bracket and a word |
 | 2026-11-23 | A fix, not a change: names at the side are measured in the font they're drawn in (12 points, medium) | They were measured in the inside names' font, so a cut form that fit was turned down and the whole name was cut in the middle, losing the episode number |
 | 2026-11-24 | A fix, not a change: every list uses the cut forms (a search's finds, the card, Free Up's files and rows, Copies' sets), and a search's finds are cut among the others in their own folder | The owner's screenshot: a search listed ten episodes as `Show (2025) - S0…- 4K DV WEB-DL.mkv`. Among the show's folder and same-named files elsewhere, the only thing all of them shared was the first word, so nothing was cut |
+| 2026-11-26 | A fix, not a change: names at the side keep 12 points, with the longest form that fits at that size; from the second ring out, a name that doesn't fit along its piece isn't written on it | Found in a review of the layout code. A form was taken if 82% of it fit, then drawn smaller to fit, down to 9.6 points, and during a resize cut at any letter; a name on the second to fourth rings could fall back to straight text in the first ring's 12.5 points |
 
 ### Pointing at a piece
 
@@ -792,3 +867,4 @@ how in a comment where it's written.
 |---|---|---|
 | 2026-11-24 | One type scale, four text tints and native segmented pickers for the panel, from `Kit`; one row, one box head, one card | The owner: "Is the gui built as components sharing code, and no slop there?" and "Do a UI pass where you make everything correctly built before we continue." There were 18 sizes and 33 opacities written by hand, and a hand-made picker beside the toolbar's own |
 | 2026-11-24 | The sizes 18, 13, 12, 11 and 10, and the tints 0.92, 0.7, 0.5 and 0.35 (Claude's proposal) | Taken from the values used most, a clear step apart; each text moved at most a point (but About's stand-in for its logo, shown only when the logo can't be read: 24 to 18). 12 and 11 are the names' specced sizes in lists |
+| 2026-11-26 | A fix, not a change: a row's value stands on its name's baseline, and About's version line takes `Kit.Text.secondary`. Proposal: the play mark on a film in the card (a symbol at 26 points on its 64-point glass button) is a Kit value, `Kit.Font.playMark`, beside the type rather than one of its sizes | Found in a review of the layout code: a size sat a point below its name; the version line had the system's own grey, and the play mark was the one size written in a view, which *Never* above rules out |

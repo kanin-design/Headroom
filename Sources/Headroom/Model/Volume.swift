@@ -127,23 +127,27 @@ final class DiskScan: @unchecked Sendable {
 
         let (homeState, homeRule) = walk(home)
         let you = scanner.addNode(
-            parent: 0, display: "Your files", flags: f.anchor | f.directory, rule: homeRule, path: homeInData, ruleState: homeState)
+            parent: 0, display: UIText.RingNames.yourFiles, flags: f.anchor | f.directory, rule: homeRule, path: homeInData, ruleState: homeState)
         scanner.setHome(you)
         tree.home = you
 
         let (appsState, appsRule) = walk("/Applications")
         _ = scanner.addNode(
-            parent: 0, display: "Apps", flags: f.anchor | f.directory, rule: appsRule, kind: .app, path: dataRoot + "/Applications",
+            parent: 0, display: UIText.RingNames.apps, flags: f.anchor | f.directory, rule: appsRule, kind: .app, path: dataRoot + "/Applications",
             ruleState: appsState)
 
-        let system = scanner.addNode(parent: 0, display: "System", flags: f.synthetic | f.directory, kind: .system)
+        let system = scanner.addNode(parent: 0, display: UIText.RingNames.system, flags: f.synthetic | f.directory, kind: .system)
         systemGroup = system
-        _ = scanner.addNode(parent: system, display: "macOS", flags: f.synthetic, bytes: facts.system, rule: rules.macOSRule, kind: .system)
         _ = scanner.addNode(
-            parent: system, display: "Startup and updates", flags: f.synthetic, bytes: facts.preboot + facts.update, rule: rules.updatesRule,
+            parent: system, display: UIText.RingNames.macOS, flags: f.synthetic, bytes: facts.system, rule: rules.macOSRule, kind: .system)
+        _ = scanner.addNode(
+            parent: system, display: UIText.RingNames.startupAndUpdates, flags: f.synthetic, bytes: facts.preboot + facts.update,
+            rule: rules.updatesRule,
             kind: .system)
-        _ = scanner.addNode(parent: system, display: "Memory swap", flags: f.synthetic, bytes: facts.vm, rule: rules.swapRule, kind: .system)
-        _ = scanner.addNode(parent: system, display: "Recovery", flags: f.synthetic, bytes: facts.recovery, rule: rules.recoveryRule, kind: .system)
+        _ = scanner.addNode(
+            parent: system, display: UIText.RingNames.memorySwap, flags: f.synthetic, bytes: facts.vm, rule: rules.swapRule, kind: .system)
+        _ = scanner.addNode(
+            parent: system, display: UIText.RingNames.recovery, flags: f.synthetic, bytes: facts.recovery, rule: rules.recoveryRule, kind: .system)
 
         // Everything else on the Data volume, each scanned from its own root.
         let skip: Set<String> = ["Users", "Applications", "Volumes", "home"]
@@ -152,7 +156,7 @@ final class DiskScan: @unchecked Sendable {
             var isDir: ObjCBool = false
             let path = dataRoot + "/" + name
             guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { continue }
-            if name == "System" {
+            if name == UIText.RingNames.system {
                 // Only the part of /System that lives on this volume.
                 let inner = path + "/Library"
                 let (state, rule) = walk("/System/Library")
@@ -170,16 +174,18 @@ final class DiskScan: @unchecked Sendable {
             _ = scanner.addNode(parent: system, display: user, flags: f.anchor | f.directory, kind: .other, path: dataRoot + "/Users/" + user)
         }
 
-        tree.hidden = scanner.addNode(parent: 0, display: "Hidden", flags: f.synthetic | f.hidden, rule: rules.hiddenRule, kind: .system)
-        tree.free = scanner.addNode(parent: 0, display: "Free", flags: f.synthetic | f.free, bytes: facts.free)
+        tree.hidden = scanner.addNode(
+            parent: 0, display: UIText.RingNames.hidden, flags: f.synthetic | f.hidden, rule: rules.hiddenRule, kind: .system)
+        tree.free = scanner.addNode(parent: 0, display: UIText.RingNames.free, flags: f.synthetic | f.free, bytes: facts.free)
     }
 
     private func planExternalDisk() {
         let f = NodeFlag.self
         _ = scanner.addNode(parent: 0, display: facts.shownName, flags: f.synthetic | f.directory)
-        _ = scanner.addNode(parent: 0, display: "Files", flags: f.anchor | f.directory | f.projects, path: facts.mountPath)
-        tree.hidden = scanner.addNode(parent: 0, display: "Hidden", flags: f.synthetic | f.hidden, rule: rules.hiddenRule, kind: .system)
-        tree.free = scanner.addNode(parent: 0, display: "Free", flags: f.synthetic | f.free, bytes: facts.free)
+        _ = scanner.addNode(parent: 0, display: UIText.RingNames.files, flags: f.anchor | f.directory | f.projects, path: facts.mountPath)
+        tree.hidden = scanner.addNode(
+            parent: 0, display: UIText.RingNames.hidden, flags: f.synthetic | f.hidden, rule: rules.hiddenRule, kind: .system)
+        tree.free = scanner.addNode(parent: 0, display: UIText.RingNames.free, flags: f.synthetic | f.free, bytes: facts.free)
     }
 
     /// Follows the rule table along a path from the volume's root.
@@ -437,7 +443,7 @@ final class DiskScan: @unchecked Sendable {
     func picture() -> DiskTree {
         let copy = tree.picture(upTo: scanner.nodesSoFar)
         reconcile(copy)
-        copy.displayNames[copy.hidden] = "Not scanned yet"
+        copy.displayNames[copy.hidden] = UIText.RingNames.notScannedYet
         copy.finish(totalsReady: true)
         return copy
     }

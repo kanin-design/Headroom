@@ -113,7 +113,7 @@ extension RingLayout {
         var i = 0
         while i < _pieces.count {
             let p = _pieces[i]
-            if !p.isSmaller, !p.role.isSpace, set.contains(p.node) || set.contains(p.tail) {
+            if !p.isSmaller, !p.role.isSpace, set.contains(p.node) {
                 let whole = extent(of: i)
                 full.append(whole)
                 addParents(of: i)
@@ -126,10 +126,8 @@ extension RingLayout {
         var shown = Set<UInt32>()
         for range in full {
             let p = _pieces[range.lowerBound]
-            for start in [p.node, p.tail] {
-                var up = start
-                while shown.insert(up).inserted, up != 0 { up = tree.parent(of: up) }
-            }
+            var up = p.node
+            while shown.insert(up).inserted, up != 0 { up = tree.parent(of: up) }
         }
         for top in set.tops {
             if focus != 0, !tree.isInside(top, focus) { continue }

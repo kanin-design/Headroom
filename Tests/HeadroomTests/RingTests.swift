@@ -179,22 +179,11 @@ final class RingTests: XCTestCase {
             let layout = RingLayout.build(tree: d.tree, focus: focus, colorer: { _ in .zero })
             let pieces = layout.pieces
             XCTAssertGreaterThan(pieces.count, 30)
-            // A chain like only › chain › of › folders is one piece, and every folder in it is found there.
-            func inChain(_ p: Piece, _ node: UInt32) -> Bool {
-                var at = p.tail
-                while true {
-                    if at == node { return true }
-                    if at == p.node || at == 0 { return false }
-                    at = d.tree.nodes[Int(at)].parent
-                }
-            }
+            // Every node is found at its own piece, including each folder of only › chain › of › folders.
             for node in 0..<UInt32(d.tree.count) {
-                let slow = pieces.firstIndex { !$0.isSmaller && inChain($0, node) }
+                let slow = pieces.firstIndex { !$0.isSmaller && $0.node == node }
                 XCTAssertEqual(layout.piece(of: node), slow, "node \(node)")
             }
-            XCTAssertEqual(
-                layout.piece(of: d.node("/Volumes/Fake/only/chain/of")), layout.piece(of: d.node("/Volumes/Fake/only")),
-                "a folder in the middle of a chain")
             for (at, p) in pieces.enumerated() where !p.isSmaller {
                 XCTAssertEqual(layout.smallerPiece(in: at), pieces.firstIndex { $0.isSmaller && Int($0.parent) == at })
             }
@@ -205,11 +194,11 @@ final class RingTests: XCTestCase {
             let holder = try XCTUnwrap(layout.nearestPiece(to: tiny, tree: d.tree))
             XCTAssertTrue(d.tree.isInside(tiny, pieces[holder].node))
         }
-        // A chain drawn as one piece answers for every folder in it.
+        // A folder that's nearly all one folder is drawn as itself, and each folder inside it one ring further out.
         let layout = RingLayout.build(tree: d.tree, focus: d.node("/Volumes/Fake"), colorer: { _ in .zero })
-        let chain = try XCTUnwrap(layout.piece(of: d.node("/Volumes/Fake/only")))
-        XCTAssertEqual(layout.piece(of: d.node("/Volumes/Fake/only/chain/of/folders")), chain)
-        XCTAssertEqual(layout.nearestPiece(to: d.node("/Volumes/Fake/only/chain/of"), tree: d.tree), chain)
+        let only = ["only", "only/chain", "only/chain/of", "only/chain/of/folders"]
+        let rings = try only.map { try XCTUnwrap(layout.piece(of: d.node("/Volumes/Fake/" + $0)), $0) }.map { layout.pieces[$0].ring }
+        XCTAssertEqual(rings, [0, 1, 2, 3])
     }
 
     /// A piece glides from one picture to the next by its key, which is made from the names on the way to it and nothing else.
@@ -238,7 +227,7 @@ final class RingTests: XCTestCase {
         XCTAssertEqual(whole, keys(other, focus: "/Volumes/Fake"))
         XCTAssertEqual(Set(whole.values).count, whole.count, "no two pieces share one")
         XCTAssertGreaterThan(whole.count, 40)
-        // Zoomed in, a piece still has the key it had from further out, also inside a chain.
+        // Zoomed in, a piece still has the key it had from further out, also inside a folder that's nearly all one folder.
         for (path, key) in keys(one, focus: "/Volumes/Fake/a3") { XCTAssertEqual(whole[path], key, path) }
         for (path, key) in keys(one, focus: "/Volumes/Fake/only") { XCTAssertEqual(whole[path], key, path) }
         XCTAssertEqual(

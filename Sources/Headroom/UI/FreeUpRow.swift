@@ -25,9 +25,10 @@ struct ThingRow: View {
             } value: {
                 number(state)
             } line: {
-                line
+                lineUnderName(state)
             } accessory: {
-                if isHovered || isOpen { actions(state) }
+                // Opened, what can be done has a place of its own; otherwise it's laid over the line, under the pointer.
+                if isOpen { actions(state) }
                 if hasContents { chevron }
             } bar: {
                 if let scale, let box {
@@ -35,31 +36,81 @@ struct ThingRow: View {
                         .padding(.top, Kit.Space.hairline)
                 }
             }
+            // A click anywhere on the row ticks it: said so to VoiceOver on the row's head, with what the pointer shows.
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(row.isPlannable ? .isButton : [])
+            .accessibilityAddTraits(state == .all ? .isSelected : [])
+            .accessibilityAction { toggle() }
+            .accessibilityActions { spokenActions }
             if state != .none, let title = row.otherCopiesTitle { otherCopyRow(title, tint) }
             if state != .none, let title = row.alsoTitle { alsoRow(title, tint) }
             extra
             if isOpen { details(tint) }
         }
-        .padding(.horizontal, isLarge ? Kit.rowInset : Kit.Space.regular)
+        .padding(.horizontal, BoxInset.edge(large: isLarge))
         .padding(.vertical, isLarge ? 7 : Kit.Space.medium)
         .card(state.rowFill(tint, isLit: isLit, small: !isLarge), hairline: false, radius: isLarge ? Kit.Radius.card : Kit.Radius.row)
         .contentShape(Rectangle())
         .help(row.detail)
         .onHover { inside in
             isHovered = inside
+            // Going straight from one row to the next, the next one's arrival can come first: leaving puts out only this
+            // row's own light.
             if let box {
-                if inside { model.point(at: box, row: row) } else { model.point(at: nil) }
+                if inside { model.point(at: box, row: row) } else { model.stopPointing(at: row.id) }
             } else if inside {
-                model.highlight(nodes: row.nodes)
+                model.light(row.nodes)
             } else {
-                model.highlight(nodes: [])
+                model.letGo(of: row.nodes)
             }
         }
-        .onTapGesture {
-            if row.isPlannable { Motion.animate(.snappy(duration: 0.18)) { model.toggle(row) } }
-        }
+        .onTapGesture { toggle() }
         .named(thing, in: model)
         .animation(.easeOut(duration: 0.14), value: isLit)
+    }
+
+    private func toggle() {
+        if row.isPlannable { Motion.animate(.snappy(duration: 0.18)) { model.toggle(row) } }
+    }
+
+    /// The line under the name. Under the pointer, what can be done is laid over its end, which fades under the buttons: the
+    /// line keeps its room and the row its height, so nothing moves as the pointer passes.
+    private func lineUnderName(_ state: TickState) -> some View {
+        let shows = isHovered && !isOpen
+        return
+            line
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mask {
+                HStack(spacing: 0) {
+                    Rectangle()
+                    if shows {
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: Kit.Space.large)
+                        // As wide as the buttons, laid out as they are.
+                        actions(state).hidden()
+                    }
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if shows { actions(state) }
+            }
+    }
+
+    /// What the buttons under the pointer do, for VoiceOver, which can't point.
+    @ViewBuilder
+    private var spokenActions: some View {
+        if hasContents { Button(isOpen ? UIText.Inspector.FreeUp.hideContents : UIText.Inspector.FreeUp.showContents) { model.toggleExpanded(row) } }
+        if model.plan.item(row.id)?.isMove == true {
+            Button(UIText.Inspector.FreeUp.trashInstead) { model.setStep(.trash, for: row.id) }
+        } else {
+            ForEach(moveDisks, id: \.self) { disk in Button(UIText.Shared.moveTo(disk.name)) { model.planMove(row, to: disk) } }
+        }
+        if row.isPlannable { Button(UIText.Inspector.FreeUp.keep) { model.keep(row) } }
+    }
+
+    /// The other disks a move can go to: a move is one thing going to one place.
+    private var moveDisks: [AppModel.DiskChoice] {
+        row.action == .trash && row.nodes.count == 1 ? (model.tree?.path(row.nodes[0]).map(model.otherDisks) ?? []) : []
     }
 
     private var thing: NamedThing {
@@ -71,13 +122,13 @@ struct ThingRow: View {
     private var line: some View {
         if case .move(let folder)? = model.plan.item(row.id)?.step {
             // Moves are blue in this app, as Backup's are: they keep the files, somewhere else.
-            Text("Moves to \(Self.shortPlace(folder))")
+            Text(UIText.Inspector.FreeUp.movesTo(Self.shortPlace(folder)))
                 .font(Kit.Font.detail.weight(.medium))
                 .foregroundStyle(Kit.blue)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(DiskTree.friendly(folder))
-        } else if let note = row.inUse ?? row.otherCopiesCaution.map({ _ in "May still be seeding" }) {
+        } else if let note = row.inUse ?? row.otherCopiesCaution.map({ _ in UIText.Inspector.FreeUp.maySeed }) {
             Text(note)
                 .font(Kit.Font.detail.weight(.medium))
                 .foregroundStyle(Kit.amber)
@@ -103,29 +154,30 @@ struct ThingRow: View {
     @ViewBuilder
     private func actions(_ state: TickState) -> some View {
         HStack(spacing: Kit.Space.small) {
-            // A move is one thing going to one place.
-            let disks = row.action == .trash && row.nodes.count == 1 ? (model.tree?.path(row.nodes[0]).map(model.otherDisks) ?? []) : []
+            let disks = moveDisks
             if model.plan.item(row.id)?.isMove == true {
-                small("Trash instead") { model.setStep(.trash, for: row.id) }
+                small(UIText.Inspector.FreeUp.trashInstead) { model.setStep(.trash, for: row.id) }
             } else if disks.count == 1, let disk = disks.first {
-                small("Move to \(disk.name)") { model.planMove(row, to: disk) }
+                small(UIText.Shared.moveTo(disk.name)) { model.planMove(row, to: disk) }
                     .help(
                         disk.isPluggedIn
-                            ? "Copy to \(disk.name), verify, then move the original to the Trash" : "Connect \(disk.name) before cleaning")
+                            ? UIText.Inspector.FreeUp.copyVerifyThenTrash(disk.name) : UIText.Inspector.FreeUp.connectBeforeCleaning(disk.name))
             } else if disks.count > 1 {
                 Menu {
                     ForEach(disks, id: \.self) { disk in
-                        Button(disk.isPluggedIn ? "Move to \(disk.name)" : "Move to \(disk.name) (not connected)") { model.planMove(row, to: disk) }
+                        Button(disk.isPluggedIn ? UIText.Shared.moveTo(disk.name) : UIText.Inspector.FreeUp.moveToNotConnected(disk.name)) {
+                            model.planMove(row, to: disk)
+                        }
                     }
                 } label: {
-                    PillLabel(text: "Move")
+                    PillLabel(text: UIText.Inspector.FreeUp.move)
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .fixedSize()
             }
-            if row.isPlannable { small("Keep") { model.keep(row) }.help("Don't suggest this again") }
+            if row.isPlannable { small(UIText.Inspector.FreeUp.keep) { model.keep(row) }.help(UIText.Inspector.FreeUp.keepHelp) }
         }
     }
 
@@ -134,7 +186,9 @@ struct ThingRow: View {
 
     /// Always there on a row that opens, so you can see that it does. The tick is the row; this is what's inside it.
     private var chevron: some View {
-        DisclosureButton(isOpen: isOpen, isLit: isHovered, help: ("Hide contents", "Show contents")) { model.toggleExpanded(row) }
+        DisclosureButton(isOpen: isOpen, isLit: isHovered, help: (UIText.Inspector.FreeUp.hideContents, UIText.Inspector.FreeUp.showContents)) {
+            model.toggleExpanded(row)
+        }
     }
 
     private func small(_ text: String, _ action: @escaping () -> Void) -> some View {
@@ -149,12 +203,14 @@ struct ThingRow: View {
             // A selected series whose files are also held somewhere else gives nothing back. Better to say so right here.
             if state != .none, !row.otherCopies.isEmpty, model.plan.covers(row.otherCopiesPath ?? "") == false {
                 BoxValue(
-                    text: "\(row.bytes < 1_000_000 ? "0 B" : formatBytes(row.bytes)) of \(formatBytes(row.paperBytes))", isLarge: isLarge,
+                    text: UIText.Inspector.FreeUp.sizeOf(
+                        row.bytes < 1_000_000 ? UIText.Inspector.FreeUp.zeroBytes : formatBytes(row.bytes), formatBytes(row.paperBytes)),
+                    isLarge: isLarge,
                     colour: Kit.amber)
             } else {
                 BoxValue(text: formatBytes(row.gain), isLarge: isLarge)
                 if row.otherCopies.isEmpty, row.paperBytes > row.bytes, Double(row.bytes) < Double(row.paperBytes) * 0.9 {
-                    Text("of \(formatBytes(row.paperBytes))")
+                    Text(UIText.Inspector.FreeUp.ofRowSize(formatBytes(row.paperBytes)))
                         .font(Kit.Font.caption.monospacedDigit())
                         .foregroundStyle(Kit.amber.opacity(0.85))
                 }
@@ -165,7 +221,7 @@ struct ThingRow: View {
     @ViewBuilder
     private func leading(_ state: TickState, _ tint: Color) -> some View {
         switch row.action {
-        case .trash, .uninstall, .emptyTrash: TickMark(state: state, color: tint, size: isLarge ? 20 : 16, isLit: isLit)
+        case .trash, .uninstall, .emptyTrash: TickMark(state: state, color: tint, size: BoxInset.mark(large: isLarge), isLit: isLit)
         case .restart: symbol("arrow.clockwise.circle")
         case .softwareUpdate: symbol("arrow.down.circle")
         case .openApp: symbol("arrow.up.forward.app")
@@ -178,7 +234,8 @@ struct ThingRow: View {
         Image(systemName: name)
             .font(Kit.Font.headline.weight(.medium))
             .foregroundStyle(Kit.Text.secondary)
-            .frame(width: Kit.markSlot, height: Kit.markSlot)
+            // In the tick's slot, so its title lines up with the ticked rows'.
+            .frame(width: BoxInset.mark(large: isLarge), height: BoxInset.mark(large: isLarge))
     }
 
     /// The other copy has its own tick, because taking it has its own cost: it stops sharing.
@@ -215,24 +272,24 @@ struct ThingRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.leading, isLarge ? 30 : 24)
+        .padding(.leading, BoxInset.title(large: isLarge))
     }
 
     @ViewBuilder
     private var extra: some View {
         switch row.action {
         case .softwareUpdate:
-            Button("Open Software Update") { model.openSoftwareUpdate() }
+            Button(UIText.Inspector.FreeUp.openSoftwareUpdate) { model.openSoftwareUpdate() }
                 .buttonStyle(.pill)
-                .padding(.leading, 24)
+                .padding(.leading, BoxInset.title(large: isLarge))
         case .openApp:
             if let id = row.bundleID {
-                Button("Open \(row.openAppName ?? row.title)") { model.openApp(bundleID: id) }
+                Button(UIText.Inspector.FreeUp.openApp(row.openAppName ?? row.title)) { model.openApp(bundleID: id) }
                     .buttonStyle(.pill)
-                    .padding(.leading, 24)
+                    .padding(.leading, BoxInset.title(large: isLarge))
             }
         case .command:
-            if let command = row.command { CommandChip(command: command).padding(.leading, 24) }
+            if let command = row.command { CommandChip(command: command).padding(.leading, BoxInset.title(large: isLarge)) }
         default:
             EmptyView()
         }
@@ -246,20 +303,20 @@ struct ThingRow: View {
                 .fixedSize(horizontal: false, vertical: true)
             if let command = row.command, row.action != .command {
                 HStack(spacing: 5) {
-                    Text("Or run:")
+                    Text(UIText.Inspector.FreeUp.orRun)
                         .font(Kit.Font.caption)
                         .foregroundStyle(Kit.Text.tertiary)
                     CommandChip(command: command)
                 }
             }
             if row.nodes.count == 1 || row.previewPath != nil, let node = row.nodes.first {
-                Button("Show in Finder") { model.reveal(node) }
+                Button(UIText.Shared.showInFinder) { model.reveal(node) }
                     .buttonStyle(.pill)
             }
             InnerList(model: model, nodes: model.innerNodes(of: row), tint: tint)
             if !row.extraPaths.isEmpty { LooseList(model: model, row: row, tint: tint) }
         }
-        .padding(.leading, isLarge ? 30 : 24)
+        .padding(.leading, BoxInset.title(large: isLarge))
         .padding(.top, Kit.Space.tight)
     }
 }
@@ -285,6 +342,6 @@ private struct CommandChip: View {
             .background(RoundedRectangle(cornerRadius: Kit.Radius.small, style: .continuous).fill(Kit.Fill.control))
         }
         .buttonStyle(.plain)
-        .help("Copy command")
+        .help(UIText.Inspector.FreeUp.copyCommand)
     }
 }

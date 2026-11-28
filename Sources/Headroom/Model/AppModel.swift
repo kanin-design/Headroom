@@ -34,21 +34,21 @@ enum Lens: String, CaseIterable, Identifiable {
     /// What the tab says.
     var title: String {
         switch self {
-        case .map: "Map"
-        case .changes: "Changes"
-        case .freeUp: "Free Up"
-        case .copies: "Copies"
-        case .backup: "Backup"
+        case .map: UIText.Shared.map
+        case .changes: UIText.Shared.changes
+        case .freeUp: UIText.Shared.freeUp
+        case .copies: UIText.Shared.copies
+        case .backup: UIText.Shared.backup
         }
     }
 
     var help: String {
         switch self {
-        case .map: "Disk usage by kind"
-        case .changes: "Recent changes and untouched files"
-        case .freeUp: "Free up space, safest first"
-        case .copies: "Duplicates, hardlinks, clones and symlinks"
-        case .backup: "Move big files to another drive"
+        case .map: UIText.Toolbar.mapHelp
+        case .changes: UIText.Toolbar.changesHelp
+        case .freeUp: UIText.Toolbar.freeUpHelp
+        case .copies: UIText.Toolbar.copiesHelp
+        case .backup: UIText.Toolbar.backupHelp
         }
     }
 }
@@ -59,16 +59,31 @@ struct RingGeometry: Equatable {
     var radius: CGFloat
     var mapWidth: CGFloat
     var windowHeight: CGFloat
+    /// Where the ring's room starts, from the top of the map: under the toolbar, with a little air.
+    var top: CGFloat = 0
 
-    static func make(size: CGSize) -> RingGeometry {
+    /// The ring in a map of this size, under a toolbar this tall: the window's own top inset, so with View › Hide Toolbar
+    /// the ring moves up into the room the toolbar left.
+    static func make(size: CGSize, toolbar: CGFloat) -> RingGeometry {
         let usable = max(size.width, 320)
-        // At the bottom, the drive row and a little air above it.
-        let top: CGFloat = 60, bottom: CGFloat = 58
+        // Under the toolbar, and at the bottom the drive row and a little air above it.
+        let top = toolbar + 8, bottom: CGFloat = 58
         let height = max(size.height - top - bottom, 240)
-        // Room at the sides for names around the ring.
-        let side: CGFloat = usable > 1040 ? 168 : (usable > 900 ? 150 : (usable > 820 ? 132 : 40))
+        let side = sideRoom(mapWidth: usable)
         let radius = max(min(height / 2 - 12, (usable - 2 * side) / 2), 120)
-        return RingGeometry(center: CGPoint(x: usable / 2, y: top + height / 2), radius: radius, mapWidth: usable, windowHeight: size.height)
+        return RingGeometry(
+            center: CGPoint(x: usable / 2, y: top + height / 2), radius: radius, mapWidth: usable, windowHeight: size.height, top: top)
+    }
+
+    /// Room at each side of the ring for the names around it, as the map gets wider: 40 points up to 700, then up by half of
+    /// each point to 100 at 820 (the names at the sides need more than 100), then more slowly to 168 at 1040 and after.
+    /// It never grows faster than half the width does, so the ring never gets smaller as the window gets wider, and it
+    /// changes size smoothly, with no jump as the inspector slides or its edge is dragged.
+    static func sideRoom(mapWidth width: CGFloat) -> CGFloat {
+        if width <= 700 { return 40 }
+        if width <= 820 { return 40 + (width - 700) / 2 }
+        if width <= 1040 { return 100 + (width - 820) * 68 / 220 }
+        return 168
     }
 }
 
@@ -162,10 +177,10 @@ final class AppModel {
     /// Where you've been, so Back returns to the picture you came from.
     @ObservationIgnored var trail: [UInt32] = []
     /// How the ring is drawn: Map, Changes or Copies.
-    var view: Lens = .map
+    var view: Lens = AppModel.savedView
     /// What you're doing: Free Up or Backup. It decides the panel, what Space selects and the button at the bottom.
-    var mode: Lens = .freeUp
-    var panelOpen = true { didSet { if oldValue != panelOpen { rememberWindow() } } }
+    var mode: Lens = AppModel.savedMode
+    var panelOpen = AppModel.savedPanelOpen { didSet { if oldValue != panelOpen { rememberWindow() } } }
     @ObservationIgnored var inspectorWidthTask: Task<Void, Never>?
     /// How the rings are sized, picked in View › Rings and kept for the next launch.
     /// How what's in a folder is ordered, on the ring and in its lists: View › Sort By, and the toolbar's button. Kept for
@@ -178,6 +193,19 @@ final class AppModel {
         }
     }
     private static let sortKey = "sortBy"
+    /// View › Compact Folders: a folder that is nearly all one subfolder is drawn as one piece with it. Off, every
+    /// folder is a piece of its own. Kept for next time, as Sort By is.
+    var compactFolders = AppModel.savedCompactFolders {
+        didSet {
+            guard compactFolders != oldValue else { return }
+            if Self.remembersWindow { UserDefaults.standard.set(compactFolders, forKey: Self.compactKey) }
+            relayout(.settle)
+        }
+    }
+    private static let compactKey = "compactFolders"
+    private static var savedCompactFolders: Bool { remembersWindow && UserDefaults.standard.bool(forKey: compactKey) }
+    /// The chains last worked out, and the map and version they're of.
+    @ObservationIgnored private var madeChains: (chains: FolderChains, version: Int)?
     private static var savedSortBy: SortBy {
         remembersWindow ? UserDefaults.standard.string(forKey: sortKey).flatMap(SortBy.init) ?? .size : .size
     }
@@ -240,8 +268,19 @@ final class AppModel {
     /// The rows on screen that offer to include another copy of their files, by id.
     var rowsOfferingOtherCopies: Set<String> = []
     var openBoxes: Set<String> = []
+    /// The boxes that list all their things, past the first ten.
+    var boxesListedInFull: Set<String> = []
+    /// The planned things under Needs attention whose paths are shown.
+    var openChecks: Set<String> = []
+    /// The folds in the panels that are open, by name: Free Up's other actions and kept things, Backup's kept files.
+    var openFolds: Set<String> = []
+    /// How far each panel's list is scrolled, by panel. With what's open kept here too, and not in the views, switching
+    /// mode, view or search and back finds each list as you left it.
+    @ObservationIgnored var panelScroll: [String: CGFloat] = [:]
     /// What you're pointing at in the panel, so the ring and its middle can say so too.
     var pointing: Pointing?
+    /// Which row in the panel lit the ring last. See `PanelLight`.
+    @ObservationIgnored var panelLight = PanelLight()
     /// What's under the pointer on the ring, so the panel can say so too. A row asks `litBox` and `litRow` whether it's the
     /// one, so that the pointer moving makes again only the rows it changes.
     var hotBox: String? { didSet { litBox.light(hotBox) } }
@@ -309,7 +348,10 @@ final class AppModel {
     var busyToSend: BusyThing?
     /// The file the last click landed on, so that a second click can open that file and no other.
     @ObservationIgnored private var clickedFile: UInt32?
-    var expandedRow: String?
+    var expandedRow: String? { didSet { if oldValue != expandedRow { openFolders = [] } } }
+    /// The folders opened inside the opened row, by node. They close with it, and with a new tree, which numbers its
+    /// folders afresh.
+    var openFolders: Set<UInt32> = []
     var previewingAfter = false
 
     /// What the plan would give back, as last worked out. See `PlanNumbers`.
@@ -374,6 +416,8 @@ final class AppModel {
     var changeRows: [ChangeRow] = []
     var changeTotal: Int64 = 0
     var changeCaption = ""
+    /// The same said short, for the middle of the ring: "since 17 Nov", "since the last scan", "in the last 7 days".
+    var changeSince = ""
     /// What got smaller, when there's an earlier scan to compare with.
     var changeShrank: [ChangeRow] = []
     /// Whether Changes compares with an earlier scan, or goes by file dates.
@@ -423,7 +467,24 @@ final class AppModel {
     // MARK: Backup
 
     /// What Backup has selected, where it goes, and what it remembers.
-    var backup = BackupState()
+    var backup = BackupState() {
+        didSet {
+            let mac = Self.picksOpen(macPicksOpen, from: oldValue.items.count, to: backup.items.count)
+            if mac != macPicksOpen { macPicksOpen = mac }
+            let drive = Self.picksOpen(drivePicksOpen, from: oldValue.drivePicks?.count ?? 0, to: backup.drivePicks?.count ?? 0)
+            if drive != drivePicksOpen { drivePicksOpen = drive }
+        }
+    }
+    /// Whether the files selected on each half are listed with their folders open. See `picksOpen`.
+    var macPicksOpen = true
+    var drivePicksOpen = true
+
+    /// Whether a list of selected files shows its folders open, as it goes from `was` files to `now`. It's decided as the
+    /// list starts: open when it starts small, and kept as it grows, so the folders don't all close at once as the
+    /// eleventh file is ticked.
+    nonisolated static func picksOpen(_ open: Bool, from was: Int, to now: Int) -> Bool {
+        (was == 0) != (now == 0) ? now <= 10 : open
+    }
     /// The notes of files moved to a drive that this Mac knows of.
     var movedNotes: [MovedNote] = []
     /// The drives connected now.
@@ -707,7 +768,8 @@ final class AppModel {
                 self.activeScan = nil
                 self.history = snapshot
                 if let catalogue { self.keep(catalogue) }
-                self.present(tree, transition: .replace)
+                // The same disk read again: each piece glides to its new size, as after a clean.
+                self.present(tree, transition: .settle)
             }
         }
     }
@@ -718,7 +780,7 @@ final class AppModel {
         journal?.stop()
         journal = nil
         let waiting = DiskScan(facts: facts, rules: rules, fullAccess: false).picture()
-        waiting.displayNames[waiting.hidden] = "Waiting for access"
+        waiting.displayNames[waiting.hidden] = UIText.RingNames.waitingForAccess
         scanFiles = 0
         // A map read before access went is put away too, so nothing on it gets looked at.
         if tree?.isPartial == false { tree = nil }
@@ -925,7 +987,7 @@ final class AppModel {
                 if sameScan {
                     self.refreshLive()
                     self.refreshStory()
-                } else if madePair == nil || !self.applyGhosts() {
+                } else if madePair == nil || !self.applyGhosts(refreshed: true) {
                     self.relayout(transition)
                 }
                 // What a search found is numbered in the tree it was made from, and a scan you watched ends with folders
@@ -1125,6 +1187,7 @@ final class AppModel {
         // disk's list adds up to.
         changeTotal = change.usesHistory || change.isUntouched ? change.total : rows.reduce(0) { $0 + $1.delta }
         changeCaption = change.caption
+        changeSince = change.shortCaption
         changeUsesHistory = change.usesHistory
         refreshChangeRows(wholeDisk: rows)
     }
@@ -1134,9 +1197,8 @@ final class AppModel {
     private func refreshChangeRows(wholeDisk: [ChangeRow]? = nil) {
         // A map made for an earlier scan numbers things differently, so its rows wait for the map of this one.
         guard let tree, let changes, changesScanID == tree.scanID else { return }
-        let root = focus == 0 ? 0 : RingLayout.chainTail(tree: tree, focus)
-        changeRows = root == 0 ? (wholeDisk ?? changes.rows(tree: tree, rules: rules)) : changes.rows(tree: tree, rules: rules, under: root)
-        changeShrank = changes.usesHistory ? changes.rows(tree: tree, rules: rules, shrinking: true, under: root) : []
+        changeRows = focus == 0 ? (wholeDisk ?? changes.rows(tree: tree, rules: rules)) : changes.rows(tree: tree, rules: rules, under: focus)
+        changeShrank = changes.usesHistory ? changes.rows(tree: tree, rules: rules, shrinking: true, under: focus) : []
     }
 
     // MARK: Drawing
@@ -1153,11 +1215,14 @@ final class AppModel {
     /// folder in the middle changed. With `repoint`, what's pointed at is said again: it means something else now.
     func refreshRing(_ transition: RingTransition, move: SunburstMove? = nil, repoint: Bool = false) {
         guard let tree else { return }
+        let chains = shownChains()
+        // A folder collapsed into another has no piece of its own: you're in the one it's drawn as.
+        if let chains, chains.drawn(focus) != focus { focus = chains.drawn(focus) }
         let after = previewingAfter ? planNumbers.after : nil
         // Whatever the view, the ring stripes what the mode has selected.
         let planned = mode == .backup ? backupPlanned() : plannedTest()
         chart.change(transition) {
-            chart.tree = MapTree(tree, after: after)
+            chart.tree = MapTree(tree, after: after, chains: chains)
             // On both disks, Backed Up colours by where things are, so a folder's stretches show their place's colour.
             chart.parts = tree.parts(ringSizes, byPlace: showsPair && view == .copies, by: sortBy)
             chart.isMarked = after == nil ? planned : nil
@@ -1186,7 +1251,7 @@ final class AppModel {
     /// needs it, so nothing here is set again as the view or the mode changes.
     private func makeChart() -> SunburstChart<MapTree> {
         let chart = SunburstChart(
-            tree: MapTree.empty, name: { [weak self] in self?.displayName($0) ?? "" }, sizeText: formatBytes,
+            tree: MapTree.empty, name: { [weak self] in self?.ringName($0) ?? "" }, sizeText: formatBytes,
             engine: engine, appears: false)
         chart.colours = { [weak self] tree, _ in self?.colorer(tree.disk) ?? { _ in .zero } }
         chart.showsGlow = showsGlow
@@ -1213,16 +1278,15 @@ final class AppModel {
         chart.takesKeyboardFocus = true
         // To VoiceOver the map is a group of what's in the folder you're in, biggest first, each with its size and its share
         // of the folder. Pressing one does what a click does: a folder opens, a file is selected.
-        chart.accessibilityKind = "disk map"
+        chart.accessibilityKind = UIText.VoiceOver.diskMap
         chart.accessibilityTitle = { [weak self] in
-            guard let self else { return "Disk map" }
-            return "Map of " + (self.focus == 0 ? (self.volume?.shownName ?? "the disk") : self.displayName(self.focus))
+            guard let self else { return UIText.VoiceOver.diskMapUntitled }
+            return UIText.VoiceOver.mapTitle(self.focus == 0 ? self.volume?.shownName : self.ringName(self.focus))
         }
         chart.describe = { [weak self] piece, share in
-            (self?.displayName(piece: piece) ?? "", "\(formatBytes(piece.size)), \(Int((share * 100).rounded()))%")
+            (self?.displayName(piece: piece) ?? "", UIText.VoiceOver.piece(formatBytes(piece.size), Int((share * 100).rounded())))
         }
-        // The drive row at the bottom is kept clear.
-        chart.labelInsets = EdgeInsets(top: 78, leading: 0, bottom: 26 + DriveRow.height + 14, trailing: 0)
+        chart.labelInsets = Self.labelInsets(ring)
         chart.calm = calmForView
         chart.glow = glowForView
         chart.place(center: ring.center, radius: ring.radius, size: CGSize(width: ring.mapWidth, height: ring.windowHeight))
@@ -1275,7 +1339,14 @@ final class AppModel {
     func setRing(_ geometry: RingGeometry) {
         guard geometry != ring else { return }
         ring = geometry
+        let insets = Self.labelInsets(geometry)
+        if chart.labelInsets != insets { chart.labelInsets = insets }
         chart.place(center: geometry.center, radius: geometry.radius, size: CGSize(width: geometry.mapWidth, height: geometry.windowHeight))
+    }
+
+    /// Where names around the ring may go: below the toolbar, and above the drive row at the bottom, kept clear.
+    private static func labelInsets(_ ring: RingGeometry) -> EdgeInsets {
+        EdgeInsets(top: ring.top + 18, leading: 0, bottom: 26 + DriveRow.height + 14, trailing: 0)
     }
 
     /// Works out the link story for what the panel is showing. It takes a moment, so it never holds up the zoom.
@@ -1295,30 +1366,43 @@ final class AppModel {
 
     // MARK: Names
 
-    /// A piece's name, as you'd say it: the app's name for a cache, both ends of a chain.
+    /// A piece's name, as you'd say it: the app's name for a cache.
     func displayName(_ node: UInt32) -> String {
         if let cached = nameCache[node] { return cached }
         guard let tree else { return "" }
         let n = tree.nodes[Int(node)]
         var name = tree.name(node)
         if n.has(NodeFlag.ruleRoot), rules.rule(n.rule).namedByBundleID {
-            name = Wins.appName(forFolder: name) + " cache"
+            name = UIText.RingNames.appCache(Wins.appName(forFolder: name))
         }
         nameCache[node] = name
         return name
     }
 
     func displayName(piece p: Piece) -> String {
-        guard let tree else { return "" }
-        if p.isSmaller {
-            return "Smaller items"
-        }
-        if p.tail != p.node {
-            let top = displayName(p.node), bottom = tree.name(p.tail)
-            return "\(top) › \(bottom)"
-        }
-        return displayName(p.node)
+        guard tree != nil else { return "" }
+        return p.isSmaller ? UIText.Middle.smallerItems : ringName(p.node)
     }
+
+    /// A folder's name on the ring. Collapsed with the folders it's nearly all of, it's named with the last of them too:
+    /// "storyboard › boards", or "LLM › … › 78" with folders in between.
+    func ringName(_ node: UInt32) -> String {
+        guard let links = shownChains()?.chain(node)?.links, let last = links.last else { return displayName(node) }
+        return UIText.Middle.chain(displayName(node), displayName(last), between: links.count - 1)
+    }
+
+    /// The folders the ring draws collapsed, with View › Compact Folders on: on the map, once it's whole. Worked out
+    /// once for each version of the map.
+    func shownChains() -> FolderChains? {
+        guard compactFolders, let tree, !tree.isPartial, !showsPair else { return nil }
+        if let made = madeChains, made.chains.tree === tree, made.version == treeVersion { return made.chains }
+        let chains = FolderChains(tree)
+        madeChains = (chains, treeVersion)
+        return chains
+    }
+
+    /// The folder the ring draws for this one: the first of the chain it's collapsed into, or itself.
+    func drawnFolder(_ node: UInt32) -> UInt32 { shownChains()?.drawn(node) ?? node }
 
     // MARK: Pointer
 
@@ -1469,8 +1553,8 @@ final class AppModel {
             let connected = drive(of: ghost) != nil
             return HoverInfo(
                 pieceIndex: index, node: p.node, title: ghost.name, bytes: ghost.size,
-                share: "On \(ghost.driveName)\(connected ? "" : ", not connected")",
-                note: "Moved " + LastUse.ago(ghost.moved, now: Date()))
+                share: UIText.Middle.onDriveNow(ghost.driveName, connected: connected),
+                note: UIText.Middle.movedAgo(LastUse.ago(ghost.moved, now: Date())))
         }
         // In Copies the line under the size says what it is there: an extra copy, the copy that stays, how much is extra.
         if view == .copies, mode == .freeUp, !p.isSmaller, let copies, copies.scanID == tree.scanID,
@@ -1482,10 +1566,9 @@ final class AppModel {
         let base = tree.totals[Int(focus)]
         let percent = base > 0 ? Double(p.size) / Double(base) * 100 : 0
         let percentText = percent >= 10 ? String(format: "%.0f%%", percent) : String(format: "%.1f%%", percent)
-        let scope = focus == 0 ? "of the disk" : "of \(displayName(focus))"
-        var share = "\(percentText) \(scope)"
+        var share = focus == 0 ? UIText.Middle.shareOfDisk(percentText) : UIText.Middle.shareOf(percentText, ringName(focus))
         if tree.isPartial, !p.isSmaller {
-            if p.node == tree.hidden { share = "not scanned yet" } else if tree.isStillGrowing(p.node) { share = "so far" }
+            if p.node == tree.hidden { share = UIText.Middle.notScannedYet } else if tree.isStillGrowing(p.node) { share = UIText.Middle.soFar }
         }
         var note = ""
         var tellsUse = false
@@ -1496,7 +1579,9 @@ final class AppModel {
             let untouched = changes.value(of: p.node)
             if untouched > 0 {
                 // The window is in the panel, so a part only needs saying how much: the whole line has to fit in the middle.
-                note = Double(untouched) >= Double(p.size) * 0.999 ? "Untouched \(changeWindow.span)" : "\(formatBytes(UInt64(untouched))) untouched"
+                note =
+                    Double(untouched) >= Double(p.size) * 0.999
+                    ? UIText.Middle.untouchedFor(changeWindow.span) : UIText.Middle.untouchedSize(formatBytes(UInt64(untouched)))
             } else if !ownShape, !p.isSmaller, p.role != .unreadable, !(tree.isPartial && tree.isStillGrowing(p.node)) {
                 share = ""
                 tellsUse = !(n.has(NodeFlag.synthetic) || (n.rule != 0 && rules.rule(n.rule).tier == .handsOff))
@@ -1504,9 +1589,9 @@ final class AppModel {
         } else if view == .changes, let changes {
             let delta = changes.value(of: p.node)
             if delta > 0 {
-                note = "+\(formatBytes(UInt64(delta))) \(changes.shortCaption)"
+                note = UIText.Middle.grewBy(formatBytes(UInt64(delta)), changes.shortCaption)
             } else if delta < 0 {
-                note = "−\(formatBytes(UInt64(-delta))) \(changes.shortCaption)"
+                note = UIText.Middle.shrankBy(formatBytes(UInt64(-delta)), changes.shortCaption)
                 shrank = true
             }
         } else if !ownShape, !p.isSmaller, p.role != .unreadable, !(tree.isPartial && tree.isStillGrowing(p.node)) {
@@ -1568,7 +1653,7 @@ final class AppModel {
             }
             closeLook()
             if n.has(NodeFlag.directory), n.firstChild != 0 {
-                zoom(into: p.tail, from: p)
+                zoom(into: p.node, from: p)
             } else {
                 selected = p.node
                 showPanel(true)
@@ -1613,20 +1698,20 @@ final class AppModel {
             // A half is that side alone: the Mac's map, or the drive's backup folder. The middle goes back to both.
             if p.node == pair.macSide || p.node == pair.driveSide {
                 if tree.totals[Int(p.node)] == 0 {
-                    showTip(p.node == pair.driveSide ? "Nothing here on \(pair.driveName)" : "Nothing here on this Mac")
+                    showTip(p.node == pair.driveSide ? UIText.Messages.nothingHereOn(pair.driveName) : UIText.Messages.nothingHereOnThisMac)
                 } else {
-                    zoom(into: p.tail, from: p)
+                    zoom(into: p.node, from: p)
                 }
                 return
             }
             // A folder opens as both disks again: that folder on the Mac beside its backup. A folder only on the drive opens on
             // its half.
-            if let mine = pair.isOnDrive(p.tail) ? pair.counterpart(p.tail) : p.tail, let real = pair.realOf[mine] {
+            if let mine = pair.isOnDrive(p.node) ? pair.counterpart(p.node) : p.node, let real = pair.realOf[mine] {
                 showBothDisks(of: real)
                 return
             }
         }
-        zoom(into: p.tail, from: p)
+        zoom(into: p.node, from: p)
     }
 
     /// Both disks again, for this folder in the map.
@@ -1637,6 +1722,8 @@ final class AppModel {
     }
 
     func zoom(into node: UInt32, from piece: Piece? = nil) {
+        // A folder collapsed into another opens as the piece it's drawn in.
+        let node = drawnFolder(node)
         guard node != focus else { return }
         let source = piece ?? engine.layout.piece(of: node).map { engine.layout.pieces[$0] }
         trail.append(focus)
@@ -1656,7 +1743,7 @@ final class AppModel {
         }
         // At the top of both disks, up is the folder the Mac's half is in, as both disks again.
         if let pair, pair.tree === tree, focus == 0, let real = bareTree, let here = focusBeforePair, here != 0 {
-            showBothDisks(of: Self.folder(above: here, in: real))
+            showBothDisks(of: real.nodes[Int(here)].parent)
             return
         }
         guard let tree, focus != 0 else { return }
@@ -1664,14 +1751,7 @@ final class AppModel {
             go(to: back, keepingTrail: true)
             return
         }
-        go(to: Self.folder(above: focus, in: tree), keepingTrail: true)
-    }
-
-    /// The folder this one is in, skipping folders that would draw exactly the same picture.
-    private static func folder(above node: UInt32, in tree: DiskTree) -> UInt32 {
-        var up = tree.nodes[Int(node)].parent
-        while up != 0, RingLayout.chainTail(tree: tree, up) == RingLayout.chainTail(tree: tree, node) { up = tree.nodes[Int(up)].parent }
-        return up
+        go(to: tree.nodes[Int(focus)].parent, keepingTrail: true)
     }
 
     /// The folder this one is in, as the Finder's Enclosing Folder goes, however you got here. Esc instead goes back out the
@@ -1682,12 +1762,13 @@ final class AppModel {
             return
         }
         guard let tree, focus != 0 else { return }
-        let up = Self.folder(above: focus, in: tree)
+        let up = drawnFolder(tree.nodes[Int(focus)].parent)
         if trail.last == up { trail.removeLast() }
         go(to: up, keepingTrail: true)
     }
 
     func go(to node: UInt32, keepingTrail: Bool = false) {
+        let node = drawnFolder(node)
         guard node != focus else { return }
         if !keepingTrail { trail = [] }
         let old = focus
@@ -2097,15 +2178,17 @@ extension AppModel {
 
     /// Draws moved files where they were, in Backup, when Show Moved Files is on, or takes them away again. The picture
     /// with them is for looking at: a clean, a move, a scan or another view puts the real map back first.
-    /// Says whether it drew a new picture.
-    @discardableResult func applyGhosts() -> Bool {
+    /// Says whether it drew a new picture. `refreshed`: the map was just read again, so both disks of the same folder glide.
+    @discardableResult func applyGhosts(refreshed: Bool = false) -> Bool {
         guard let real = workTree else { return false }
         // Both disks are Backup's own picture, in Map and Backed Up.
         let inBackup = mode == .backup && (view == .map || view == .copies) && !isCleaning && !real.isPartial
         if inBackup, showDriveSide, let destination = backup.destination {
             // Unplugged, the drive's half is what was read there last.
             let drive = connected(destination.drive)
-            return showPair(of: real, on: drive.map { BackupDestination(drive: $0, folder: destination.folder) } ?? destination, online: drive != nil)
+            return showPair(
+                of: real, on: drive.map { BackupDestination(drive: $0, folder: destination.folder) } ?? destination, online: drive != nil,
+                refreshed: refreshed)
         }
         pairTask?.cancel()
         let wasPair = pair != nil
@@ -2145,14 +2228,14 @@ extension AppModel {
     /// The folder you're in and the same folder on Backup's drive, as two halves. The drive is read in the background; the
     /// picture goes on screen when it's ready, if it's still wanted. One made ahead goes on screen at once.
     /// Says whether both disks are on screen now, a new picture: false when they already were, or are still being made.
-    @discardableResult private func showPair(of real: DiskTree, on destination: BackupDestination, online: Bool) -> Bool {
+    @discardableResult private func showPair(of real: DiskTree, on destination: BackupDestination, online: Bool, refreshed: Bool = false) -> Bool {
         guard let place = pairPlace(of: real, on: destination) else { return false }
         if let pair, pair.macPath == place.macPath, pair.drivePath == place.drivePath, pair.online == online, tree === pair.tree { return false }
         pairTask?.cancel()
         let notes = movedNotes, ghosts = showGhosts
         if let ready = readyPair, ready.fits(real: real, place: place, online: online, ghosts: ghosts, notes: notes) {
             readyPairTask?.cancel()
-            installPair(ready)
+            installPair(ready, refreshed: refreshed)
             if ScriptRunner.path != nil { print("both disks on screen at once") }
             return true
         }
@@ -2189,7 +2272,7 @@ extension AppModel {
 
     /// The same for a folder of that map, `realFocus`.
     private nonisolated static func pairPlace(of real: DiskTree, at realFocus: UInt32, on destination: BackupDestination) -> PairPlaceOnDisks? {
-        var folder = realFocus == 0 ? 0 : RingLayout.chainTail(tree: real, realFocus)
+        var folder = realFocus
         // A group of macOS's own parts isn't a folder on the disk: its top stands for it.
         if folder != 0, real.nodes[Int(folder)].has(NodeFlag.synthetic), !real.nodes[Int(folder)].has(NodeFlag.anchor) { folder = 0 }
         // At the top, the whole disk beside the whole of this Mac's backup folder.
@@ -2237,9 +2320,16 @@ extension AppModel {
         return ReadyPair(real: real, place: place, online: order.online, ghosts: order.ghosts, notes: order.notes.map(\.notePath), picture: built)
     }
 
-    /// Both disks on screen, in place of the map.
-    private func installPair(_ ready: ReadyPair) {
+    /// Both disks on screen, in place of the map. `refreshed`: made from the map just read again.
+    private func installPair(_ ready: ReadyPair, refreshed: Bool = false) {
         let built = ready.picture
+        // Both disks of the same folder, read again, glide to the new numbers. Any other pair is another picture.
+        // By path: a folder's number in the map changes from one scan to the next.
+        let glides =
+            refreshed
+            && pairShown.map {
+                $0.place.macPath == ready.place.macPath && $0.place.drivePath == ready.place.drivePath && $0.online == ready.online
+            } == true
         if focusBeforePair == nil { focusBeforePair = focus }
         // What's picked on the drive stays picked: in this folder as it is now, or dropped if it's gone; elsewhere as it was.
         driveSelection = driveSelection.compactMap { file in
@@ -2256,8 +2346,8 @@ extension AppModel {
         nameCache = [:]
         treeVersion += 1
         resolvePlanSynchronously(in: built.tree)
-        // Another picture: both disks in place of the map, or of the last pair.
-        relayout(.replace)
+        // Another picture: both disks in place of the map, or of another folder's pair.
+        relayout(glides ? .settle : .replace)
         // Both disks of the folder you clicked: a search lists what's in it.
         if isSearching { runSearch() }
     }

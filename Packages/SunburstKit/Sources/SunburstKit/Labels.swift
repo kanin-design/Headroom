@@ -49,6 +49,10 @@ public struct SunburstLabel: Identifiable, Equatable, Sendable {
     public var large: Bool
     /// For a name set along its piece's arc (`.along`): how.
     public var arc: Arc?
+    /// For a name at the side: how wide its column is, from where it starts to the view's edge. Its title was chosen to fit
+    /// this at full size, and the view gives it this room, so the two never disagree. 0 for a name the placer didn't make:
+    /// the view then works it out.
+    public var room: CGFloat = 0
 
     /// Whether it's out at the side, with a line to its piece.
     public var isAtSide: Bool { place == .left || place == .right }
@@ -229,11 +233,12 @@ public struct LabelArea: Sendable {
     }
 }
 
-/// The fonts names inside pieces are drawn in: a name above, its size below, and both larger on free space.
+/// The fonts names are drawn in, and measured with: inside pieces a name above and its size below, both larger on free
+/// space; along an arc; and at the sides. The views draw these same fonts (`swiftUI`), so what was measured is what's drawn.
 enum LabelFont: Int, CaseIterable {
     case title, value, largeTitle, largeValue, arcTitle, arcValue
-    /// A name at the side, as `OuterLabel` draws it.
-    case sideTitle
+    /// A name at the side and its size, as `OuterLabel` draws them.
+    case sideTitle, sideValue
 
     // Fonts don't change once made, so any thread may measure with them.
     nonisolated(unsafe) private static let made: [NSFont] = [
@@ -241,9 +246,11 @@ enum LabelFont: Int, CaseIterable {
         .systemFont(ofSize: 14, weight: .semibold), .monospacedDigitSystemFont(ofSize: 13, weight: .medium),
         // Names along an arc are a step smaller: they're further out, on thinner pieces, and there are more of them.
         .systemFont(ofSize: 11, weight: .semibold), .monospacedDigitSystemFont(ofSize: 9.5, weight: .medium),
-        .systemFont(ofSize: 12, weight: .medium),
+        .systemFont(ofSize: 12, weight: .medium), .monospacedDigitSystemFont(ofSize: 11, weight: .regular),
     ]
     var font: NSFont { Self.made[rawValue] }
+    /// The same font, for a view to draw with.
+    var swiftUI: Font { Font(font as CTFont) }
 }
 
 /// A name set along an arc, worked out: its lines, each on its own circle and with its middle at its own angle. The placer
@@ -472,9 +479,11 @@ public enum LabelPlacer {
             let halfSpot: CGFloat? = halves && layout.focus == 0 && p.ring == 0 ? sideSpot(p, sides: sides) : nil
             let dark = !isFree && !isHidden && isBright(p.color)
             // The first ring is named straight, as it always was. From the second ring out the pieces are bands, and a
-            // name runs clockwise along its band, as its neighbours' do; straight only where it doesn't fit that way.
+            // name runs clockwise along its band, as its neighbours' do, or isn't written on it: a straight one there would
+            // be in the first ring's larger type (DESIGN.md, *Names*). A big piece left unnamed is named at the side.
             let curves = Int(p.ring) > firstRing && !isFree && halfSpot == nil
-            if curves, let arc = along(title: title, value: value, piece: p, area: area) {
+            if curves {
+                guard let arc = along(title: title, value: value, piece: p, area: area) else { return nil }
                 return SunburstLabel(
                     id: p.key, pieceIndex: i, node: p.node, title: title, value: value,
                     position: point(area, arc.angle, arc.radius), anchor: .zero, elbow: .zero, place: .along,
@@ -618,7 +627,8 @@ public enum LabelPlacer {
         candidates = kept
 
         let spacing: CGFloat = 35
-        let maxPerSide = min(max(Int((area.height - 150) / spacing), 3), 7)
+        // As many rows as fit between the highest a name may sit and the lowest, and never more than seven.
+        let maxPerSide = min(max(Int((area.bottom - area.top) / spacing) + 1, 0), 7)
         var rightSide: [Pick] = [], leftSide: [Pick] = []
         // What's near six o'clock is as near one side as the other. It's named on its own side while there's room, and
         // on the other when its own is full.
@@ -719,19 +729,18 @@ public enum LabelPlacer {
                 // Never back into the ring, and never past the name.
                 let nameEnd = columnX - side * 7
                 bend = right ? min(max(bend, anchor.x + 6), nameEnd - 8) : max(min(bend, anchor.x - 6), nameEnd + 8)
-                // The longest way of writing the name that the column has room for, as the view gives it room.
-                let room = max(right ? area.width - columnX - 6 : columnX - 12, 60)
-                // It may shrink a fifth before it's cut; a name too long even cut short is cut once, in the middle, never
-                // cut again.
+                // The longest way of writing the name that fits the column at its own size (DESIGN.md, *Names*). A name too
+                // long even cut short is written whole, and the view cuts it once, in the middle, in this same room.
+                let room = sideRoom(columnX: columnX, right: right, width: area.width)
                 let forms = short.forms(of: slot.c.index, full: slot.c.title)
-                let title = forms.first { width($0, .sideTitle) * 0.82 <= room } ?? slot.c.title
+                let title = forms.first { width($0, .sideTitle) <= room } ?? slot.c.title
                 // A name that changes sides is a new label, so it fades across instead of flying over the ring.
                 out.append(
                     SunburstLabel(
                         id: p.key ^ (right ? 0xABCD : 0xDCBA) ^ slot.c.salt, pieceIndex: slot.c.index, node: p.node, title: title,
                         value: slot.c.value,
                         position: CGPoint(x: columnX, y: slot.y), anchor: anchor, elbow: CGPoint(x: bend, y: slot.y),
-                        place: right ? .right : .left, dark: false, large: false))
+                        place: right ? .right : .left, dark: false, large: false, room: room))
             }
         }
         // Only when there's room beside the ring.
@@ -740,6 +749,11 @@ public enum LabelPlacer {
             layoutSide(leftSide, right: false)
         }
         return out
+    }
+
+    /// How wide the column of names at one side is: from where the names start to the view's edge, with a little margin.
+    static func sideRoom(columnX: CGFloat, right: Bool, width: CGFloat) -> CGFloat {
+        max(right ? width - columnX - 6 : columnX - 12, 60)
     }
 
     private static func point(_ area: LabelArea, _ angle: CGFloat, _ radius: CGFloat) -> CGPoint {
@@ -753,7 +767,7 @@ public struct SunburstLabels<Outer: ViewModifier>: View {
     let labels: [SunburstLabel]
     private let light: LabelLightSource
     let visible: Bool
-    /// The width of the part of the window the ring is centred in.
+    /// The width of the part of the window the ring is centred in: the room at the side for a name placed without one.
     let width: CGFloat
     let onEnter: (Int) -> Void
     let onLeave: (Int) -> Void
@@ -829,7 +843,9 @@ public struct SunburstLabels<Outer: ViewModifier>: View {
                     }
                 } else {
                     let right = label.place == .right
-                    let room = max(right ? width - label.position.x - 6 : label.position.x - 12, 60)
+                    // The room its title was chosen for. While the ring moves the name keeps it, as it keeps its title,
+                    // until it's placed again where the ring rests.
+                    let room = label.room > 0 ? label.room : LabelPlacer.sideRoom(columnX: label.position.x, right: right, width: width)
                     OuterLabel(label: label, light: light)
                         .onHover { inside in
                             if inside { onEnter(label.pieceIndex) } else { onLeave(label.pieceIndex) }
@@ -902,9 +918,9 @@ private struct InsideLabel: View {
         let state = light.state(of: label.node)
         VStack(spacing: 0) {
             Text(label.title)
-                .font(.system(size: label.large ? 14 : 12.5, weight: .semibold))
+                .font((label.large ? LabelFont.largeTitle : .title).swiftUI)
             Text(label.value)
-                .font(.system(size: label.large ? 13 : 11, weight: .medium).monospacedDigit())
+                .font((label.large ? LabelFont.largeValue : .value).swiftUI)
                 .opacity(label.dark ? 0.72 : 0.78)
         }
         // New numbers replace the old ones at once. Fading between them would leave both on screen as the label moves.
@@ -955,14 +971,13 @@ private struct OuterLabel: View {
         let isOn = state == .pointedAt
         VStack(alignment: label.place == .left ? .trailing : .leading, spacing: 0) {
             Text(label.title)
-                .font(.system(size: 12, weight: .medium))
-                // Beside a panel there's less room: a long name gets a little smaller before it's cut short, in the middle
-                // as the Finder cuts one, so the end that tells two files apart (a year, a version, a kind) stays.
-                .minimumScaleFactor(0.8)
+                .font(LabelFont.sideTitle.swiftUI)
+                // A name no shorter form of fits is cut once, in the middle as the Finder cuts one, so the end that tells
+                // two files apart (a year, a version, a kind) stays. It's never made smaller.
                 .truncationMode(.middle)
                 .opacity(isOn ? 1 : 0.88)
             Text(label.value)
-                .font(.system(size: 11, weight: .regular).monospacedDigit())
+                .font(LabelFont.sideValue.swiftUI)
                 .opacity(isOn ? 0.85 : 0.5)
         }
         .foregroundStyle(.white)

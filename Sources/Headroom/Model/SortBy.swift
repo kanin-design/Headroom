@@ -8,8 +8,8 @@ enum SortBy: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .name: "Name"
-        case .size: "Size"
+        case .name: UIText.Shared.sortByName
+        case .size: UIText.Shared.sortBySize
         }
     }
 }

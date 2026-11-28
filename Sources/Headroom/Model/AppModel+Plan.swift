@@ -7,6 +7,26 @@ struct Pointing {
     var title: String
     var bytes: UInt64
     var color: Lab
+    /// What it lit on the ring.
+    var lit: [UInt32] = []
+}
+
+/// Which row in the panel lit the ring last, so that leaving a row puts out only its own light. Going straight from one row
+/// to the next, the next one's arrival can come before the last one's leaving, and then that leaving is too late to say
+/// anything.
+struct PanelLight {
+    /// The row, by what it lit, or by a key of its own where two rows can light the same thing.
+    private(set) var owner: AnyHashable?
+
+    mutating func take(_ owner: AnyHashable) { self.owner = owner }
+
+    /// The pointer left `owner`'s row. True when the ring still shows that row's light, which is then let go; false when
+    /// another row has lit the ring since, which keeps it.
+    mutating func release(_ owner: AnyHashable) -> Bool {
+        guard self.owner == owner else { return false }
+        self.owner = nil
+        return true
+    }
 }
 
 struct CleanProgress: Equatable {
@@ -109,7 +129,7 @@ extension AppModel {
     /// this is for the moment of a click, never for a view to read while it draws.
     func mayEditPlan() -> Bool {
         guard !isCleaning else {
-            showTip("Still cleaning.")
+            showTip(UIText.Messages.stillCleaning)
             return false
         }
         return true
@@ -219,11 +239,9 @@ extension AppModel {
                 return row
             }
         }
-        func count(_ rows: [WinRow]) -> String { rows.count == 1 ? "1 item" : "\(rows.count) items" }
         // What an agent found that the map has no place for: newer than the map, or too small for it. Counted, not listed.
-        func unlisted(_ items: [PlanItem]) -> String {
-            let n = items.filter { (planPlaces.nodes[$0.id] ?? []).isEmpty && planPlaces.loose[$0.id] != nil }.count
-            return n == 0 ? "" : ", \(n) not on the map"
+        func unlisted(_ items: [PlanItem]) -> Int {
+            items.filter { (planPlaces.nodes[$0.id] ?? []).isEmpty && planPlaces.loose[$0.id] != nil }.count
         }
         var boxes: [Box] = []
         var agents: [String] = []
@@ -231,16 +249,23 @@ extension AppModel {
         for name in agents {
             let items = picked.filter { $0.agent == name }
             // Largest first, so what matters most is at the top of what you're asked to look over.
-            let theirs = rows(of: items, saying: "Selected by \(name).", all: true).sorted { $0.bytes > $1.bytes }
+            let theirs = rows(of: items, saying: UIText.Inspector.FreeUp.selectedByAgent(name), all: true).sorted { $0.bytes > $1.bytes }
             if !theirs.isEmpty {
                 boxes.append(
                     Box(
-                        id: "agent:" + name, title: "Selected by \(name)", detail: count(theirs) + unlisted(items), color: Palette.Box.hand,
+                        id: "agent:" + name, title: UIText.Inspector.FreeUp.selectedBy(name),
+                        detail: UIText.Inspector.FreeUp.boxCount(theirs.count, notOnMap: unlisted(items)),
+                        color: Palette.Box.hand,
                         rows: theirs))
             }
         }
-        let own = rows(of: picked.filter { $0.agent == nil }, saying: "Selected by you.", all: false)
-        if !own.isEmpty { boxes.append(Box(id: "hand", title: "Selected manually", detail: count(own), color: Palette.Box.hand, rows: own)) }
+        let own = rows(of: picked.filter { $0.agent == nil }, saying: UIText.Inspector.FreeUp.selectedByYou, all: false)
+        if !own.isEmpty {
+            boxes.append(
+                Box(
+                    id: "hand", title: UIText.Inspector.FreeUp.selectedManually, detail: UIText.Inspector.FreeUp.boxCount(own.count, notOnMap: 0),
+                    color: Palette.Box.hand, rows: own))
+        }
         return boxes
     }
 
@@ -414,15 +439,19 @@ extension AppModel {
         guard tree != nil else { return }
         recommendedHot = on
         guard on else {
-            point(at: nil)
+            stopPointing(at: Self.recommendedID)
             return
         }
         pointingTask?.cancel()
         let rows = recommendedLeft
         let bytes = rows.reduce(UInt64(0)) { $0 &+ $1.aTickFrees }
-        pointing = Pointing(id: "recommended", title: "Recommended", bytes: bytes, color: Palette.Box.quick)
-        highlight(nodes: rows.flatMap(\.nodes))
+        let lit = rows.flatMap(\.nodes)
+        pointing = Pointing(id: Self.recommendedID, title: UIText.Middle.recommended, bytes: bytes, color: Palette.Box.quick, lit: lit)
+        panelLight.take(lit)
+        highlight(nodes: lit)
     }
+
+    private static let recommendedID = "recommended"
 
     private func setPlanned(_ row: WinRow, _ on: Bool, in tree: DiskTree) {
         // A group is one tick for many decisions, each of which stays its own line in the plan.
@@ -462,7 +491,7 @@ extension AppModel {
         guard !paths.isEmpty else { return nil }
         let places = paths.map(DiskTree.friendly).joined(separator: ", ")
         return PlanItem(
-            id: PlanItem.otherCopyID(of: row.id), title: "Other copy of \(row.title)",
+            id: PlanItem.otherCopyID(of: row.id), title: UIText.Inspector.FreeUp.otherCopyOf(row.title),
             note: row.otherCopiesCaution.map { $0 + " " + places } ?? places, tierRaw: Tier.yourCall.rawValue, paths: paths,
             lastKnownBytes: row.paperBytes, diskID: paths.first.flatMap(Cleaner.diskID))
     }
@@ -478,8 +507,11 @@ extension AppModel {
             pointingTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(70))
                 guard let self, !Task.isCancelled else { return }
+                // Its light goes with it, unless a row that lights without pointing, such as a file in an opened row, has
+                // lit the ring since.
+                let lit = self.pointing?.lit
                 self.pointing = nil
-                self.highlight(nodes: [])
+                if lit.map({ self.panelLight.release($0) }) ?? true { self.highlight(nodes: []) }
                 Motion.animate(.easeOut(duration: 0.16)) { self.chart.namer = HeadroomNames(model: self) }
             }
             return
@@ -489,8 +521,10 @@ extension AppModel {
         let rows = row.map { [$0] } ?? box.rows
         let bytes = rows.reduce(UInt64(0)) { $0 &+ $1.gain }
         let color = row.flatMap { rowColours[$0.id] } ?? box.color
-        pointing = Pointing(id: id, title: row?.title ?? box.title, bytes: bytes, color: color)
-        highlight(nodes: rows.flatMap(\.nodes))
+        let lit = rows.flatMap(\.nodes)
+        pointing = Pointing(id: id, title: row?.title ?? box.title, bytes: bytes, color: color, lit: lit)
+        panelLight.take(lit)
+        highlight(nodes: lit)
         // The biggest of what's lit gets its name around the ring.
         var picks: [(at: Int, name: HeadroomNames.Named)] = []
         let layout = engine.layout
@@ -504,16 +538,43 @@ extension AppModel {
         }
     }
 
+    /// The pointer left the box or row `id` in the panel. What it pointed at goes, unless something else is pointed at by
+    /// now: going straight from one row to the next, the next one's arrival can come first.
+    func stopPointing(at id: String) {
+        guard pointing?.id == id else { return }
+        point(at: nil)
+    }
+
+    /// A row in the panel that doesn't point lights these on the ring: a file in an opened row, a search's find. `owner` is
+    /// the row: what it lights, unless two rows can light the same.
+    func light(_ nodes: [UInt32], for owner: AnyHashable? = nil) {
+        panelLight.take(owner ?? AnyHashable(nodes))
+        highlight(nodes: nodes)
+    }
+
+    /// The same for one thing, lit as if the pointer were on it there, so the middle says what it is.
+    func light(pointingAt node: UInt32, for owner: AnyHashable? = nil) {
+        panelLight.take(owner ?? AnyHashable([node]))
+        highlight(node: node)
+    }
+
+    /// The pointer left `owner`'s row: its light goes, and `next` lights instead, unless another row has lit the ring since.
+    func letGo(of owner: AnyHashable, lighting next: [UInt32] = []) {
+        guard panelLight.release(owner) else { return }
+        if !next.isEmpty { panelLight.take(next) }
+        highlight(nodes: next)
+    }
+
     /// A click on the ring: this too. A second click takes it back.
     func togglePiece(_ node: UInt32) {
         guard let tree, mayEditPlan() else { return }
         if tree.isGhost(node) {
-            showTip("Already moved. Move it back from the Moved list.")
+            showTip(UIText.Messages.alreadyMoved)
             return
         }
         guard let path = planPath(node, in: tree) else {
             let cantLook = tree.nodes[Int(node)].has(NodeFlag.hidden) || tree.nodes[Int(node)].has(NodeFlag.locked)
-            showTip(cantLook ? "Headroom can't read this." : "\(displayName(node)) is part of macOS.")
+            showTip(cantLook ? UIText.Messages.headroomCantReadThis : UIText.Messages.isPartOfMacOS(displayName(node)))
             return
         }
         let row = isCurrent(tree) ? rowOfNode[node].flatMap { $0 < shownRows.count ? shownRows[$0] : nil } : nil
@@ -535,7 +596,7 @@ extension AppModel {
         }
         if let row {
             guard row.isPlannable else {
-                showTip(row.subtitle.isEmpty ? "\(row.title) can't be selected here." : row.subtitle)
+                showTip(row.subtitle.isEmpty ? UIText.Messages.cantSelectHere(row.title) : row.subtitle)
                 return
             }
             if row.action == .emptyTrash || row.action == .uninstall || row.nodes.count == 1 {
@@ -549,7 +610,7 @@ extension AppModel {
             return
         }
         guard Safety.canTrash(path) else {
-            showTip("\(displayName(node)) is protected.")
+            showTip(UIText.Messages.isProtected(displayName(node)))
             return
         }
         plan.add(handPickedItem(node, at: path, in: tree))
@@ -675,7 +736,8 @@ extension AppModel {
         guard let other = otherCopies[item.id], mayEditPlan() else { return }
         plan.add(
             PlanItem(
-                id: PlanItem.otherCopyID(of: item.id), title: "Other copy of \(item.title)", note: other.title, tierRaw: Tier.yourCall.rawValue,
+                id: PlanItem.otherCopyID(of: item.id), title: UIText.Inspector.FreeUp.otherCopyOf(item.title), note: other.title,
+                tierRaw: Tier.yourCall.rawValue,
                 paths: other.paths, lastKnownBytes: other.bytes,
                 diskID: other.paths.first.flatMap(Cleaner.diskID)))
         planChanged()
@@ -787,8 +849,7 @@ extension AppModel {
         guard let tree else { return [] }
         if row.nodes.count > 1 { return row.nodes.sorted { tree.totals[Int($0)] > tree.totals[Int($1)] } }
         guard let node = row.nodes.first else { return [] }
-        let tail = RingLayout.chainTail(tree: tree, node)
-        return tree.children(tail).filter { tree.totals[Int($0)] > 0 }.sorted { tree.totals[Int($0)] > tree.totals[Int($1)] }
+        return tree.children(node).filter { tree.totals[Int($0)] > 0 }.sorted { tree.totals[Int($0)] > tree.totals[Int($1)] }
     }
 
     // MARK: Other disks
@@ -837,7 +898,8 @@ extension AppModel {
         } else {
             plan.add(
                 PlanItem(
-                    id: PlanItem.dataID(of: row.id), title: "\(row.title) data", note: paths.map(DiskTree.friendly).joined(separator: ", "),
+                    id: PlanItem.dataID(of: row.id), title: UIText.Inspector.FreeUp.dataOf(row.title),
+                    note: paths.map(DiskTree.friendly).joined(separator: ", "),
                     tierRaw: Tier.yourCall.rawValue, paths: paths,
                     step: row.step == .uninstall ? .uninstall : .trash, bundleID: row.bundleID,
                     lastKnownBytes: row.alsoNodes.reduce(0) { $0 &+ tree.totals[Int($1)] },

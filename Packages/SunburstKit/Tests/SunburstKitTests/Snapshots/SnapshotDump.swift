@@ -5,7 +5,7 @@ import Testing
 @testable import SunburstKit
 
 /// Everything a picture is made of, written out as text: every piece's exact numbers, which piece stands for each node,
-/// what's under the pointer across the ring, chain ends, ring fill, names and branch colours. The kit as it was wrote
+/// what's under the pointer across the ring, ring fill, names and branch colours. The kit as it was wrote
 /// these files (`Baseline/`); the kit as it is has to write the same.
 enum SnapshotCases {
     struct Case {
@@ -90,7 +90,7 @@ enum SnapshotCases {
         out += "fill " + layout.fill.map(bits).joined(separator: " ") + "\n"
         out += "measured " + RingLayout.fill(tree: tree, focus: focus, parts: parts).map(bits).joined(separator: " ") + "\n"
         for (i, p) in layout.pieces.enumerated() {
-            out += "P \(i) \(p.node) \(p.tail) \(String(p.key, radix: 16)) \(bits(p.a0)) \(bits(p.a1)) \(bits(p.r0)) \(bits(p.r1)) "
+            out += "P \(i) \(p.node) \(String(p.key, radix: 16)) \(bits(p.a0)) \(bits(p.a1)) \(bits(p.r0)) \(bits(p.r1)) "
             out += "\(p.ring) \(p.parent) \(p.end) \(p.isSmaller ? 1 : 0) \(p.smallerCount) \(bits(p.color)) \(look(p)) "
             out += "\(bits(p.seed)) \(p.size) \(bits(p.calm)) \(bits(p.marked)) \(bits(p.deeper))\n"
         }
@@ -101,11 +101,11 @@ enum SnapshotCases {
         for node in 0..<UInt32(c.data.nodes.count) {
             let piece = layout.piece(of: node).map(String.init) ?? "-"
             let near = layout.nearestPiece(to: node, tree: tree).map(String.init) ?? "-"
-            out += "N \(node) \(piece) \(near) \(RingLayout.chainTail(tree: tree, node))\n"
+            out += "N \(node) \(piece) \(near)\n"
         }
         for node in 0..<UInt32(c.data.nodes.count) where c.data.nodes[Int(node)].folder && !(node == 0 && c.data.halves) {
             let v = RingLayout.visibleChildren(tree: tree, of: node)
-            out += "V \(node) \(v.kids.map(String.init).joined(separator: ",")) \(v.tail) \(v.ownBytes)\n"
+            out += "V \(node) \(v.kids.map(String.init).joined(separator: ",")) \(v.ownBytes)\n"
         }
         for a in 0..<96 {
             let angle = Float(a) / 96 * 2 * .pi + 0.013

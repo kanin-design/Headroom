@@ -24,15 +24,15 @@ struct DriveInfo: Codable, Identifiable, Equatable, Hashable, Sendable {
 
     static func title(ofFileSystem raw: String) -> String {
         switch raw.lowercased() {
-        case "apfs": "APFS"
-        case "exfat": "exFAT"
-        case "hfs": "Mac OS Extended"
-        case "msdos": "MS-DOS (FAT32)"
-        case "ntfs": "NTFS"
-        case "smbfs": "SMB"
-        case "afpfs": "AFP"
-        case "nfs": "NFS"
-        case "": "Unknown"
+        case "apfs": UIText.Drives.apfs
+        case "exfat": UIText.Drives.exFAT
+        case "hfs": UIText.Drives.macOSExtended
+        case "msdos": UIText.Drives.msDOSFAT32
+        case "ntfs": UIText.Drives.ntfs
+        case "smbfs": UIText.Drives.smb
+        case "afpfs": UIText.Drives.afp
+        case "nfs": UIText.Drives.nfs
+        case "": UIText.Drives.unknown
         default: raw.uppercased()
         }
     }

@@ -151,32 +151,30 @@ enum CheckProblem: Equatable {
 
     var text: String {
         switch self {
-        case .gone: "Not found."
-        case .someGone(let n): "\(n) not found."
-        case .protected: "Protected by macOS."
-        case .appOpen(let name, _): "\(name) is open."
+        case .gone: UIText.Inspector.FreeUp.Checks.notFound
+        case .someGone(let n): UIText.Inspector.FreeUp.Checks.someNotFound(n)
+        case .protected: UIText.Inspector.FreeUp.Checks.protectedByMacOS
+        case .appOpen(let name, _): UIText.Inspector.FreeUp.Checks.isOpen(name)
         case .inUse(let process, _, let others, let runFromHere): Self.inUseText(process, others: others, runFromHere: runFromHere)
-        case .someInUse(let n, let process): "\(n) in use by \(process), skipped for now."
-        case .changed(let date): "Changed \(Self.ago(date)), after it was selected."
-        case .noGain(let other): "Frees nothing: hardlinked or cloned with \(other)."
-        case .linkedOutOfSight(let bytes): "\(formatBytes(bytes)) is hardlinked where Headroom can't read, so less may be freed."
-        case .diskMissing(let name): "\(name) isn't connected."
-        case .differentDisk(let name): "A different disk named \(name) is connected. Nothing on it will be touched."
-        case .alreadyThere: "Already in that folder."
-        case .noRoom(let needed, let free): "Needs \(formatBytes(needed)). That disk has \(formatBytes(free)) free."
-        case .tooBigForDisk(let name): "\(name) can't hold files over 4 GB."
-        case .tooManyToCheck: "Too many files to check for changes."
-        case .needsPassword: "Requires your password."
+        case .someInUse(let n, let process): UIText.Inspector.FreeUp.Checks.inUseBySkipped(n, process)
+        case .changed(let date): UIText.Inspector.FreeUp.Checks.changedAfterSelected(Self.ago(date))
+        case .noGain(let other): UIText.Inspector.FreeUp.Checks.freesNothing(with: other)
+        case .linkedOutOfSight(let bytes): UIText.Inspector.FreeUp.Checks.linkedOutOfSight(formatBytes(bytes))
+        case .diskMissing(let name): UIText.Inspector.FreeUp.Checks.notConnected(name)
+        case .differentDisk(let name): UIText.Inspector.FreeUp.Checks.differentDisk(name)
+        case .alreadyThere: UIText.Inspector.FreeUp.Checks.alreadyInThatFolder
+        case .noRoom(let needed, let free): UIText.Inspector.FreeUp.Checks.needsRoom(formatBytes(needed), free: formatBytes(free))
+        case .tooBigForDisk(let name): UIText.Inspector.FreeUp.Checks.cantHold(name)
+        case .tooManyToCheck: UIText.Inspector.FreeUp.Checks.tooManyFilesToCheck
+        case .needsPassword: UIText.Inspector.FreeUp.Checks.requiresYourPassword
         case .couldntGo(let why, _): why
         }
     }
 
     private static func inUseText(_ process: String, others: Int, runFromHere: Bool) -> String {
-        let who = others == 0 ? process : "\(process) and \(others) more"
-        let doing =
-            runFromHere
-            ? (others == 0 ? "is running from here" : "are running from here") : (others == 0 ? "has a file open here" : "have files open here")
-        return "\(who) \(doing)."
+        runFromHere
+            ? UIText.Inspector.FreeUp.Checks.runningFromHere(process, others: others)
+            : UIText.Inspector.FreeUp.Checks.fileOpenHere(process, others: others)
     }
 
     private static func ago(_ date: Date) -> String { LastUse.ago(date, now: Date()) }

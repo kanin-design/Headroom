@@ -59,8 +59,8 @@ extension SunburstChart {
         view.movesWindow = movesWindow
         view.accessibilityKind = accessibilityKind
         view.accessibilityName = { [weak self] in
-            guard let self else { return "Chart" }
-            return self.accessibilityTitle?() ?? "Chart of " + self.name(self.focus)
+            guard let self else { return SunburstText.Accessibility.chart }
+            return self.accessibilityTitle?() ?? SunburstText.Accessibility.chartOf(self.name(self.focus))
         }
         view.accessibilityPicture = { [weak self] in
             guard let self else { return nil }
@@ -71,7 +71,7 @@ extension SunburstChart {
         view.describePiece = { [weak self] piece, share in
             guard let self else { return ("", "") }
             if let describe = self.describe { return describe(piece, share) }
-            return (self.pieceName(piece), "\(self.amountText(piece)), \(Self.percent(share))")
+            return (self.pieceName(piece), SunburstText.Accessibility.pieceValue(self.amountText(piece), Self.percent(share)))
         }
         view.onPress = { [weak self] index in self?.click(piece: index, count: 1) }
     }
@@ -108,7 +108,7 @@ extension SunburstChart {
         case .piece(let p), .label(let p):
             // "Smaller items" stand for what holds them, which is already in view.
             guard !p.isGathered, p.piece < engine.layout.pieces.count else { return }
-            zoom(into: engine.layout.pieces[p.piece].tail)
+            zoom(into: engine.layout.pieces[p.piece].node)
         case .nothing:
             break
         }
@@ -144,8 +144,8 @@ extension SunburstChart {
         let p = engine.layout.pieces[index]
         let pointed = SunburstPointed(p, at: index)
         if onClick?(SunburstClick(target: .piece(pointed), count: 1, byPinch: true)) == true { return }
-        guard !p.isSmaller, tree.firstChild(of: RingLayout.chainTail(tree: tree, p.tail)) != 0 else { return }
-        zoom(into: p.tail)
+        guard !p.isSmaller, tree.firstChild(of: p.node) != 0 else { return }
+        zoom(into: p.node)
     }
 
     /// Back out, the app's way if it has one.

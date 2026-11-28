@@ -14,9 +14,9 @@ struct AboutView: View {
                 .frame(width: 128, height: 128)
             logo
                 .padding(.top, 6)
-            Text("Version \(version)  ·  Build \(build)")
+            Text(UIText.Windows.About.version(version, build: build))
                 .font(Kit.Font.body.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Kit.Text.secondary)
                 .textSelection(.enabled)
                 .padding(.top, 14)
             update
@@ -32,11 +32,11 @@ struct AboutView: View {
     @ViewBuilder
     private var update: some View {
         if case .available(let release) = Updater.shared.state {
-            Button("Update to \(Updater.name(of: release))") { openWindow(id: "update") }
+            Button(UIText.Windows.About.updateTo(Updater.name(of: release))) { openWindow(id: "update") }
                 .buttonStyle(.glassProminent)
                 .controlSize(.small)
         } else {
-            Button("Check for Updates…") {
+            Button(UIText.Shared.checkForUpdates) {
                 Updater.shared.checkNow()
                 openWindow(id: "update")
             }
@@ -53,9 +53,9 @@ struct AboutView: View {
                 .interpolation(.high)
                 .scaledToFit()
                 .frame(width: 200)
-                .accessibilityLabel("Headroom")
+                .accessibilityLabel(UIText.Shared.appName)
         } else {
-            Text("Headroom")
+            Text(UIText.Shared.appName)
                 .font(Kit.Font.title)
         }
     }

@@ -41,26 +41,28 @@ struct ListRow<Mark: View, Trailing: View>: View {
             HStack(alignment: compact ? .center : .top, spacing: spacing) {
                 mark()
                     .frame(width: markWidth, height: compact ? nil : 16)
-                VStack(alignment: .leading, spacing: Kit.Space.hairline) {
-                    FittedText(forms: titles.count > 1 ? titles : [title], font: compact ? FittedText.detail : FittedText.title)
-                        .foregroundStyle(isQuiet ? Kit.Text.tertiary : (compact ? Kit.Text.secondary : Kit.Text.primary))
-                    if let detail {
-                        FittedText(forms: details.count > 1 ? details : [detail], font: FittedText.detail)
-                            .foregroundStyle(Kit.Text.tertiary)
+                // The value stands on the name's baseline, whatever size each is written in.
+                HStack(alignment: compact ? .center : .firstTextBaseline, spacing: 0) {
+                    VStack(alignment: .leading, spacing: Kit.Space.hairline) {
+                        FittedText(forms: titles.count > 1 ? titles : [title], font: compact ? FittedText.detail : FittedText.title)
+                            .foregroundStyle(isQuiet ? Kit.Text.tertiary : (compact ? Kit.Text.secondary : Kit.Text.primary))
+                        if let detail {
+                            FittedText(forms: details.count > 1 ? details : [detail], font: FittedText.detail)
+                                .foregroundStyle(Kit.Text.tertiary)
+                        }
+                        if let warning {
+                            Text(warning)
+                                .font(Kit.Font.detail)
+                                .foregroundStyle(Kit.amber)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                        }
                     }
-                    if let warning {
-                        Text(warning)
-                            .font(Kit.Font.detail)
-                            .foregroundStyle(Kit.amber)
-                            .lineLimit(2)
-                            .truncationMode(.middle)
-                    }
+                    // All the room up to the value, which the name and the line under it are written to fit.
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, compact ? Kit.Space.small : Kit.Space.large)
+                    trailing()
                 }
-                // All the room up to the value, which the name and the line under it are written to fit.
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, compact ? Kit.Space.small : Kit.Space.large)
-                trailing()
-                    .padding(.top, compact ? 0 : Kit.Space.hairline)
             }
             if let share {
                 ShareLine(fraction: share.fraction, colour: share.colour)
@@ -225,7 +227,7 @@ enum ListNames {
         guard parts.count > 2 else { return [path] }
         var forms = [path]
         for keep in stride(from: parts.count - 2, through: 1, by: -1) {
-            forms.append(([parts[0], "…"] + parts.suffix(keep)).joined(separator: "/"))
+            forms.append(([parts[0], UIText.Shared.leftOutFolders] + parts.suffix(keep)).joined(separator: "/"))
         }
         return forms
     }
@@ -278,6 +280,13 @@ struct FolderGroup<Item: Identifiable> {
     let trailing: String
     var trailingColour: Color = Kit.Text.secondary
     var isFlagged = false
+
+    /// Open or shut as a click on it last left it; with no click yet, open when there's little in the whole list
+    /// (`openAtFirst`), or where something needs a look. A choice is kept as it was made, not as a change from how it
+    /// started: a list that grows past a few files, or a file that fails, doesn't turn it the other way.
+    func isOpen(chosen: Bool?, openAtFirst: Bool) -> Bool {
+        chosen ?? (openAtFirst || isFlagged)
+    }
 }
 
 /// Files a group for each folder: where they are said once, with how many and how much, then the files under it. Open when
@@ -290,7 +299,8 @@ struct FolderGroups<Item: Identifiable, Row: View>: View {
     /// What a right-click on a folder offers.
     var menu: ((FolderGroup<Item>) -> AnyView)? = nil
     @ViewBuilder let row: (Item) -> Row
-    @State private var toggled: Set<String> = []
+    /// Each folder opened or shut by a click, by its path.
+    @State private var chosen: [String: Bool] = [:]
 
     /// How far a row is in from its folder: past the folder's arrow, so its mark is under the folder's icon.
     private static var indent: CGFloat { Kit.markSlot + Kit.Space.regular }
@@ -298,7 +308,7 @@ struct FolderGroups<Item: Identifiable, Row: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Kit.Space.hairline) {
             ForEach(groups, id: \.folder) { group in
-                let open = (openAtFirst || group.isFlagged) != toggled.contains(group.folder)
+                let open = group.isOpen(chosen: chosen[group.folder], openAtFirst: openAtFirst)
                 if let menu {
                     header(group, open: open).contextMenu { menu(group) }
                 } else {
@@ -317,9 +327,7 @@ struct FolderGroups<Item: Identifiable, Row: View>: View {
     /// Not a `ListRow`: a folder's line has two marks, its arrow and its icon, so its files' marks line up under the icon.
     private func header(_ group: FolderGroup<Item>, open: Bool) -> some View {
         Button {
-            Motion.animate(.snappy(duration: 0.18)) {
-                if toggled.contains(group.folder) { toggled.remove(group.folder) } else { toggled.insert(group.folder) }
-            }
+            Motion.animate(.snappy(duration: 0.18)) { chosen[group.folder] = !open }
         } label: {
             HStack(spacing: Kit.Space.regular) {
                 DisclosureChevron(isOpen: open)
@@ -345,6 +353,6 @@ struct FolderGroups<Item: Identifiable, Row: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(open ? "Hide files" : "Show files")
+        .help(open ? UIText.Inspector.hideFiles : UIText.Inspector.showFiles)
     }
 }

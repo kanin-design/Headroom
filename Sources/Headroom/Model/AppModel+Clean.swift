@@ -16,7 +16,7 @@ extension AppModel {
         let others = otherCopies.mapValues { (title: $0.title, bytes: $0.bytes) }
         let fullAccess = hasFullAccess
         let failedBefore = cleanFailures
-        let stop = beginRemoval(CleanProgress(done: 0, total: 0, title: "Checking…"))
+        let stop = beginRemoval(CleanProgress(done: 0, total: 0, title: UIText.Inspector.FreeUp.checking))
 
         Task.detached(priority: .userInitiated) {
             let result = Self.adding(
@@ -50,7 +50,7 @@ extension AppModel {
             let gone = goneIDs
             await MainActor.run {
                 self.checks = result
-                self.cleanProgress = CleanProgress(done: 0, total: total, title: "Starting…")
+                self.cleanProgress = CleanProgress(done: 0, total: total, title: UIText.Inspector.FreeUp.starting)
             }
             var failedPaths: [String: [String]] = [:]
             var reasons: [String: CheckProblem] = [:]
@@ -71,7 +71,7 @@ extension AppModel {
                                 progress in
                                 guard pace.isDue() else { return }
                                 let update = CleanProgress(
-                                    done: soFar, total: total, title: "Copying \(name)…", bytesDone: progress.bytesDone,
+                                    done: soFar, total: total, title: UIText.Inspector.FreeUp.copying(name), bytesDone: progress.bytesDone,
                                     bytesTotal: progress.bytesTotal)
                                 Task { @MainActor in if self.cleanProgress != nil { self.cleanProgress = update } }
                             }
@@ -131,12 +131,12 @@ extension AppModel {
     func sendToTrash(_ thing: NamedThing, anyway: Bool = false) {
         guard let node = thing.single, node != 0, let tree, mayEditPlan() else { return }
         guard !tree.isPartial else {
-            showTip("Still scanning.")
+            showTip(UIText.Messages.stillScanning)
             return
         }
         let title = displayName(node)
         guard let path = planPath(node, in: tree), let raw = tree.path(node), Safety.canTrash(raw) else {
-            showTip("\(title) is protected.")
+            showTip(UIText.Messages.isProtected(title))
             return
         }
         let item = PlanItem(
@@ -172,9 +172,9 @@ extension AppModel {
 
         var title: String {
             switch self {
-            case .delete: "Delete"
-            case .hardlink: "Hardlink"
-            case .symlink: "Symlink"
+            case .delete: UIText.Inspector.Copies.delete
+            case .hardlink: UIText.Inspector.Copies.hardlink
+            case .symlink: UIText.Inspector.Copies.symlink
             }
         }
 
@@ -193,7 +193,7 @@ extension AppModel {
     func takeCopies(_ group: CopyGroup, _ action: CopyAction) {
         guard group.kind == .duplicate, let tree, mayEditPlan(), !isCleaning else { return }
         guard !tree.isPartial else {
-            showTip("Still scanning.")
+            showTip(UIText.Messages.stillScanning)
             return
         }
         var pairs: [(node: UInt32, path: String, kept: String, item: PlanItem)] = []
@@ -202,7 +202,12 @@ extension AppModel {
             guard let path = planPath(extra, in: tree), let raw = tree.path(extra), Safety.canTrash(raw), let kept = tree.path(keeper) else {
                 continue
             }
-            let note = action == .delete ? "Duplicate of \(tree.friendlyPath(keeper))" : "\(action.title) to \(tree.friendlyPath(keeper))"
+            let note =
+                switch action {
+                case .delete: UIText.Shared.duplicateOf(tree.friendlyPath(keeper))
+                case .hardlink: UIText.Inspector.FreeUp.hardlinkTo(tree.friendlyPath(keeper))
+                case .symlink: UIText.Inspector.FreeUp.symlinkTo(tree.friendlyPath(keeper))
+                }
             pairs.append(
                 (
                     extra, path, kept,
@@ -213,7 +218,7 @@ extension AppModel {
                 ))
         }
         guard !pairs.isEmpty else {
-            showTip("These files are protected.")
+            showTip(UIText.Messages.theseFilesAreProtected)
             return
         }
         let apps = runningApps()
@@ -269,7 +274,7 @@ extension AppModel {
     {
         cleanProgress = nil
         if linked.isEmpty {
-            showTip("Nothing changed. \(why?.text ?? "")", for: 6)
+            showTip([UIText.Messages.nothingChanged, why?.text].compactMap { $0 }.joined(separator: " "), for: 6)
         } else {
             for l in linked {
                 didMove(l.path, to: l.place, identity: l.identity, item: l.item, trueBytes: share, tree: tree, linkedTo: l.linkedTo)
@@ -279,15 +284,14 @@ extension AppModel {
             rescanWhenBack = true
             refreshShownRows()
             showWhatLeft(of: tree)
-            let copies = linked.count == 1 ? "1 copy" : "\(linked.count) copies"
-            let left = why.map { " Skipped some: \($0.text)" } ?? ""
             let done =
                 switch action {
-                case .delete: "Moved \(copies) of \(title) to the Trash."
-                case .hardlink: "Hardlinked \(copies) of \(title)."
-                case .symlink: "Symlinked \(copies) of \(title)."
+                case .delete: UIText.Messages.movedCopies(linked.count, of: title)
+                case .hardlink: UIText.Messages.hardlinkedCopies(linked.count, of: title)
+                case .symlink: UIText.Messages.symlinkedCopies(linked.count, of: title)
                 }
-            showTip(done + left, for: 8, offeringUndo: true)
+            let left = why.map { UIText.Messages.skippedSome($0.text) }
+            showTip([done, left].compactMap { $0 }.joined(separator: " "), for: 8, offeringUndo: true)
         }
         endRemoval()
     }
@@ -295,7 +299,7 @@ extension AppModel {
     /// You were told what's using it, and it goes anyway. The map may have been read again while you were deciding.
     func sendAnyway(_ busy: BusyThing) {
         guard let tree, let node = tree.find(path: busy.path) else {
-            showTip("\(busy.title) is no longer there.")
+            showTip(UIText.Messages.noLongerThere(busy.title))
             return
         }
         sendToTrash(NamedThing(node), anyway: true)
@@ -318,7 +322,7 @@ extension AppModel {
             showWhatLeft(of: tree)
             let there = (moved.place as NSString).lastPathComponent
             showTip(
-                "Moved to Trash: \(item.title)" + (there == (path as NSString).lastPathComponent ? "" : " (shown as \(there))"), for: 8,
+                UIText.Messages.movedToTrash(item.title, renamed: there == (path as NSString).lastPathComponent ? nil : there), for: 8,
                 offeringUndo: true)
             if let looking {
                 if let next {
@@ -328,7 +332,7 @@ extension AppModel {
                 }
             }
         } else if busyToSend == nil {
-            showTip("\(item.title) wasn't moved. \(why?.text ?? "")", for: 6)
+            showTip([UIText.Messages.wasntMoved(item.title), why?.text].compactMap { $0 }.joined(separator: " "), for: 6)
         }
         endRemoval()
     }
@@ -341,7 +345,7 @@ extension AppModel {
         }
         guard let after = afterClean, after.state == .waiting, !after.things.isEmpty, mayEditPlan() else { return }
         undoClean()
-        showTip(after.things.count == 1 ? "Put back: \(after.things[0].title)" : "Put back \(after.things.count) items")
+        showTip(UIText.Messages.putBack(after.things.count, first: after.things[0].title))
     }
 
     // MARK: What a clean, a Send to Trash and taking out copies share
@@ -494,9 +498,7 @@ extension AppModel {
             putOnRecord(things, oldTrashItems: oldTrashItems, oldTrashBytes: oldTrashBytes, failed: failures, heldBack: heldBack)
         } else if failures > 0 {
             message =
-                failures == 1
-                ? "1 item couldn't be moved to the Trash. Details in Free Up."
-                : "\(failures) items couldn't be moved to the Trash. Details in Free Up."
+                UIText.Messages.couldntMoveToTrash(failures)
         }
         rescanWhenBack = true
         refreshShownRows()
@@ -550,11 +552,9 @@ extension AppModel {
                 if self.quitIfWaiting() { return }
                 if failures > 0 {
                     self.message =
-                        failures == 1
-                        ? "1 item couldn't be put back. It's still in the Trash."
-                        : "\(failures) items couldn't be put back. They're still in the Trash."
+                        UIText.Messages.couldntPutBack(failures)
                 } else if hadMoves {
-                    self.message = "Everything is back. The copies on the other disk remain."
+                    self.message = UIText.Messages.everythingIsBack
                 }
                 self.refreshShownRows()
                 if failures == 0, self.putBackWhatWasTakenOut() {
@@ -711,21 +711,24 @@ extension AppModel {
     func runBackup(copyOnly: Bool) {
         guard !isCleaning, let tree = workTree, !tree.isPartial, let destination = backup.destination else { return }
         guard let drive = connected(destination.drive) else {
-            showTip("Connect \(destination.drive.name) first.")
+            showTip(UIText.Messages.connectFirst(destination.drive.name))
             return
         }
         let ready = backupReady()
         guard !ready.items.isEmpty else {
-            showTip(ready.problem ?? "Nothing selected for Backup.")
+            showTip(ready.problem ?? UIText.Messages.nothingSelectedForBackup)
             return
         }
         let items = ready.items
         let root = BackupDestination(drive: drive, folder: destination.folder).root
         let job = DriveJob(
-            kind: copyOnly ? .copy : .move, title: (copyOnly ? "Copying to " : "Moving to ") + drive.name, driveName: drive.name,
+            kind: copyOnly ? .copy : .move,
+            title: copyOnly ? UIText.Inspector.Backup.copyingTo(drive.name) : UIText.Inspector.Backup.movingTo(drive.name),
+            driveName: drive.name,
             entries: items.map { DriveJob.Entry(id: $0.path, title: $0.title, bytes: $0.bytes) })
         // The card it's shown on carries on from the one that was selected: the drive's room, what frees nothing, who picked it.
-        job.room = DriveJob.Room(place: "\(destination.title) › \(BackupPaths.macFolder)", capacity: drive.capacity, free: drive.free)
+        job.room = DriveJob.Room(
+            place: UIText.Inspector.Backup.place(destination.title, BackupPaths.macFolder), capacity: drive.capacity, free: drive.free)
         job.freesNothing = backupSummary().freesNothing
         job.agent = items.compactMap(\.agent).first
         let stop = copyOnly ? job.stop : beginRemoval(CleanProgress(done: 0, total: items.count, title: job.title))
@@ -745,7 +748,7 @@ extension AppModel {
                 await MainActor.run { job.begin(index) }
                 if let users = open?.users(of: item.path) {
                     let who = users.first.process
-                    await MainActor.run { job.finish(index, .failed("In use by \(who).")) }
+                    await MainActor.run { job.finish(index, .failed(UIText.Inspector.Backup.inUseBy(who))) }
                     continue
                 }
                 let target = BackupPaths.onDrive(item.path, under: root)
@@ -770,7 +773,7 @@ extension AppModel {
                     continue
                 }
                 if copyOnly {
-                    let said = sent.copied.wasThere ? "Already on \(drive.name)" : "Copied"
+                    let said = sent.copied.wasThere ? UIText.Inspector.Backup.alreadyOn(drive.name) : UIText.Inspector.Backup.copied
                     await MainActor.run {
                         job.finish(index, .done(said))
                         self.backup.items.removeAll { $0.path == item.path }
@@ -792,7 +795,7 @@ extension AppModel {
                         self.movedNotes.removeAll { $0.notePath == note.notePath }
                         self.movedNotes.append(note)
                         if !self.backup.notes.contains(note.notePath) { self.backup.notes.append(note.notePath) }
-                        job.finish(index, .done(sent.copied.wasThere ? "Already on \(drive.name)" : "Moved"))
+                        job.finish(index, .done(sent.copied.wasThere ? UIText.Inspector.Backup.alreadyOn(drive.name) : UIText.Inspector.Backup.moved))
                     }
                 } catch {
                     // The copy is proved and stays on the drive, but the original couldn't go, so it's on both, and no note
@@ -800,7 +803,7 @@ extension AppModel {
                     unlink(note.notePath)
                     await MainActor.run { self.recordCopy(target, on: drive, hash: sent.copied.hash, size: sent.copied.size) }
                     let why = Cleaner.whyItFailed(error).text
-                    await MainActor.run { job.finish(index, .failed("Copied, but the original couldn't go to the Trash. \(why)")) }
+                    await MainActor.run { job.finish(index, .failed(UIText.Inspector.Backup.copiedButOriginalStays(why))) }
                 }
             }
             await MainActor.run {

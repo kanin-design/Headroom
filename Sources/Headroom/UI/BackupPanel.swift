@@ -4,8 +4,15 @@ import SwiftUI
 /// Backup: big files to move to another drive, what's selected to go, and what has gone, each with what can be done with it.
 struct BackupPanel: View {
     let model: AppModel
-    @State private var confirmDelete: [MovedNote] = []
-    @State private var confirmDriveDelete: [DriveFile] = []
+    /// What a delete asks about. What it asks stays as it was after a click, while the question goes away: only whether
+    /// it's asked changes.
+    @State private var lastCopies: [MovedNote] = []
+    @State private var asksLastCopies = false
+    @State private var driveFiles: [DriveFile] = []
+    @State private var asksDriveFiles = false
+
+    /// The most files a list here shows before saying how many more.
+    private static let most = 80
 
     var body: some View {
         ScrollView {
@@ -27,37 +34,35 @@ struct BackupPanel: View {
         }
         .scrollEdgeEffectStyle(.soft, for: .all)
         .scrollIndicators(.never)
+        .keepsItsPlace("backup", in: model)
         .alert(
-            confirmDelete.count == 1
-                ? "Delete “\(confirmDelete.first?.name ?? "")” from \(confirmDelete.first?.driveName ?? "the drive")?"
-                : "Delete \(confirmDelete.count) files from \(confirmDelete.first?.driveName ?? "the drive")?",
-            isPresented: Binding(get: { !confirmDelete.isEmpty }, set: { if !$0 { confirmDelete = [] } })
-        ) {
-            Button("Delete", role: .destructive) {
-                model.deleteLastCopy(confirmDelete)
-                confirmDelete = []
-            }
-            Button("Cancel", role: .cancel) { confirmDelete = [] }
-        } message: {
-            let bytes = confirmDelete.reduce(UInt64(0)) { $0 &+ $1.size }
-            Text("It's the only copy. \(formatBytes(bytes)) goes to the drive's Trash.")
+            Self.deleteTitle(lastCopies.count, name: lastCopies.first?.name, drive: lastCopies.first?.driveName),
+            isPresented: $asksLastCopies, presenting: lastCopies
+        ) { notes in
+            Button(UIText.Inspector.Backup.delete, role: .destructive) { model.deleteLastCopy(notes) }
+            Button(UIText.Inspector.Backup.cancel, role: .cancel) {}
+        } message: { notes in
+            let bytes = notes.reduce(UInt64(0)) { $0 &+ $1.size }
+            Text(UIText.Inspector.Backup.onlyCopy(formatBytes(bytes)))
         }
         .alert(
-            confirmDriveDelete.count == 1
-                ? "Delete “\(confirmDriveDelete.first?.title ?? "")” from \(confirmDriveDelete.first?.driveName ?? "the drive")?"
-                : "Delete \(confirmDriveDelete.count) files from \(confirmDriveDelete.first?.driveName ?? "the drive")?",
-            isPresented: Binding(get: { !confirmDriveDelete.isEmpty }, set: { if !$0 { confirmDriveDelete = [] } })
-        ) {
-            Button("Delete", role: .destructive) {
-                model.deleteFromDrive(confirmDriveDelete)
-                confirmDriveDelete = []
-            }
-            Button("Cancel", role: .cancel) { confirmDriveDelete = [] }
-        } message: {
-            let last = confirmDriveDelete.filter { $0.place != .both }.count
-            let trash = "\(confirmDriveDelete.first?.driveName ?? "the drive")'s Trash"
-            Text(last == confirmDriveDelete.count ? "Not on this Mac. Goes to \(trash)." : "\(last) aren't on this Mac. All go to \(trash).")
+            Self.deleteTitle(driveFiles.count, name: driveFiles.first?.title, drive: driveFiles.first?.driveName),
+            isPresented: $asksDriveFiles, presenting: driveFiles
+        ) { files in
+            Button(UIText.Inspector.Backup.delete, role: .destructive) { model.deleteFromDrive(files) }
+            Button(UIText.Inspector.Backup.cancel, role: .cancel) {}
+        } message: { files in
+            let last = files.filter { $0.place != .both }.count
+            let drive = files.first?.driveName
+            Text(
+                last == files.count
+                    ? UIText.Inspector.Backup.notOnThisMac(trashOf: drive) : UIText.Inspector.Backup.someNotOnThisMac(last, trashOf: drive))
         }
+    }
+
+    /// What a delete from a drive asks: the file by name, or how many.
+    private static func deleteTitle(_ count: Int, name: String?, drive: String?) -> String {
+        count == 1 ? UIText.Inspector.Backup.deleteOne(name ?? "", from: drive) : UIText.Inspector.Backup.deleteMany(count, from: drive)
     }
 
     // MARK: Where things go
@@ -71,14 +76,17 @@ struct BackupPanel: View {
         if destination == nil || tooBig || model.pair != nil {
             VStack(alignment: .leading, spacing: Kit.Space.medium) {
                 if destination == nil {
-                    Text("No drive chosen")
+                    Text(UIText.Inspector.Backup.noDriveChosen)
                         .font(Kit.Font.note)
                         .foregroundStyle(Kit.Text.secondary)
                         .padding(.horizontal, Kit.rowInset)
                 }
                 if let destination, tooBig {
-                    CardNote(text: "No files over 4 GB on \(destination.drive.name)", colour: Kit.amber, symbol: "exclamationmark.triangle.fill") {}
-                        .padding(.horizontal, Kit.rowInset)
+                    CardNote(
+                        text: UIText.Inspector.Backup.noFilesOver4GB(destination.drive.name), colour: Kit.amber,
+                        symbol: "exclamationmark.triangle.fill"
+                    ) {}
+                    .padding(.horizontal, Kit.rowInset)
                 }
                 if let pair = model.pair { PairLegend(model: model, pair: pair) }
             }
@@ -99,10 +107,11 @@ struct BackupPanel: View {
                         let tooBig = model.backup.destination?.drive.largestFile.map { item.bytes > $0 } == true
                         return Pick(
                             path: item.path, title: item.title, bytes: item.bytes,
-                            warning: tooBig ? model.backupWarning(item) : (nothing ? "Frees nothing" : nil),
+                            warning: tooBig ? model.backupWarning(item) : (nothing ? UIText.Shared.freesNothing : nil),
                             help: [item.reason, nothing ? model.backupWarning(item) : nil].compactMap { $0 }.joined(separator: "\n"),
                             deselect: { model.deselectForBackup([item.path]) }, keep: { model.keepOnMac(item.path, true) })
-                    }, enabled: !model.isCleaning, deselect: { picks in _ = model.deselectForBackup(picks.map(\.path)) })
+                    }, enabled: !model.isCleaning, openAtFirst: model.macPicksOpen,
+                    deselect: { picks in _ = model.deselectForBackup(picks.map(\.path)) })
             }
         }
     }
@@ -119,7 +128,7 @@ struct BackupPanel: View {
                         Pick(
                             path: file.path, title: file.title, bytes: file.bytes, warning: nil, help: file.place.title(drive: file.driveName),
                             deselect: { model.deselectDriveFile(file) }, keep: nil)
-                    }, enabled: !model.isCleaning,
+                    }, enabled: !model.isCleaning, openAtFirst: model.drivePicksOpen,
                     deselect: { picks in
                         let gone = Set(picks.map(\.path))
                         Motion.animate(.snappy(duration: 0.2)) { model.driveSelection.removeAll { gone.contains($0.path) } }
@@ -139,13 +148,14 @@ struct BackupPanel: View {
         let main = BackupBar.main(of: all)
         let list = all.filter { $0.id != main?.id }
         if !list.isEmpty {
-            PanelSection(title: "Actions") {
+            PanelSection(title: UIText.Inspector.Backup.actions) {
                 VStack(spacing: Kit.Space.medium) {
                     ForEach(list) { action in
                         ActionCard(action: action, enabled: !model.isCleaning, saidBelow: main?.blocked) {
                             // Deleting what this Mac doesn't also have is asked about first.
                             if action.kind == .delete, model.deleteNeedsAsking {
-                                confirmDriveDelete = model.driveSelection
+                                driveFiles = model.driveSelection
+                                asksDriveFiles = true
                             } else {
                                 model.perform(action)
                             }
@@ -161,14 +171,14 @@ struct BackupPanel: View {
     @ViewBuilder
     private var candidates: some View {
         let rows = model.backupCandidatesWaiting()
-        PanelSection(title: "Large Files") {
+        PanelSection(title: UIText.Inspector.Backup.largeFiles) {
             // In Changes, the Untouched window over the panel says how old, so there's one picker, not two.
             if model.view != .changes {
                 HStack(spacing: Kit.Space.regular) {
-                    PickerLabel(text: "Untouched")
+                    PickerLabel(text: UIText.Inspector.untouched)
                     Segmented(
-                        name: "Untouched for", options: [0, 30, 182, 365], selection: model.backupAge, title: Self.ageTitle,
-                        help: { $0 == 0 ? "Show every large file" : "Show files unchanged for \(Self.ageTitle($0)) or more" }
+                        name: UIText.Inspector.untouchedFor, options: [0, 30, 182, 365], selection: model.backupAge, title: Self.ageTitle,
+                        help: { $0 == 0 ? UIText.Inspector.Backup.showEveryLargeFile : UIText.Inspector.Backup.showUnchangedFor(Self.ageTitle($0)) }
                     ) { age in
                         model.backupAge = age
                     }
@@ -180,43 +190,49 @@ struct BackupPanel: View {
                 // Big files that are all selected, or on the drive already, leave nothing else to list.
                 EmptyNote(
                     title: model.workTree?.isPartial == true
-                        ? "Waiting for the scan"
-                        : model.backupCandidates().isEmpty ? "No files over \(formatBytes(BackupState.smallest)) here" : "Nothing else here")
+                        ? UIText.Shared.waitingForScan
+                        : model.backupCandidates().isEmpty
+                            ? UIText.Inspector.Backup.noFilesOverHere(formatBytes(BackupState.smallest)) : UIText.Inspector.Backup.nothingElseHere)
             }
-            let shown = Array(rows.prefix(80))
+            let shown = Array(rows.prefix(Self.most))
             let names = model.workTree.map { tree in shown.map { tree.name($0) } } ?? []
             let forms = Dictionary(zip(shown, ListNames.forms(names)), uniquingKeysWith: { a, _ in a })
             ForEach(shown, id: \.self) { node in
                 if let tree = model.workTree, let path = tree.path(node) {
                     let visible = PathMath.visible(path)
                     let when = tree.newest[Int(node)]
-                    let age = when > 0 ? " · " + LastUse.ago(Date(timeIntervalSince1970: TimeInterval(when)), now: Date()) : ""
+                    let age = when > 0 ? LastUse.ago(Date(timeIntervalSince1970: TimeInterval(when)), now: Date()) : nil
+                    let line = { (folder: String) in age.map { UIText.Inspector.Backup.folderAndAge(folder, $0) } ?? folder }
                     let folders = ListNames.folderForms(ofFile: visible)
                     ListRow(
                         title: tree.name(node), titles: forms[node] ?? [],
-                        detail: folders[0] + age, details: folders.map { $0 + age },
+                        detail: line(folders[0]), details: folders.map(line),
                         trailing: formatBytes(tree.totals[Int(node)]),
                         onTap: model.isCleaning ? nil : { model.selectForBackup([visible]) }
                     ) {
                         TickMark(false, color: Kit.blue)
-                            .help("Select")
+                            .help(UIText.Inspector.Backup.select)
                     }
                     .contextMenu {
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: visible)]) }
-                        Button("Keep on Mac") { model.keepOnMac(visible, true) }
+                        Button(UIText.Shared.showInFinder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: visible)]) }
+                        Button(UIText.Inspector.Backup.keepOnMac) { model.keepOnMac(visible, true) }
                     }
                 }
+            }
+            if rows.count > shown.count {
+                MoreLine(text: UIText.Inspector.moreSmaller(rows.count - shown.count))
+                    .padding(.horizontal, Kit.rowInset)
             }
         }
     }
 
     private static func ageTitle(_ days: Int) -> String {
         switch days {
-        case 0: "Any time"
-        case 30: "1 month"
-        case 182: "6 months"
-        case 365: "1 year"
-        default: "\(days) days"
+        case 0: UIText.Inspector.Backup.anyTime
+        case 30: UIText.Inspector.Backup.oneMonth
+        case 182: UIText.Inspector.Backup.sixMonths
+        case 365: UIText.Inspector.Backup.oneYear
+        default: UIText.Inspector.Backup.days(days)
         }
     }
 
@@ -226,23 +242,24 @@ struct BackupPanel: View {
     private var moved: some View {
         if !model.movedNotes.isEmpty {
             let total = model.movedNotes.reduce(UInt64(0)) { $0 &+ $1.size }
-            PanelSection(title: "Moved", trailing: "\(model.movedNotes.count) · \(formatBytes(total))") {
-                Button("Verify all") { model.verifyMoved(model.movedNotes.filter { model.drive(of: $0) != nil }) }
+            PanelSection(
+                title: UIText.Inspector.Backup.movedList, trailing: UIText.Inspector.Backup.filesAndSize(model.movedNotes.count, formatBytes(total))
+            ) {
+                Button(UIText.Inspector.Backup.verifyAll) { model.verifyMoved(model.movedNotes.filter { model.drive(of: $0) != nil }) }
                     .buttonStyle(.pill(Kit.blue))
                     .disabled(model.isCleaning || !model.movedNotes.contains { model.drive(of: $0) != nil })
-                    .help("Check each moved file on its drive")
+                    .help(UIText.Inspector.Backup.verifyAllHelp)
                     .padding(.leading, Kit.rowInset)
                     .padding(.bottom, Kit.Space.tight)
-                let forms = Dictionary(
-                    zip(model.movedNotes.map(\.notePath), ListNames.forms(model.movedNotes.map(\.name))),
-                    uniquingKeysWith: { a, _ in a })
-                ForEach(model.movedNotes, id: \.notePath) { note in
+                let shown = Array(model.movedNotes.prefix(Self.most))
+                let forms = Dictionary(zip(shown.map(\.notePath), ListNames.forms(shown.map(\.name))), uniquingKeysWith: { a, _ in a })
+                ForEach(shown, id: \.notePath) { note in
                     let connected = model.drive(of: note) != nil
-                    let on = "\(note.driveName)\(connected ? "" : " · not connected") · "
+                    let line = { (folder: String) in UIText.Inspector.Backup.movedDetail(note.driveName, connected: connected, folder) }
                     let folders = ListNames.folderForms(ofFile: note.originalPath)
                     ListRow(
                         title: note.name, titles: forms[note.notePath] ?? [],
-                        detail: on + folders[0], details: folders.map { on + $0 },
+                        detail: line(folders[0]), details: folders.map(line),
                         trailing: formatBytes(note.size)
                     ) {
                         Image(systemName: "externaldrive")
@@ -250,18 +267,28 @@ struct BackupPanel: View {
                             .foregroundStyle(Kit.Text.tertiary)
                     }
                     .contextMenu {
-                        Button("Move Back") { model.bringBack([note]) }.disabled(!connected || model.isCleaning)
-                        Button("Verify") { model.verifyMoved([note]) }.disabled(!connected || model.isCleaning)
-                        Button("Show Note in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: note.notePath)]) }
+                        Button(UIText.Inspector.Backup.moveBack) { model.bringBack([note]) }.disabled(!connected || model.isCleaning)
+                        Button(UIText.Inspector.Backup.verify) { model.verifyMoved([note]) }.disabled(!connected || model.isCleaning)
+                        Button(UIText.Inspector.Backup.showNoteInFinder) {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: note.notePath)])
+                        }
                         if let drive = model.drive(of: note) {
-                            Button("Show on \(drive.name)") {
+                            Button(UIText.Inspector.Backup.showOn(drive.name)) {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: note.pathOnDrive(mountedAt: drive.mountPath))])
                             }
                         }
                         Divider()
-                        Button("Delete from \(note.driveName)…", role: .destructive) { confirmDelete = [note] }.disabled(
-                            !connected || model.isCleaning)
+                        Button(UIText.Inspector.Backup.deleteFrom(note.driveName), role: .destructive) {
+                            lastCopies = [note]
+                            asksLastCopies = true
+                        }
+                        .disabled(!connected || model.isCleaning)
                     }
+                }
+                if model.movedNotes.count > shown.count {
+                    let rest = model.movedNotes.dropFirst(shown.count)
+                    MoreLine(text: UIText.Inspector.moreWithSize(rest.count, formatBytes(rest.reduce(UInt64(0)) { $0 &+ $1.size })))
+                        .padding(.horizontal, Kit.rowInset)
                 }
             }
         }
@@ -269,11 +296,13 @@ struct BackupPanel: View {
 
     @ViewBuilder
     private var kept: some View {
-        if !model.backup.keep.isEmpty {
-            Fold(title: "Kept on Mac", count: "\(model.backup.keep.count)") {
-                ForEach(model.backup.keep, id: \.self) { path in
+        let keep = model.backup.keep
+        if !keep.isEmpty {
+            Fold(title: UIText.Inspector.Backup.keptOnMac, count: "\(keep.count)", isOpen: model.fold("keptOnMac")) {
+                ForEach(keep.prefix(KeptLine.most), id: \.self) { path in
                     KeptLine(title: DiskTree.friendly(path)) { model.keepOnMac(path, false) }
                 }
+                if keep.count > KeptLine.most { KeptLine.more(keep.count - KeptLine.most) }
             }
         }
     }
@@ -290,31 +319,33 @@ private struct SelectionCard<Content: View>: View {
 
     var body: some View {
         let share = summary.bytes == 0 ? 1 : min(Double(summary.frees) / Double(summary.bytes), 1)
-        RingCard(title: "\(formatBytes(summary.bytes)) selected") {
+        RingCard(title: UIText.Inspector.selectedTitle(formatBytes(summary.bytes))) {
             CardRing(fraction: share, upTo: 1, accent: Kit.blue, text: "\(summary.files)")
-                .help(counted(summary.files, "file"))
+                .help(UIText.Inspector.Backup.selectedCount(summary.files))
         } lines: {
-            CardLine(text: freesText(summary.frees, on: "this Mac"))
+            CardLine(text: freesText(summary.frees, on: UIText.Shared.thisMacInText))
             if let chip = AgentChip(agents: agents, of: summary.files) { chip }
         } content: {
             if let destination = model.backup.destination {
                 let drive = model.connected(destination.drive)
                 RoomBar(
-                    place: "\(destination.title) › \(BackupPaths.macFolder)", capacity: drive?.capacity ?? 0, free: drive?.free ?? 0,
+                    place: UIText.Inspector.Backup.place(destination.title, BackupPaths.macFolder), capacity: drive?.capacity ?? 0,
+                    free: drive?.free ?? 0,
                     adds: summary.bytes,
-                    trailing: drive.map { "\(formatBytes($0.free &- min($0.free, summary.bytes))) free after" } ?? "Not connected",
+                    trailing: drive.map { UIText.Inspector.freeAfter(formatBytes($0.free &- min($0.free, summary.bytes))) }
+                        ?? UIText.Shared.notConnected,
                     trailingColour: drive == nil ? Kit.amber : Kit.Text.tertiary)
             }
             if !summary.freesNothing.isEmpty {
                 CardNote(
-                    text: summary.freesNothing.count == 1
-                        ? "1 frees nothing: its other copy stays"
-                        : "\(summary.freesNothing.count) free nothing: their other copies stay",
+                    text: UIText.Inspector.Backup.filesFreeNothing(summary.freesNothing.count),
                     colour: Kit.amber, symbol: "exclamationmark.triangle.fill"
                 ) {
-                    Button("Deselect") { Motion.animate(.snappy(duration: 0.2)) { _ = model.deselectForBackup(Array(summary.freesNothing)) } }
-                        .buttonStyle(.textLink(Kit.blue))
-                        .disabled(model.isCleaning)
+                    Button(UIText.Inspector.Backup.deselect) {
+                        Motion.animate(.snappy(duration: 0.2)) { _ = model.deselectForBackup(Array(summary.freesNothing)) }
+                    }
+                    .buttonStyle(.textLink(Kit.blue))
+                    .disabled(model.isCleaning)
                 }
             }
             Divider().overlay(Kit.Fill.hairline)
@@ -337,18 +368,20 @@ private struct DriveSelectionCard<Content: View>: View {
         let away = files.filter { $0.place == .onlyDrive || $0.place == .moved }
         let awayBytes = away.reduce(UInt64(0)) { $0 &+ $1.bytes }
         let share = away.isEmpty || bytes == 0 ? 1 : min(Double(awayBytes) / Double(bytes), 1)
-        RingCard(title: "\(formatBytes(bytes)) selected on \(driveName)") {
+        RingCard(title: UIText.Inspector.Backup.selectedOn(formatBytes(bytes), driveName)) {
             CardRing(fraction: share, accent: Kit.blue, text: "\(files.count)")
-                .help(counted(files.count, "file"))
+                .help(UIText.Inspector.Backup.selectedCount(files.count))
         } lines: {
             CardLine(
                 text: away.isEmpty
-                    ? "All on this Mac too" : (away.count == files.count && away.count > 1 ? "None on this Mac" : "\(away.count) not on this Mac"))
+                    ? UIText.Inspector.Backup.allOnThisMacToo
+                    : (away.count == files.count && away.count > 1
+                        ? UIText.Inspector.Backup.noneOnThisMac : UIText.Inspector.Backup.notOnThisMac(away.count)))
         } content: {
             let free = model.shownFree ?? 0
             RoomBar(
-                icon: "internaldrive.fill", place: "This Mac", capacity: model.shownCapacity, free: free, adds: awayBytes,
-                trailing: "\(formatBytes(free &- min(free, awayBytes))) free after")
+                icon: "internaldrive.fill", place: UIText.Shared.thisMac, capacity: model.shownCapacity, free: free, adds: awayBytes,
+                trailing: UIText.Inspector.freeAfter(formatBytes(free &- min(free, awayBytes))))
             Divider().overlay(Kit.Fill.hairline)
             content()
                 .padding(.horizontal, -Kit.rowInset)
@@ -374,6 +407,8 @@ private struct Pick: Identifiable {
 private struct PickList: View {
     let picks: [Pick]
     let enabled: Bool
+    /// Whether a folder starts open: decided as the list starts, not as it grows.
+    let openAtFirst: Bool
     let deselect: ([Pick]) -> Void
     /// How a folder is named: as a path you'd say, unless something better is given.
     var folderName: (String) -> String = { DiskTree.friendly($0) }
@@ -383,19 +418,21 @@ private struct PickList: View {
         Dictionary(grouping: picks, by: \.folder)
             .map { (folder: $0.key, picks: $0.value.sorted { $0.bytes > $1.bytes }, bytes: $0.value.reduce(UInt64(0)) { $0 &+ $1.bytes }) }
             .sorted { $0.bytes > $1.bytes }
-            .map { FolderGroup(folder: $0.folder, items: $0.picks, trailing: "\($0.picks.count) · \(formatBytes($0.bytes))") }
+            .map {
+                FolderGroup(folder: $0.folder, items: $0.picks, trailing: UIText.Inspector.Backup.filesAndSize($0.picks.count, formatBytes($0.bytes)))
+            }
     }
 
     var body: some View {
         let groups = Self.groups(picks)
         let forms = ListNames.forms(in: groups, name: \.title)
         FolderGroups(
-            groups: groups, openAtFirst: picks.count <= 10, folderName: folderName,
+            groups: groups, openAtFirst: openAtFirst, folderName: folderName,
             menu: { group in
                 AnyView(
                     Group {
-                        Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: group.folder)) }
-                        Button("Deselect") { deselect(group.items) }.disabled(!enabled)
+                        Button(UIText.Shared.showInFinder) { NSWorkspace.shared.open(URL(fileURLWithPath: group.folder)) }
+                        Button(UIText.Inspector.Backup.deselect) { deselect(group.items) }.disabled(!enabled)
                     })
             },
             row: { pick in
@@ -404,12 +441,12 @@ private struct PickList: View {
                     onTap: enabled ? { pick.deselect() } : nil
                 ) {
                     TickMark(true, color: Kit.blue)
-                        .help("Deselect")
+                        .help(UIText.Inspector.Backup.deselect)
                 }
                 .help(pick.help)
                 .contextMenu {
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: pick.path)]) }
-                    if let keep = pick.keep { Button("Keep on Mac", action: keep) }
+                    Button(UIText.Shared.showInFinder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: pick.path)]) }
+                    if let keep = pick.keep { Button(UIText.Inspector.Backup.keepOnMac, action: keep) }
                 }
             })
     }
@@ -433,7 +470,7 @@ private struct DriveJobCard: View {
         RingCard(title: job.isRunning ? job.title : job.summary) {
             if job.isRunning {
                 CardRing(fraction: job.fraction, accent: accent) {
-                    CardRingText(text: "\(Int(job.fraction * 100))%")
+                    CardRingText(text: UIText.Inspector.progressPercent(Int(job.fraction * 100)))
                         .contentTransition(.numericText(value: job.fraction))
                 }
             } else {
@@ -442,7 +479,7 @@ private struct DriveJobCard: View {
         } lines: {
             CardLine(text: job.status)
             if job.kind == .move, job.freed > 0 {
-                CardLine(text: "Freed \(formatBytes(job.freed)) on this Mac" + (job.isRunning ? " so far" : ""))
+                CardLine(text: UIText.Inspector.Backup.freedOnThisMac(formatBytes(job.freed), running: job.isRunning))
             }
             if let agent = job.agent { AgentChip(name: agent) }
         } content: {
@@ -451,7 +488,7 @@ private struct DriveJobCard: View {
                 let after = job.isRunning ? nil : model.backup.destination.flatMap { model.connected($0.drive) }.map(\.free)
                 RoomBar(
                     place: room.place, capacity: room.capacity, free: room.free, adds: total, landed: job.landed,
-                    trailing: "\(formatBytes(after ?? room.free &- min(room.free, job.landed))) free")
+                    trailing: UIText.Inspector.Backup.free(formatBytes(after ?? room.free &- min(room.free, job.landed))))
             }
             if job.isRunning, let index = job.current, index < job.entries.count {
                 let entry = job.entries[index]
@@ -462,7 +499,7 @@ private struct DriveJobCard: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer()
-                        Text(entry.step == .checking || job.kind == .verify ? "Verifying" : "Copying")
+                        Text(entry.step == .checking || job.kind == .verify ? UIText.Inspector.Backup.verifying : UIText.Inspector.Backup.copying)
                             .font(Kit.Font.detail)
                             .foregroundStyle(Kit.Text.tertiary)
                     }
@@ -474,7 +511,7 @@ private struct DriveJobCard: View {
                 .padding(.horizontal, -Kit.rowInset)
             // Stop is the button under the inspector while it runs.
             if !job.isRunning {
-                Button("Done") { model.dismissDriveJob() }
+                Button(UIText.Inspector.Backup.done) { model.dismissDriveJob() }
                     .buttonStyle(.pill)
             }
         }
@@ -508,7 +545,7 @@ private struct JobList: View {
             let failed = lines.contains { if case .failed = $0.entry.step { true } else { false } }
             let done = lines.filter { if case .done = $0.entry.step { true } else { false } }.count
             return FolderGroup(
-                folder: folder, items: lines, trailing: "\(done) of \(lines.count)",
+                folder: folder, items: lines, trailing: UIText.Inspector.Backup.folderProgress(done, of: lines.count),
                 trailingColour: done == lines.count ? Kit.Text.secondary : Kit.Text.tertiary, isFlagged: failed)
         }
     }
@@ -548,11 +585,11 @@ private enum StepLook {
     static func text(_ entry: DriveJob.Entry) -> String {
         switch entry.step {
         case .waiting: formatBytes(entry.bytes)
-        case .copying: "Copying"
-        case .checking: "Verifying"
+        case .copying: UIText.Inspector.Backup.copying
+        case .checking: UIText.Inspector.Backup.verifying
         case .done(let said): said
-        case .failed: "Failed"
-        case .stopped: "Skipped"
+        case .failed: UIText.Inspector.Backup.failed
+        case .stopped: UIText.Inspector.Backup.skipped
         }
     }
 
@@ -603,37 +640,48 @@ struct BackupBar: View {
         let main = Self.main(of: model.backupActions)
         VStack(alignment: .leading, spacing: Kit.Space.regular) {
             if let job = model.driveJob, job.isRunning {
-                Button("Stop") { job.stop.value = true }
+                Button(UIText.Shared.stop) { job.stop.value = true }
                     .buttonStyle(SoftButton())
                     .frame(maxWidth: .infinity)
+                BarSecondRow {}
             } else if let main {
                 Button {
                     model.perform(main)
                 } label: {
+                    // At the button's size, as every bar button's words are; what doesn't fit is in the tooltip.
                     Text(main.blocked ?? main.title)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
                 }
                 .buttonStyle(GoButton(moves: true))
                 .disabled(main.blocked != nil || model.isCleaning)
-                HStack {
-                    if main.kind == .move, main.blocked == nil, main.files < count {
-                        Text("\(count - main.files) can't move to \(model.backup.destination?.drive.name ?? "this drive")")
-                            .font(Kit.Font.detail)
-                            .foregroundStyle(Kit.amber)
-                    }
-                    Spacer(minLength: Kit.Space.medium)
-                    Button("Deselect all") { Motion.animate(.snappy(duration: 0.2)) { model.clearBackup() } }
-                        .buttonStyle(.textLink)
-                        .disabled(model.isCleaning)
+                .help(main.blocked ?? "")
+                BarSecondRow {
+                    secondRow(main, count: count)
                 }
             } else {
-                Button("Nothing selected") {}
+                Button(UIText.Shared.nothingSelected) {}
                     .disabled(true)
                     .buttonStyle(GoButton(moves: true))
+                BarSecondRow {}
             }
         }
         .modifier(BarChrome())
+    }
+
+    private func secondRow(_ main: AppModel.BackupAction, count: Int) -> some View {
+        HStack {
+            if main.kind == .move, main.blocked == nil, main.files < count {
+                Text(
+                    UIText.Inspector.Backup.cantMove(count - main.files, to: model.backup.destination?.drive.name)
+                )
+                .font(Kit.Font.detail)
+                .foregroundStyle(Kit.amber)
+            }
+            Spacer(minLength: Kit.Space.medium)
+            Button(UIText.Shared.deselectAll) { Motion.animate(.snappy(duration: 0.2)) { model.clearBackup() } }
+                .buttonStyle(.textLink)
+                .disabled(model.isCleaning)
+        }
     }
 }
 
@@ -662,7 +710,7 @@ private struct ActionCard: View {
         Button(action: run) {
             HStack(spacing: Kit.rowInset) {
                 VStack(alignment: .leading, spacing: Kit.Space.tight) {
-                    Text(action.title + (action.kind == .delete ? "…" : ""))
+                    Text(action.title)
                         .font(Kit.Font.strong)
                         .foregroundStyle(action.kind == .delete ? Kit.red : Kit.Text.primary)
                     // How many only when it's not all of what's selected: the summary above says that.
@@ -692,7 +740,7 @@ private struct PairLegend: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if !pair.online {
-                Text(pair.readAt.map { "Last read " + LastUse.ago($0, now: Date()) } ?? "Not read yet")
+                Text(pair.readAt.map { UIText.Inspector.Backup.lastRead(LastUse.ago($0, now: Date())) } ?? UIText.Inspector.Backup.notReadYet)
                     .font(Kit.Font.detail)
                     .foregroundStyle(Kit.amber)
             }
@@ -702,24 +750,20 @@ private struct PairLegend: View {
                         // The colours are the ring's in Backed Up; in Map the ring has the map's own.
                         if model.view == .copies {
                             Circle()
-                                .fill(
-                                    Color(
-                                        .displayP3, red: Double(pow(place.colour.x, 1 / 2.2)), green: Double(pow(place.colour.y, 1 / 2.2)),
-                                        blue: Double(pow(place.colour.z, 1 / 2.2)))
-                                )
+                                .fill(Color(linearP3: place.colour))
                                 .frame(width: 8, height: 8)
                         }
                         Text(place.title(drive: pair.driveName))
                             .font(Kit.Font.detail)
                             .foregroundStyle(Kit.Text.secondary)
                         if place == .onlyMac {
-                            Button("Select") { model.selectOnlyOnMac() }
+                            Button(UIText.Inspector.Backup.select) { model.selectOnlyOnMac() }
                                 .buttonStyle(.textLink(Kit.blue))
                                 .disabled(model.isCleaning)
-                                .help("Select every file only on this Mac")
+                                .help(UIText.Inspector.Backup.selectOnlyOnThisMacHelp)
                         }
                         Spacer(minLength: Kit.Space.medium)
-                        Text("\(count.files) · \(formatBytes(count.bytes))")
+                        Text(UIText.Inspector.Backup.filesAndSize(count.files, formatBytes(count.bytes)))
                             .font(Kit.Font.detail.monospacedDigit())
                             .foregroundStyle(Kit.Text.tertiary)
                     }

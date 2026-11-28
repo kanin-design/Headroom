@@ -144,44 +144,43 @@ final class DriveJob {
         // Afterwards the title says how it ended, so this says how long it took.
         if let finished {
             let seconds = finished.timeIntervalSince(started)
-            var parts = ["Took " + Self.duration(seconds)]
+            var parts = [UIText.Inspector.Backup.took(Self.duration(seconds))]
             if kind != .deleteFromDrive, seconds >= 1, doneBytes > 0 {
-                parts.append("\(formatBytes(UInt64(Double(doneBytes) / seconds)))/s")
+                parts.append(UIText.Inspector.Backup.perSecond(formatBytes(UInt64(Double(doneBytes) / seconds))))
             }
-            return parts.joined(separator: " · ")
+            return parts.joined(separator: UIText.Shared.factsSeparator)
         }
         let done = entries.filter(\.step.isOver).count
-        var parts = ["\(done) of \(entries.count)"]
-        if speed > 0 { parts.append("\(formatBytes(UInt64(speed)))/s") }
-        if let left = timeLeft { parts.append(Self.duration(left) + " left") }
-        return parts.joined(separator: " · ")
+        var parts = [UIText.Inspector.Backup.runProgress(done, of: entries.count)]
+        if speed > 0 { parts.append(UIText.Inspector.Backup.perSecond(formatBytes(UInt64(speed)))) }
+        if let left = timeLeft { parts.append(UIText.Inspector.Backup.timeLeft(Self.duration(left))) }
+        return parts.joined(separator: UIText.Shared.factsSeparator)
     }
 
     /// 12 s, 4 min, 1 h 5 min.
     static func duration(_ seconds: TimeInterval) -> String {
         let s = Int(seconds.rounded())
-        if s < 60 { return "\(max(s, 1)) s" }
-        if s < 3600 { return "\(s / 60) min" }
-        return "\(s / 3600) h \((s % 3600) / 60) min"
+        if s < 60 { return UIText.Inspector.Backup.seconds(max(s, 1)) }
+        if s < 3600 { return UIText.Inspector.Backup.minutes(s / 60) }
+        return UIText.Inspector.Backup.hoursMinutes(s / 3600, (s % 3600) / 60)
     }
 
     /// One line on how it ended.
     var summary: String {
         let n = doneCount, failed = failedCount
-        let files = counted(n, "file")
         let what =
             switch kind {
-            case .move: "\(files) moved to \(driveName)"
-            case .copy: "\(files) copied to \(driveName)"
-            case .bringBack: "\(files) back on this Mac"
-            case .copyToMac: "\(files) copied to this Mac"
-            case .verify: "\(files) verified"
-            case .deleteFromDrive: "\(files) moved to \(driveName)'s Trash"
+            case .move: UIText.Inspector.Backup.movedFiles(n, to: driveName)
+            case .copy: UIText.Inspector.Backup.copiedFiles(n, to: driveName)
+            case .bringBack: UIText.Inspector.Backup.filesBackOnMac(n)
+            case .copyToMac: UIText.Inspector.Backup.filesCopiedToMac(n)
+            case .verify: UIText.Inspector.Backup.filesVerified(n)
+            case .deleteFromDrive: UIText.Inspector.Backup.filesInDriveTrash(n, of: driveName)
             }
         var parts = [what]
         if kind != .verify, n > 0 { parts.append(formatBytes(doneBytes)) }
-        if failed > 0 { parts.append(failed == 1 ? "1 failed" : "\(failed) failed") }
-        if wasStopped { parts.append("stopped") }
-        return parts.joined(separator: " · ")
+        if failed > 0 { parts.append(UIText.Inspector.Backup.failedCount(failed)) }
+        if wasStopped { parts.append(UIText.Inspector.Backup.wasStopped) }
+        return parts.joined(separator: UIText.Shared.factsSeparator)
     }
 }

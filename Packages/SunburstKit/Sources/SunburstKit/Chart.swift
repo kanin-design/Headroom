@@ -172,7 +172,7 @@ public final class SunburstChart<Tree: SunburstTree> {
     // MARK: VoiceOver
 
     /// What VoiceOver calls the chart: "chart" by default, or "disk map", say.
-    @ObservationIgnored public var accessibilityKind = "chart" {
+    @ObservationIgnored public var accessibilityKind = SunburstText.Accessibility.kind {
         didSet { view?.accessibilityKind = accessibilityKind }
     }
     /// The chart's name to VoiceOver. By default "Chart of" and the node in the middle.
@@ -188,6 +188,9 @@ public final class SunburstChart<Tree: SunburstTree> {
         didSet {
             namedNodes = Set(labels.map(\.node))
             labelLights.keep(namedNodes)
+            // The name the pointer was on has gone. Its view says nothing as it goes, so its piece goes out here, as when
+            // the pointer leaves a name.
+            if let name = nameUnderPointer, !labels.contains(where: { $0.id == name }) { pointerLeftGoneLabel() }
             // New names, lit by what's pointed at as the old ones were.
             if hovered != nil { labelLight = labelLightNow() }
         }
@@ -218,6 +221,8 @@ public final class SunburstChart<Tree: SunburstTree> {
 
     /// Who points at the ring: the pointer, a name or the app, or a node held.
     @ObservationIgnored var attention = RingAttention()
+    /// The name at the side the pointer is on, by its id, from when it arrives until it leaves or something else points.
+    @ObservationIgnored var nameUnderPointer: UInt64?
     /// What's lit for the piece pointed at, so the names of what's lit light with it.
     @ObservationIgnored var pointedEmphasis: RingEmphasis?
     /// The piece `onPoint` last said, by its key, so it speaks only when that changes.
@@ -315,22 +320,18 @@ public final class SunburstChart<Tree: SunburstTree> {
     /// instead (`onOpen`). Says whether it zoomed.
     @discardableResult
     public func zoom(into node: UInt32) -> Bool {
-        let target = RingLayout.chainTail(tree: tree, node)
-        guard target != focus, tree.firstChild(of: target) != 0 else {
+        guard node != focus, tree.firstChild(of: node) != 0 else {
             if tree.firstChild(of: node) == 0 { onOpen?(node) }
             return false
         }
-        setFocus(target, .into(engine.layout.piece(of: node).map { engine.layout.pieces[$0] }))
+        setFocus(node, .into(engine.layout.piece(of: node).map { engine.layout.pieces[$0] }))
         return true
     }
 
     /// One level back out, toward the root.
     public func zoomOut() {
         guard focus != 0 else { return }
-        var up = tree.parent(of: focus)
-        // A folder drawn as one with the one it's nearly all of would show the same picture, so it's passed over.
-        while up != 0, RingLayout.chainTail(tree: tree, up) == focus { up = tree.parent(of: up) }
-        setFocus(up, .outFrom(focus))
+        setFocus(tree.parent(of: focus), .outFrom(focus))
     }
 
     /// Back to the root, in one move.
@@ -367,7 +368,7 @@ public final class SunburstChart<Tree: SunburstTree> {
             return SunburstSummary.Piece(
                 node: p.node, name: pieceName(p), size: p.size, sizeText: amountText(p),
                 share: Double(p.size) / Double(max(whole, 1)), ring: Int(p.ring),
-                inside: p.parent >= 0 ? layout.pieces[Int(p.parent)].tail : focus,
+                inside: p.parent >= 0 ? layout.pieces[Int(p.parent)].node : focus,
                 from: Double(p.a0) * 180 / .pi, to: Double(p.a1) * 180 / .pi,
                 isGathered: p.isSmaller, isMarked: p.marked > 0)
         }

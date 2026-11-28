@@ -10,31 +10,44 @@ struct LookCard: View {
     let model: AppModel
     let look: Look
     let isFolder: Bool
-    @State private var headerHeight: CGFloat = 0
-    @State private var footerHeight: CGFloat = 0
+
+    /// What the window's shape is made from: the height of the card's own parts, and a film's or a picture's shape.
+    private struct Shaping: Equatable {
+        var chrome: CGFloat
+        var aspect: CGFloat?
+    }
+
+    private static let space = "LookCard"
 
     var body: some View {
         // A map whose numbers change is a new map, so reading it is enough to follow them.
         if let tree = model.tree {
+            let aspect = model.lookDetails.node == look.node ? model.lookDetails.aspect : nil
             VStack(alignment: .leading, spacing: 0) {
                 header(tree)
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { _, height in headerHeight = height }
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(FrameReader { model.lookContentFrame = $0 })
+                    // The card's own parts are what's left of it around this, read once they're laid out, together with the
+                    // shape of what's shown. So the window takes a film's or a picture's shape once, from both, never first
+                    // from the header the last thing had.
+                    .onGeometryChange(for: Shaping.self) { proxy in
+                        let card = proxy.bounds(of: .named(Self.space))?.height ?? proxy.size.height
+                        return Shaping(chrome: (card - proxy.size.height).rounded(), aspect: aspect)
+                    } action: { shaping in
+                        model.lookChrome = shaping.chrome
+                        LookPanel.shared.fit()
+                    }
                 footer(tree)
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { _, height in footerHeight = height }
             }
-            // How tall the card's own parts are, so its window can give a film or a picture the rest, in its own shape.
-            .onChange(of: headerHeight + footerHeight, initial: true) { _, chrome in model.lookChrome = chrome }
+            .coordinateSpace(.named(Self.space))
         }
     }
 
     private func header(_ tree: DiskTree) -> some View {
         let node = look.node
         let thing = NamedThing(node)
-        let tail = RingLayout.chainTail(tree: tree, node)
-        let name = node == 0 ? model.realName(of: 0) : model.displayName(node) + (tail == node ? "" : " › " + tree.name(tail))
+        let name = node == 0 ? model.realName(of: 0) : model.displayName(node)
         let path = node == 0 || HiddenNames.isOn ? nil : tree.path(node).map(DiskTree.friendly)
         let bytes = tree.totals[Int(node)]
         return HStack(alignment: .top, spacing: Kit.rowInset) {
@@ -46,7 +59,7 @@ struct LookCard: View {
                         .font(Kit.Font.strong)
                 }
                 .buttonStyle(.symbol(circle: 26))
-                .help("Back")
+                .help(UIText.Shared.back)
             }
             if !HiddenNames.isOn, let real = model.realPath(of: node) {
                 Image(nsImage: FileIcons.icon(for: real))
@@ -56,10 +69,12 @@ struct LookCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 PanelTitle(title: name, subtitle: path, copyTitle: { model.copyName(of: thing) }, copySubtitle: { model.copyPath(of: thing) })
                 let details = model.lookDetails.node == node ? model.lookDetails : LookDetails()
-                if let facts = [model.facts(of: node), details.media].compactMap({ $0 }).joined(separator: " · ").nilIfEmpty {
+                if let facts = [model.facts(of: node), details.media].compactMap({ $0 }).joined(separator: UIText.Shared.factsSeparator).nilIfEmpty {
                     Self.line(facts)
                 }
-                if let decide = [details.lastUse, details.frees.map { freesText($0) }].compactMap({ $0 }).joined(separator: " · ").nilIfEmpty {
+                if let decide = [details.lastUse, details.frees.map { freesText($0) }].compactMap({ $0 }).joined(
+                    separator: UIText.Shared.factsSeparator
+                ).nilIfEmpty {
                     Self.line(decide)
                 }
                 if node != 0, let links = Accounting.hoverLine(node, bytes: bytes, in: tree) {
@@ -77,7 +92,7 @@ struct LookCard: View {
                     Image(systemName: "xmark")
                 }
                 .buttonStyle(.symbol(circle: 22))
-                .help("Close (Esc)")
+                .help(UIText.Card.close)
                 Text(tree.sizeText(node))
                     .font(Kit.Font.figure)
                     .foregroundStyle(Kit.Text.primary)
@@ -143,14 +158,16 @@ struct LookCard: View {
             Button {
                 model.openLooked()
             } label: {
-                footerLabel(goesIn ? "Go Into" : "Open", goesIn ? "arrow.right.circle" : "arrow.up.forward.app", named: named)
+                footerLabel(
+                    goesIn ? UIText.Card.goInto : UIText.Shared.open, goesIn ? "arrow.right.circle" : "arrow.up.forward.app",
+                    named: named)
             }
             .buttonStyle(.glass)
             if node != 0 {
                 Button {
                     model.reveal(node)
                 } label: {
-                    footerLabel("Show in Finder", "folder", named: named)
+                    footerLabel(UIText.Shared.showInFinder, "folder", named: named)
                 }
                 .buttonStyle(.glass)
             }
@@ -172,6 +189,7 @@ struct LookCard: View {
 private struct LookFolder: View {
     let model: AppModel
     let node: UInt32
+    @State private var pointing = LookPointing()
 
     private let pictureHeight: CGFloat = 78
 
@@ -181,13 +199,13 @@ private struct LookFolder: View {
             // The biggest, in the order the ring has them.
             let top = node == 0 ? Array(rows.prefix(300)) : tree.ordered(Array(rows.prefix(300)), by: model.sortBy)
             let biggest = Double(max(rows.first.map { tree.totals[Int($0)] } ?? 1, 1))
-            let own = node == 0 ? 0 : tree.nodes[Int(RingLayout.chainTail(tree: tree, node))].bytes
+            let own = node == 0 ? 0 : tree.nodes[Int(node)].bytes
             let pictures = model.lookMedia(of: node)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: Kit.Space.regular) {
                         if !pictures.isEmpty {
-                            LookPictures(model: model, files: pictures, height: pictureHeight)
+                            LookPictures(model: model, files: pictures, height: pictureHeight, pointing: pointing)
                         }
                         // Names cut as the ring cuts them, among this folder's (DESIGN.md, Names).
                         let forms = ListNames.forms(top.map { model.displayName($0) }, around: [tree.name(node)])
@@ -198,7 +216,7 @@ private struct LookFolder: View {
                                     title: model.displayName(row), titles: forms[index], trailing: tree.sizeText(row),
                                     isLit: model.lookCursor == index,
                                     markWidth: ListDot.size, share: (Double(tree.totals[Int(row)]) / biggest, colour),
-                                    onHover: { inside in model.highlight(node: inside ? row : nil) },
+                                    onHover: { inside in pointing.hover(row, inside: inside, in: model) },
                                     onTap: { model.showInLook(row) }
                                 ) {
                                     ListDot(colour: colour)
@@ -208,7 +226,7 @@ private struct LookFolder: View {
                             }
                             if own > 0 {
                                 ListRow(
-                                    title: "Smaller items here", trailing: formatBytes(own), markWidth: ListDot.size,
+                                    title: UIText.Card.smallerItems, trailing: formatBytes(own), markWidth: ListDot.size,
                                     share: (Double(own) / biggest, Kit.Text.quaternary)
                                 ) {
                                     ListDot(colour: Kit.Text.quaternary)
@@ -236,28 +254,17 @@ private struct LookPictures: View {
     let model: AppModel
     let files: [UInt32]
     let height: CGFloat
+    let pointing: LookPointing
     @State private var pictures: [UInt32: NSImage] = [:]
 
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Kit.Space.medium), count: 3), spacing: Kit.Space.medium) {
             ForEach(files, id: \.self) { file in
-                ZStack {
-                    Rectangle().fill(Kit.Fill.card)
-                    if let picture = pictures[file] {
-                        Image(nsImage: picture)
-                            .resizable()
-                            .scaledToFill()
-                            .transition(.opacity)
-                    }
-                }
-                .frame(height: height)
-                .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: Kit.Radius.row, style: .continuous))
-                .contentShape(Rectangle())
-                .onHover { inside in model.highlight(node: inside ? file : nil) }
-                .onTapGesture { model.showInLook(file) }
-                .named(NamedThing(file), in: model)
-                .help(model.realName(of: file))
+                LookPictureCell(picture: pictures[file], height: height)
+                    .onHover { inside in pointing.hover(file, inside: inside, in: model) }
+                    .onTapGesture { model.showInLook(file) }
+                    .named(NamedThing(file), in: model)
+                    .help(model.realName(of: file))
             }
         }
         .task(id: files) {
@@ -280,6 +287,64 @@ private struct LookPictures: View {
     }
 }
 
+/// One picture in the card's grid. The cell is sized first and the picture is laid over it, filling it and cut at its edges.
+/// Laid out with the cell, a wide picture made the cell as wide as itself, over the cells beside it, and so was the place
+/// that lights it.
+struct LookPictureCell: View {
+    let picture: NSImage?
+    let height: CGFloat
+
+    var body: some View {
+        Rectangle()
+            .fill(Kit.Fill.card)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .overlay {
+                if let picture {
+                    Image(nsImage: picture)
+                        .resizable()
+                        .scaledToFill()
+                        .transition(.opacity)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Kit.Radius.row, style: .continuous))
+            .contentShape(Rectangle())
+    }
+}
+
+/// Which of the card's rows or pictures lit the ring last. Moving straight from one to the next, the next can say the
+/// pointer is in before the last says it's out, so leaving one puts the light out only while it's still the one lit.
+@MainActor
+final class LookPointing {
+    private(set) var lit: UInt32?
+
+    /// What the ring is told.
+    enum Light: Equatable {
+        case on(UInt32)
+        case off
+    }
+
+    /// The pointer came onto `node`, or left it.
+    func hover(_ node: UInt32, inside: Bool, in model: AppModel) {
+        switch hover(node, inside: inside) {
+        case .on(let lit): model.highlight(node: lit)
+        case .off: model.highlight(node: nil)
+        case nil: break
+        }
+    }
+
+    /// What the ring is told when the pointer comes onto `node` or leaves it: nothing, when it leaves one that's no longer lit.
+    func hover(_ node: UInt32, inside: Bool) -> Light? {
+        if inside {
+            lit = node
+            return .on(node)
+        }
+        guard lit == node else { return nil }
+        lit = nil
+        return .off
+    }
+}
+
 /// Ticks it for Free Up from the card, in the colour of the box it's suggested in, or as something picked by hand.
 private struct FreeUpTick: View {
     let model: AppModel
@@ -292,11 +357,11 @@ private struct FreeUpTick: View {
         } label: {
             HStack(spacing: 7) {
                 TickMark(planned, color: model.planColour(of: node), size: 15)
-                Text("Free Up")
+                Text(UIText.Shared.freeUp)
             }
         }
         .buttonStyle(.glass)
-        .help(planned ? "Deselect in Free Up" : "Select in Free Up")
+        .help(planned ? UIText.Card.deselectInFreeUp : UIText.Card.selectInFreeUp)
     }
 }
 
@@ -312,11 +377,11 @@ private struct BackupTick: View {
         } label: {
             HStack(spacing: 7) {
                 TickMark(selected, color: Kit.blue, size: 15)
-                Text("Backup")
+                Text(UIText.Shared.backup)
             }
         }
         .buttonStyle(.glass)
-        .help(selected ? "Deselect for Backup" : "Select for Backup")
+        .help(selected ? UIText.Card.deselectForBackup : UIText.Card.selectForBackup)
     }
 }
 
@@ -348,15 +413,11 @@ private struct LookFilm: View {
 
     var body: some View {
         ZStack {
-            FilmView(player: film?.player)
-            Color.clear
-                .contentShape(Rectangle())
-                .padding(.bottom, 64)
-                .onTapGesture { film?.toggle() }
+            FilmView(player: film?.player) { film?.toggle() }
             if film?.isPlaying != true {
                 // A symbol drawn as big as the play button it is, not words.
                 Image(systemName: "play.fill")
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(Kit.Font.playMark)
                     .foregroundStyle(Kit.Text.primary)
                     .frame(width: 64, height: 64)
                     .glassEffect(.regular, in: Circle())
@@ -419,6 +480,8 @@ private final class FilmPlayer {
 
 private struct FilmView: NSViewRepresentable {
     let player: AVPlayer?
+    /// A click on the picture.
+    let click: () -> Void
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
@@ -426,16 +489,40 @@ private struct FilmView: NSViewRepresentable {
         view.showsFullScreenToggleButton = true
         view.videoGravity = .resizeAspect
         view.player = player
+        // A click on the picture is taken between the picture and the controls, where AVKit leaves room for an app's own
+        // views: wherever the controls are, and however tall, a click on them stays theirs.
+        if let overlay = view.contentOverlayView {
+            let clicks = FilmClickLayer(frame: overlay.bounds)
+            clicks.autoresizingMask = [.width, .height]
+            clicks.click = click
+            overlay.addSubview(clicks)
+        }
         return view
     }
 
     func updateNSView(_ view: AVPlayerView, context: Context) {
         if view.player !== player { view.player = player }
+        for case let clicks as FilmClickLayer in view.contentOverlayView?.subviews ?? [] { clicks.click = click }
     }
 
     static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) {
         view.player?.pause()
         view.player = nil
+    }
+}
+
+/// Plays a film or pauses it at a click on its picture. A double-click opens the film in its app, which the card's own
+/// watch of the mouse sees to (`AppModel.watchLookEvents`), so only the first click of one is this layer's. It's the first
+/// click in a window that never takes the keyboard, so it counts, and dragging on the picture doesn't move the window.
+private final class FilmClickLayer: NSView {
+    var click: () -> Void = {}
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        if event.clickCount == 1, bounds.contains(convert(event.locationInWindow, from: nil)) { click() }
     }
 }
 

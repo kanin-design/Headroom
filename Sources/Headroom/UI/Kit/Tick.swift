@@ -79,7 +79,9 @@ struct DisclosureButton: View {
             DisclosureChevron(isOpen: isOpen)
                 .foregroundStyle(isLit || isOpen ? Kit.Text.secondary : Kit.Text.quaternary)
                 .frame(width: width, height: 14)
-                .contentShape(Rectangle())
+                // Pressed over more than the arrow, so a click a few points off opens the row rather than ticking it. Only
+                // 20 high, about a compact row's height, so it barely reaches the rows above and below.
+                .contentShape(HitArea(width: 24, height: 20))
         }
         .buttonStyle(.plain)
         .help(isOpen ? help.hide : help.show)

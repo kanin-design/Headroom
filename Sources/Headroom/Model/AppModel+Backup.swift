@@ -121,9 +121,9 @@ extension AppModel {
 
     /// Why a drive can't be where Backup's files go, or nil when it can.
     func whyNotDestination(_ drive: DriveInfo) -> String? {
-        if let source = sourceDrive, drive.isSame(as: source) { return "Disk shown" }
-        if drive.mountPath == volume?.mountPath { return "Disk shown" }
-        if drive.isReadOnly { return "Read-only" }
+        if let source = sourceDrive, drive.isSame(as: source) { return UIText.Drives.diskShown }
+        if drive.mountPath == volume?.mountPath { return UIText.Drives.diskShown }
+        if drive.isReadOnly { return UIText.Drives.readOnly }
         return nil
     }
 
@@ -144,8 +144,8 @@ extension AppModel {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
-        panel.message = "Choose where Backup puts files. They go in \(BackupPaths.macFolder), at their full path."
+        panel.prompt = UIText.Drives.choosePanelButton
+        panel.message = UIText.Drives.choosePanelMessage(BackupPaths.macFolder)
         panel.directoryURL = URL(fileURLWithPath: backup.destination.flatMap { connected($0.drive) != nil ? $0.root : nil } ?? "/Volumes")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         if let why = chooseDestination(folder: url.path) { showTip(why) }
@@ -154,16 +154,19 @@ extension AppModel {
     /// A folder as where Backup's files go, wherever it's mounted. Says why not when it can't be.
     @discardableResult
     func chooseDestination(folder path: String) -> String? {
-        guard !isCleaning else { return "Headroom is busy." }
+        guard !isCleaning else { return UIText.Messages.headroomIsBusy }
         // Spelled as the system spells it, so it reads from the top of its drive: /tmp is /private/tmp.
         let real = PathMath.canonical(path)
-        guard let holder = DriveInfo.holding(real) else { return "That folder isn't there." }
+        guard let holder = DriveInfo.holding(real) else { return UIText.Messages.thatFolderIsntThere }
         switch whyNotDestination(holder) {
-        case "Disk shown"?: return "Choose a folder on another disk."
-        case let why?: return "\(holder.name) is \(why.lowercased())."
+        case UIText.Drives.diskShown?: return UIText.Messages.chooseAFolderOnAnother
+        case UIText.Drives.readOnly?: return UIText.Messages.driveIsReadOnly(holder.name)
+        case let why?: return why
         case nil: break
         }
-        guard let folder = BackupPaths.folder(real, onDriveAt: PathMath.canonical(holder.mountPath)) else { return "That folder isn't there." }
+        guard let folder = BackupPaths.folder(real, onDriveAt: PathMath.canonical(holder.mountPath)) else {
+            return UIText.Messages.thatFolderIsntThere
+        }
         // A drive the Finder doesn't list joins the ones Backup knows are there.
         if connected(holder) == nil { drives.append(holder) }
         chooseDestination(holder, folder: folder)
@@ -234,7 +237,7 @@ extension AppModel {
     /// and the drive's file system may not hold it.
     func backupWarning(_ item: BackupItem) -> String? {
         if let drive = backup.destination?.drive, let largest = drive.largestFile, item.bytes > largest {
-            return "Too big for \(drive.fileSystemTitle)"
+            return UIText.Inspector.Backup.tooBigFor(drive.fileSystemTitle)
         }
         if let memo = backupWarningMemo, memo.version == treeVersion, let said = memo.said[item.path] { return said }
         let said = linkWarning(item)
@@ -248,7 +251,7 @@ extension AppModel {
         let gain = AgentLook.gain(of: node, in: tree)
         guard let shared = gain["shared_with_other_copies"] as? [String: Any] else { return nil }
         let place = (shared["paths"] as? [String])?.first.map(DiskTree.friendly)
-        return "Frees nothing: hardlinked or cloned" + (place.map { " with \($0)" } ?? "")
+        return UIText.Inspector.Backup.freesNothingWith(place)
     }
 
     /// What Backup's list comes to, taken together: a file with a hard link or a clone elsewhere frees nothing while that
@@ -288,20 +291,20 @@ extension AppModel {
 
     /// What would stop Backup from running now, and what it would take.
     func backupReady() -> (items: [BackupItem], problem: String?) {
-        guard let destination = backup.destination else { return ([], "Choose a drive") }
-        guard let drive = connected(destination.drive) else { return ([], "Connect \(destination.drive.name)") }
-        if let why = whyNotDestination(drive) { return ([], why == "Disk shown" ? "Choose another drive" : why) }
+        guard let destination = backup.destination else { return ([], UIText.Inspector.Backup.chooseADrive) }
+        guard let drive = connected(destination.drive) else { return ([], UIText.Inspector.Backup.connect(destination.drive.name)) }
+        if let why = whyNotDestination(drive) { return ([], why == UIText.Drives.diskShown ? UIText.Inspector.Backup.chooseAnotherDrive : why) }
         var items = backup.items.filter { FileManager.default.fileExists(atPath: $0.path) }
         if let largest = drive.largestFile, items.contains(where: { $0.bytes > largest }) {
             items.removeAll { $0.bytes > largest }
-            if items.isEmpty { return ([], "\(drive.name) can't hold files over 4 GB") }
+            if items.isEmpty { return ([], UIText.Inspector.Backup.cantHoldOver4GB(drive.name)) }
         }
         // Room for it all, and a little over: a drive that's full to the last byte is one that fails halfway. A hundredth of
         // the drive, between 50 MB and 1 GB.
         let spare = min(max(drive.capacity / 100, 50_000_000), 1_000_000_000)
         let needed = items.reduce(UInt64(0)) { $0 &+ $1.bytes } &+ spare
         if needed > drive.free {
-            return ([], "Needs \(formatBytes(needed)) · \(formatBytes(drive.free)) free on \(drive.name)")
+            return ([], UIText.Inspector.Backup.needsRoom(formatBytes(needed), formatBytes(drive.free), drive.name))
         }
         return (items, nil)
     }
@@ -348,7 +351,8 @@ extension AppModel {
             planChanged()
             showTip(
                 tookFromFreeUp.count == 1
-                    ? "Removed from Free Up: \((tookFromFreeUp[0] as NSString).lastPathComponent)" : "\(tookFromFreeUp.count) removed from Free Up")
+                    ? UIText.Messages.removedFromFreeUp((tookFromFreeUp[0] as NSString).lastPathComponent)
+                    : UIText.Messages.removedFromFreeUp(count: tookFromFreeUp.count))
         }
         if picks.contains(where: { $0.outcome == .selected }) { backupChanged() }
         return picks
@@ -377,7 +381,7 @@ extension AppModel {
     func toggleBackup(_ node: UInt32) {
         // The picture on screen: with both sides, its numbers aren't the real map's.
         guard let tree, Int(node) < tree.count, !tree.isGhost(node), let raw = tree.path(node) else {
-            if let tree, tree.isGhost(node) { showTip("Already moved. Move it back from the Moved list.") }
+            if let tree, tree.isGhost(node) { showTip(UIText.Messages.alreadyMoved) }
             return
         }
         let path = PathMath.visible(raw)
@@ -403,11 +407,11 @@ extension AppModel {
             if files.allSatisfy({ picked.contains($0.path) }) {
                 let gone = Set(files.map(\.path))
                 driveSelection.removeAll { gone.contains($0.path) }
-                showTip(files.count == 1 ? "Deselected 1 file" : "Deselected \(files.count) files")
+                showTip(UIText.Messages.deselectedFiles(files.count))
             } else {
                 let added = files.filter { !picked.contains($0.path) }
                 driveSelection += added
-                showTip(added.count == 1 ? "Selected 1 file" : "Selected \(added.count) files")
+                showTip(UIText.Messages.selectedFiles(added.count))
             }
             refreshRing(.live)
             return
@@ -430,15 +434,15 @@ extension AppModel {
             }
         }
         guard !paths.isEmpty else {
-            showTip("No files of \(formatBytes(BackupState.smallest)) or more here")
+            showTip(UIText.Messages.noFilesOf(formatBytes(BackupState.smallest)))
             return
         }
         if paths.allSatisfy({ backup.has($0) }) {
             deselectForBackup(paths)
-            showTip(paths.count == 1 ? "Deselected 1 file" : "Deselected \(paths.count) files")
+            showTip(UIText.Messages.deselectedFiles(paths.count))
         } else {
             let added = selectForBackup(paths.filter { !backup.has($0) }).filter { $0.outcome == .selected }.count
-            showTip(added == 1 ? "Selected 1 file" : "Selected \(added) files")
+            showTip(UIText.Messages.selectedFiles(added))
         }
     }
 
@@ -472,7 +476,9 @@ extension AppModel {
         guard !isCleaning, let first = files.first else { return }
         let notes = notesByOriginalPath
         let known = expectedHashes()
-        runDriveJob(.copyToMac, title: "Copying from \(first.driveName)", driveName: first.driveName, entries: Self.entries(files)) { index, job in
+        runDriveJob(.copyToMac, title: UIText.Inspector.Backup.copyingFrom(first.driveName), driveName: first.driveName, entries: Self.entries(files))
+        {
+            index, job in
             let file = files[index]
             let note = notes[file.macPath]
             let expected = note?.sha256 ?? known[file.path] ?? Sidecar.hash(for: file.path)
@@ -482,7 +488,7 @@ extension AppModel {
                     report($0.phase, $0.bytes, $0.of)
                 }
                 if let note, Cleaner.mayAct(on: note.notePath) { unlink(note.notePath) }
-                return .done(copied.wasThere ? "Already on this Mac" : "Copied")
+                return .done(copied.wasThere ? UIText.Inspector.Backup.alreadyOnThisMac : UIText.Inspector.Backup.copied)
             } catch {
                 return .failed(((error as? DriveMover.Failure) ?? .io(error.localizedDescription)).text)
             }
@@ -499,16 +505,16 @@ extension AppModel {
         guard !isCleaning, let first = files.first else { return }
         let notes = notesByOriginalPath
         let known = expectedHashes()
-        runDriveJob(.verify, title: "Verifying", driveName: first.driveName, entries: Self.entries(files)) { index, job in
+        runDriveJob(.verify, title: UIText.Inspector.Backup.verifyingTitle, driveName: first.driveName, entries: Self.entries(files)) { index, job in
             let file = files[index]
             var expected = notes[file.macPath]?.sha256 ?? known[file.path] ?? Sidecar.hash(for: file.path)
             if expected == nil, file.place == .both { expected = try? DriveMover.hash(file.macPath, stop: job.stop).hash }
-            guard let expected else { return .failed("No hash to compare with") }
+            guard let expected else { return .failed(UIText.Inspector.Backup.noHashToCompareWith) }
             let report = Self.reporter(for: job, at: index)
             guard let found = try? DriveMover.hash(file.path, stop: job.stop, progress: { report(.checking, $0, file.bytes) }) else {
-                return .failed(job.stop.value ? "Stopped" : "Couldn't read it")
+                return .failed(job.stop.value ? UIText.Inspector.Backup.stopped : UIText.Inspector.Backup.couldntReadIt)
             }
-            return found.hash == expected ? .done("Verified") : .failed("Doesn't match")
+            return found.hash == expected ? .done(UIText.Inspector.Backup.verified) : .failed(UIText.Inspector.Backup.doesntMatch)
         } after: { _ in
         }
     }
@@ -521,25 +527,27 @@ extension AppModel {
         guard !isCleaning, let first = files.first else { return }
         let notes = notesByOriginalPath
         let known = expectedHashes()
-        runDriveJob(.deleteFromDrive, title: "Deleting from \(first.driveName)", driveName: first.driveName, entries: Self.entries(files)) {
+        runDriveJob(
+            .deleteFromDrive, title: UIText.Inspector.Backup.deletingFrom(first.driveName), driveName: first.driveName, entries: Self.entries(files)
+        ) {
             index, job in
             let file = files[index]
             guard Cleaner.mayAct(on: file.path) else { return .failed(DriveMover.Failure.notAllowed.text) }
             var there = stat()
-            guard lstat(file.path, &there) == 0 else { return .failed("Not on \(file.driveName) any more") }
+            guard lstat(file.path, &there) == 0 else { return .failed(UIText.Inspector.Backup.notOnDrive(file.driveName)) }
             if file.place == .both {
                 var mine = stat()
                 guard lstat(file.macPath, &mine) == 0, mine.st_mode & S_IFMT == S_IFREG else {
-                    return .failed("Not on this Mac any more, so it stays")
+                    return .failed(UIText.Inspector.Backup.notOnThisMacAnyMore)
                 }
-                guard mine.st_size == there.st_size else { return .failed("This Mac's copy is different now, so it stays") }
+                guard mine.st_size == there.st_size else { return .failed(UIText.Inspector.Backup.macCopyChanged) }
                 let report = Self.reporter(for: job, at: index)
                 let expected = known[file.path] ?? Sidecar.hash(for: file.path) ?? (try? DriveMover.hash(file.path, stop: job.stop).hash)
                 guard let expected, let found = try? DriveMover.hash(file.macPath, stop: job.stop, progress: { report(.checking, $0, file.bytes) })
                 else {
-                    return .failed(job.stop.value ? "Stopped" : "Couldn't read it")
+                    return .failed(job.stop.value ? UIText.Inspector.Backup.stopped : UIText.Inspector.Backup.couldntReadIt)
                 }
-                guard found.hash == expected else { return .failed("This Mac's copy is different, so it stays") }
+                guard found.hash == expected else { return .failed(UIText.Inspector.Backup.macCopyDiffers) }
             }
             do {
                 _ = try Cleaner.trash(file.path)
@@ -549,7 +557,7 @@ extension AppModel {
                 return .failed(Cleaner.whyItFailed(error).text)
             }
             if file.place == .moved, let note = notes[file.macPath], Cleaner.mayAct(on: note.notePath) { unlink(note.notePath) }
-            return .done("In \(file.driveName)'s Trash")
+            return .done(UIText.Inspector.Backup.inDriveTrash(file.driveName))
         } after: { job in
             let done = Self.doneIDs(of: job)
             self.driveSelection.removeAll { done.contains($0.path) }
@@ -629,14 +637,14 @@ extension AppModel {
         /// When it's for some of what's selected, not all: then it says how many.
         var partial = false
         var id: String { kind.rawValue }
-        var detail: String { counted(files, "file") + " · " + formatBytes(bytes) }
+        var detail: String { UIText.Inspector.Backup.actionFiles(files, formatBytes(bytes)) }
     }
 
     /// What fits the selection: for files on this Mac, Move, Copy and Keep on Mac; for files picked on the drive's half, Copy
     /// to Mac (for what this Mac doesn't have), Verify and Delete.
     var backupActions: [BackupAction] {
         var out: [BackupAction] = []
-        let drive = backup.destination?.drive.name ?? "Drive"
+        let drive = backup.destination?.drive.name
         let items = backup.items
         if !items.isEmpty {
             let ready = backupReady()
@@ -646,27 +654,30 @@ extension AppModel {
             let goingBytes = going.reduce(UInt64(0)) { $0 &+ $1.bytes }
             out.append(
                 BackupAction(
-                    kind: .move, title: "Move to \(drive)", files: going.count, bytes: goingBytes, blocked: ready.problem,
+                    kind: .move, title: UIText.Inspector.Backup.moveTo(drive), files: going.count, bytes: goingBytes, blocked: ready.problem,
                     partial: going.count < items.count))
             out.append(
                 BackupAction(
-                    kind: .copy, title: "Copy to \(drive)", files: going.count, bytes: goingBytes, blocked: ready.problem,
+                    kind: .copy, title: UIText.Inspector.Backup.copyTo(drive), files: going.count, bytes: goingBytes, blocked: ready.problem,
                     partial: going.count < items.count))
-            out.append(BackupAction(kind: .keep, title: "Keep on Mac", files: items.count, bytes: bytes))
+            out.append(BackupAction(kind: .keep, title: UIText.Inspector.Backup.keepOnMac, files: items.count, bytes: bytes))
         }
         let picks = driveSelection
         if let first = picks.first {
-            let unplugged = destinationDrive == nil ? "Connect \(first.driveName)" : nil
+            let unplugged = destinationDrive == nil ? UIText.Inspector.Backup.connect(first.driveName) : nil
             let back = picks.filter { $0.place == .onlyDrive || $0.place == .moved }
             if !back.isEmpty {
                 out.append(
                     BackupAction(
-                        kind: .copyToMac, title: "Copy to Mac", files: back.count, bytes: back.reduce(0) { $0 &+ $1.bytes }, blocked: unplugged,
+                        kind: .copyToMac, title: UIText.Inspector.Backup.copyToMac, files: back.count, bytes: back.reduce(0) { $0 &+ $1.bytes },
+                        blocked: unplugged,
                         partial: back.count < picks.count))
             }
             let bytes = picks.reduce(UInt64(0)) { $0 &+ $1.bytes }
-            out.append(BackupAction(kind: .verify, title: "Verify", files: picks.count, bytes: bytes, blocked: unplugged))
-            out.append(BackupAction(kind: .delete, title: "Delete from \(first.driveName)", files: picks.count, bytes: bytes, blocked: unplugged))
+            out.append(BackupAction(kind: .verify, title: UIText.Inspector.Backup.verify, files: picks.count, bytes: bytes, blocked: unplugged))
+            out.append(
+                BackupAction(
+                    kind: .delete, title: UIText.Inspector.Backup.deleteFrom(first.driveName), files: picks.count, bytes: bytes, blocked: unplugged))
         }
         return out
     }
@@ -694,9 +705,10 @@ extension AppModel {
         let picks = selectForBackup(pair.macPaths(in: .onlyMac))
         let added = picks.filter { $0.outcome == .selected }.count
         let small = picks.filter { if case .refused(let why) = $0.outcome { why.hasPrefix("Smaller") } else { false } }.count
-        var text = added == 1 ? "Selected 1 file" : "Selected \(added) files"
-        if small > 0 { text += " · \(small) under \(formatBytes(BackupState.smallest)) left out" }
-        showTip(text)
+        showTip(
+            small > 0
+                ? UIText.Messages.selectedFiles(added, leftOut: small, under: formatBytes(BackupState.smallest))
+                : UIText.Messages.selectedFiles(added))
     }
 
     func keepOnMac(_ path: String, _ keep: Bool) {
@@ -741,7 +753,7 @@ extension AppModel {
         guard !taken.isEmpty else { return }
         backup.items.removeAll { plan.covers($0.path) }
         saveBackup()
-        showTip(taken.count == 1 ? "Removed from Backup: \(taken[0].title)" : "\(taken.count) removed from Backup")
+        showTip(taken.count == 1 ? UIText.Messages.removedFromBackup(taken[0].title) : UIText.Messages.removedFromBackup(count: taken.count))
     }
 
     // MARK: Moved files
@@ -805,11 +817,11 @@ extension AppModel {
     func bringBack(_ notes: [MovedNote]) {
         let ready = notes.filter { drive(of: $0) != nil }
         guard !isCleaning, !ready.isEmpty else {
-            if let first = notes.first { showTip("Connect \(first.driveName) first.") }
+            if let first = notes.first { showTip(UIText.Messages.connectFirst(first.driveName)) }
             return
         }
-        runNoteJob(.bringBack, title: "Moving back from \(ready[0].driveName)", notes: ready) { note, job, index in
-            guard let drive = await self.drive(of: note) else { return .failed("\(note.driveName) isn't connected.") }
+        runNoteJob(.bringBack, title: UIText.Inspector.Backup.movingBackFrom(ready[0].driveName), notes: ready) { note, job, index in
+            guard let drive = await self.drive(of: note) else { return .failed(UIText.Inspector.Backup.driveNotConnected(note.driveName)) }
             let report = Self.reporter(for: job, at: index)
             do {
                 _ = try DriveMover.bringBack(note, from: drive, stop: job.stop) { report($0.phase, $0.bytes, $0.of) }
@@ -817,14 +829,14 @@ extension AppModel {
                 return .failed(((error as? DriveMover.Failure) ?? .io(error.localizedDescription)).text)
             }
             if Cleaner.mayAct(on: note.notePath) { unlink(note.notePath) }
-            return .done("Moved back")
+            return .done(UIText.Inspector.Backup.movedBack)
         }
     }
 
     /// Reads moved files on their drive again and compares each with its note and the hash beside it.
     func verifyMoved(_ notes: [MovedNote]) {
         guard !isCleaning, !notes.isEmpty else { return }
-        runNoteJob(.verify, title: "Verifying", notes: notes) { note, job, index in
+        runNoteJob(.verify, title: UIText.Inspector.Backup.verifyingTitle, notes: notes) { note, job, index in
             let report = Self.reporter(for: job, at: index)
             let found = DriveMover.verify(note, on: await self.drive(of: note), stop: job.stop) { report(.checking, $0, note.size) }
             return found == .fine ? .done(found.text) : .failed(found.text)
@@ -835,8 +847,8 @@ extension AppModel {
     /// yes to it: this is the one step that can leave nothing behind.
     func deleteLastCopy(_ notes: [MovedNote]) {
         guard !isCleaning, !notes.isEmpty else { return }
-        runNoteJob(.deleteFromDrive, title: "Deleting from \(notes[0].driveName)", notes: notes) { note, _, _ in
-            guard let drive = await self.drive(of: note) else { return .failed("\(note.driveName) isn't connected.") }
+        runNoteJob(.deleteFromDrive, title: UIText.Inspector.Backup.deletingFrom(notes[0].driveName), notes: notes) { note, _, _ in
+            guard let drive = await self.drive(of: note) else { return .failed(UIText.Inspector.Backup.driveNotConnected(note.driveName)) }
             let path = note.pathOnDrive(mountedAt: drive.mountPath)
             do {
                 if FileManager.default.fileExists(atPath: path) { _ = try Cleaner.trash(path) }
@@ -846,7 +858,7 @@ extension AppModel {
                 return .failed(Cleaner.whyItFailed(error).text)
             }
             if Cleaner.mayAct(on: note.notePath) { unlink(note.notePath) }
-            return .done("In \(drive.name)'s Trash")
+            return .done(UIText.Inspector.Backup.inDriveTrash(drive.name))
         }
     }
 

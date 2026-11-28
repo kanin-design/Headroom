@@ -342,7 +342,9 @@ enum AgentLook {
         }
         let rule = rules.rule(n.rule)
         if rule.tier != .none, !rule.title.isEmpty {
-            out["known_as"] = ["what": rule.title, "about": rule.detail, "removing_it": rule.tier.title + ". " + rule.tier.promise] as [String: Any]
+            out["known_as"] =
+                ["what": rule.title, "about": rule.detail, "removing_it": UIText.Catalog.Safety.removingIt(rule.tier.title, rule.tier.promise)]
+                as [String: Any]
         }
         if let path = tree.path(node) { out["headroom_would_remove_it"] = Safety.canTrash(path) }
         return out
@@ -363,7 +365,7 @@ enum AgentLook {
             "title": row.title,
             "size": row.gain,
             "size_text": formatBytes(row.gain),
-            "removing_it": row.tier.title + ". " + row.tier.promise,
+            "removing_it": UIText.Catalog.Safety.removingIt(row.tier.title, row.tier.promise),
             "recommended": row.isRecommended,
         ]
         if !row.subtitle.isEmpty { out["subtitle"] = row.subtitle }

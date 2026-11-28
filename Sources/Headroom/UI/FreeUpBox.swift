@@ -8,7 +8,6 @@ struct BoxView: View {
     var nested = false
     @State private var isHovered = false
     @State private var hoveredRow: WinRow?
-    @State private var showAll = false
 
     var body: some View {
         if box.isOneThing, let row = box.rows.first {
@@ -22,6 +21,7 @@ struct BoxView: View {
     }
 
     private var isOpen: Bool { model.openBoxes.contains(box.id) }
+    private var showsAll: Bool { model.boxesListedInFull.contains(box.id) }
     private var color: Color { box.color.swiftUI }
     private var isLit: Bool {
         isHovered || model.litBox.isLit(box.id) || model.cursorRow == box.id || (model.recommendedHot && !box.recommended.isEmpty)
@@ -40,7 +40,7 @@ struct BoxView: View {
             // A category is a heading that opens, in its own colour. What's ticked is the things inside it.
             DisclosureChevron(isOpen: isOpen, isLarge: !nested)
                 .foregroundStyle(color.opacity(isLit || isOpen ? 1 : 0.8))
-                .frame(width: nested ? 16 : 20, height: nested ? 16 : 20)
+                .frame(width: BoxInset.mark(large: !nested), height: BoxInset.mark(large: !nested))
         } value: {
             if state != .none {
                 // Something in here is selected: all of it, or part. The same tick as the things inside, small.
@@ -52,11 +52,11 @@ struct BoxView: View {
             detail(state, short)
         } accessory: {
             if short != nil {
-                Button("Include other copies") {
+                Button(UIText.Inspector.FreeUp.includeOtherCopies) {
                     Motion.animate(.snappy(duration: 0.2)) { model.includeOtherCopies(of: box) }
                 }
                 .buttonStyle(.pill(nil, size: .small))
-                .help("Also select the hardlinks and clones elsewhere, so the space is freed. Torrents stop seeding.")
+                .help(UIText.Inspector.FreeUp.includeOtherCopiesHelp)
             }
         } bar: {
             if !box.isShortlist {
@@ -71,28 +71,46 @@ struct BoxView: View {
                 .padding(.top, Kit.Space.hairline)
             }
         }
-        .padding(.leading, nested ? Kit.Space.regular : Kit.rowInset)
+        .padding(.leading, BoxInset.edge(large: !nested))
         .padding(.trailing, Kit.rowInset)
         .padding(.vertical, nested ? Kit.Space.medium : 7)
         .card(state.rowFill(color, isLit: isLit), hairline: false)
         .contentShape(Rectangle())
         .onHover { inside in
             isHovered = inside
-            if inside { model.point(at: box) } else { model.point(at: nil) }
+            // What the box points at is itself, or the thing in its bar under the pointer. Going straight to the next box,
+            // its arrival can come first: leaving puts out only this box's own.
+            if inside { model.point(at: box) } else { model.stopPointing(at: hoveredRow?.id ?? box.id) }
         }
-        .onTapGesture {
-            Motion.animate(.snappy(duration: 0.2)) {
-                if isOpen { model.openBoxes.remove(box.id) } else { model.openBoxes.insert(box.id) }
+        .onTapGesture { openOrClose() }
+        // A click on the box opens it: said so to VoiceOver, with what its button does.
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityValue(isOpen ? UIText.VoiceOver.boxOpen : UIText.VoiceOver.boxClosed)
+        .accessibilityAction { openOrClose() }
+        .accessibilityActions {
+            if !box.isShortlist {
+                Button((model.rowStates[box.id] ?? .none) == .all ? UIText.Inspector.FreeUp.deselectAllInBox : UIText.Inspector.FreeUp.selectAllInBox)
+                {
+                    model.toggle(box)
+                }
             }
+            if short != nil { Button(UIText.Inspector.FreeUp.includeOtherCopies) { model.includeOtherCopies(of: box) } }
         }
         .named(thing, in: model)
         .animation(.easeOut(duration: 0.14), value: isLit)
     }
 
+    private func openOrClose() {
+        Motion.animate(.snappy(duration: 0.2)) {
+            if isOpen { model.openBoxes.remove(box.id) } else { model.openBoxes.insert(box.id) }
+        }
+    }
+
     @ViewBuilder
     private func size(_ state: TickState, _ short: (real: UInt64, wanted: UInt64)?) -> some View {
         if let short {
-            BoxValue(text: "\(formatBytes(short.real)) of \(formatBytes(short.wanted))", isLarge: !nested, colour: Kit.amber)
+            BoxValue(text: UIText.Inspector.FreeUp.sizeOf(formatBytes(short.real), formatBytes(short.wanted)), isLarge: !nested, colour: Kit.amber)
         } else if state == .some {
             // What's ticked, and of what's only partly ticked, what really goes.
             let part = box.rows.reduce(UInt64(0)) { sum, row in
@@ -102,7 +120,9 @@ struct BoxView: View {
                 case .none: sum
                 }
             }
-            BoxValue(text: box.isShortlist ? formatBytes(part) : "\(formatBytes(part)) of \(formatBytes(box.bytes))", isLarge: !nested)
+            BoxValue(
+                text: box.isShortlist ? formatBytes(part) : UIText.Inspector.FreeUp.sizeOf(formatBytes(part), formatBytes(box.bytes)),
+                isLarge: !nested)
         } else if !box.isShortlist {
             BoxValue(text: formatBytes(box.bytes), isLarge: !nested)
         }
@@ -111,12 +131,14 @@ struct BoxView: View {
     @ViewBuilder
     private func detail(_ state: TickState, _ short: (real: UInt64, wanted: UInt64)?) -> some View {
         if let row = hoveredRow {
-            Text("\(Text(row.title).foregroundStyle(Kit.Text.primary))\(Text(" · \(formatBytes(row.gain))").foregroundStyle(Kit.Text.tertiary))")
-                .font(Kit.Font.detail)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            Text(
+                "\(Text(row.title).foregroundStyle(Kit.Text.primary))\(Text(UIText.Inspector.FreeUp.sizeAfterName(formatBytes(row.gain))).foregroundStyle(Kit.Text.tertiary))"
+            )
+            .font(Kit.Font.detail)
+            .lineLimit(1)
+            .truncationMode(.middle)
         } else if short != nil {
-            Text("Other copies remain")
+            Text(UIText.Inspector.FreeUp.otherCopiesRemain)
                 .font(Kit.Font.detail.weight(.medium))
                 .foregroundStyle(Kit.amber)
                 .lineLimit(1)
@@ -138,11 +160,11 @@ struct BoxView: View {
         let all = (model.rowStates[box.id] ?? .none) == .all
         return HStack {
             Spacer(minLength: 0)
-            Button(all ? "Deselect all" : "Select all") {
+            Button(all ? UIText.Inspector.FreeUp.deselectAllInBox : UIText.Inspector.FreeUp.selectAllInBox) {
                 Motion.animate(.snappy(duration: 0.18)) { model.toggle(box) }
             }
             .buttonStyle(.textLink)
-            .help(box.rowsATickTakes.count < box.rows.count ? "Skips items in use or set up by hand" : "")
+            .help(box.rowsATickTakes.count < box.rows.count ? UIText.Inspector.FreeUp.skipsHelp : "")
         }
         .padding(.trailing, Kit.rowInset)
         .padding(.top, Kit.Space.hairline)
@@ -159,7 +181,7 @@ struct BoxView: View {
                 }
             } else {
                 if box.rows.count > 1, !box.isShortlist { selectAll }
-                let limit = showAll ? box.rows.count : 10
+                let limit = showsAll ? box.rows.count : 10
                 let shown = Array(box.rows.prefix(limit))
                 let forms = ListNames.forms(shown.map(\.title))
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, row in
@@ -167,16 +189,18 @@ struct BoxView: View {
                 }
                 if box.rows.count > limit {
                     let rest = box.rows.dropFirst(limit)
-                    Button("\(rest.count) more, \(formatBytes(rest.reduce(UInt64(0)) { $0 &+ $1.gain }))") {
-                        Motion.animate(.snappy(duration: 0.2)) { showAll = true }
+                    Button(UIText.Inspector.moreWithSize(rest.count, formatBytes(rest.reduce(UInt64(0)) { $0 &+ $1.gain }))) {
+                        Motion.animate(.snappy(duration: 0.2)) { _ = model.boxesListedInFull.insert(box.id) }
                     }
                     .buttonStyle(.textLink)
-                    .padding(.leading, 32)
+                    // Under the things' titles: past a thing's own edge, its tick and the room after it.
+                    .padding(.leading, BoxInset.edge(large: false) + BoxInset.title(large: false))
                     .padding(.vertical, Kit.Space.small)
                 }
             }
         }
-        .padding(.leading, nested ? 16 : 22)
+        // The things start where the box's arrow ends: a thing's tick, past its own edge, comes right after the arrow's slot.
+        .padding(.leading, BoxInset.edge(large: !nested) + BoxInset.mark(large: !nested) - BoxInset.edge(large: false))
         .padding(.top, Kit.Space.hairline)
         .padding(.bottom, 3)
     }
@@ -260,7 +284,9 @@ struct BoxBar: View {
                 }
             }
             .shadow(color: color.opacity(isLit ? 0.55 : 0), radius: isLit ? 5 : 0)
-            .contentShape(Rectangle())
+            // Only the bar as drawn: the empty room after it is the box's, and a click there opens the box as a click on
+            // the rest of it does.
+            .contentShape(Path(CGRect(x: 0, y: 0, width: width, height: g.size.height)))
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let at):
@@ -270,7 +296,7 @@ struct BoxBar: View {
                 }
             }
             .onTapGesture { location in
-                // Only a piece of the bar takes one thing. The rest of the line is the box.
+                // A piece of the bar takes one thing; the small ones gathered at its end are taken with the box.
                 if let row = piece(at: location.x, in: width, of: list)?.row {
                     Motion.animate(.snappy(duration: 0.18)) { model.toggle(row) }
                 } else {

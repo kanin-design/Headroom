@@ -75,19 +75,16 @@ struct Fold<Content: View>: View {
     var count: String? = nil
     var trailing: String? = nil
     var help: String? = nil
-    /// Where it's remembered as open, when something outside keeps that. Otherwise it keeps it itself.
-    var isOpen: Binding<Bool>? = nil
+    /// Where it's remembered as open: in the model, so it's still open when its panel comes back on screen.
+    let isOpen: Binding<Bool>
     @ViewBuilder let content: () -> Content
-    @State private var openHere = false
 
-    private var open: Bool { isOpen?.wrappedValue ?? openHere }
+    private var open: Bool { isOpen.wrappedValue }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Kit.Space.small) {
             Button {
-                Motion.animate(.snappy(duration: 0.22)) {
-                    if let isOpen { isOpen.wrappedValue.toggle() } else { openHere.toggle() }
-                }
+                Motion.animate(.snappy(duration: 0.22)) { isOpen.wrappedValue.toggle() }
             } label: {
                 HStack(spacing: Kit.Space.medium) {
                     DisclosureChevron(isOpen: open)
@@ -143,7 +140,7 @@ struct KeptLine: View {
             FittedText(forms: ListNames.folderForms(title), font: FittedText.detail)
                 .foregroundStyle(Kit.Text.secondary)
                 .padding(.trailing, Kit.Space.large)
-            Button("Suggest again", action: again)
+            Button(UIText.Inspector.suggestAgain, action: again)
                 .buttonStyle(.pill(nil, size: .small))
         }
         .padding(.leading, Kit.rowInset + Kit.markSlot)

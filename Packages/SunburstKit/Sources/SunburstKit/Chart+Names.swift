@@ -11,20 +11,21 @@ extension SunburstChart {
         if let hoveredPiece, hoveredPiece < engine.layout.pieces.count {
             let p = engine.layout.pieces[hoveredPiece]
             let share = Double(p.size) / Double(max(whole, 1))
-            return SunburstReadout(title: pieceName(p), size: p.size, text: amountText(p), detail: Self.percent(share) + " of " + name(focus))
+            return SunburstReadout(
+                title: pieceName(p), size: p.size, text: amountText(p), detail: SunburstText.Readout.share(Self.percent(share), of: name(focus)))
         }
         if focus != 0 {
             // Zoomed in: what share of everything this is, and a way back out.
             let share = Double(whole) / Double(max(tree.size(of: 0), 1))
             return SunburstReadout(
-                title: name(focus), size: whole, text: amountText(focus), detail: Self.percent(share) + " of " + name(0),
+                title: name(focus), size: whole, text: amountText(focus), detail: SunburstText.Readout.share(Self.percent(share), of: name(0)),
                 goesBack: true)
         }
         return SunburstReadout(title: name(focus), size: whole, text: amountText(focus), detail: "")
     }
 
     func pieceName(_ p: Piece) -> String {
-        p.isSmaller ? (p.smallerCount == 1 ? "1 smaller item" : "\(p.smallerCount) smaller items") : name(p.node)
+        p.isSmaller ? SunburstText.Readout.smallerItems(Int(p.smallerCount)) : name(p.node)
     }
 
     /// What's written for a node: its `valueText`, or its size.
@@ -63,6 +64,9 @@ extension SunburstChart {
             return
         }
         labelsVisible = false
+        // The old names go now, with the old picture, and nothing of them is kept for the new one. Kept to fade out, they came
+        // back for a moment over the new picture when its names were placed: going to Changes, which names nothing inside.
+        labels = []
         labelTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled, self.showsLabels else { return }
@@ -139,13 +143,14 @@ extension SunburstChart {
         return picks.map { pick in
             guard pick.index < layout.pieces.count, !pick.value.isEmpty else { return pick }
             var with = pick
-            with.value += " · " + Self.percent(Double(layout.pieces[pick.index].size) / whole)
+            with.value = SunburstText.Readout.valueAndShare(pick.value, Self.percent(Double(layout.pieces[pick.index].size) / whole))
             return with
         }
     }
 
     static func percent(_ share: Double) -> String {
-        share >= 0.095 || share == 0 ? "\(Int((share * 100).rounded()))%" : String(format: "%.1f%%", share * 100)
+        share >= 0.095 || share == 0
+            ? SunburstText.Readout.percent("\(Int((share * 100).rounded()))") : SunburstText.Readout.percent(String(format: "%.1f", share * 100))
     }
 }
 

@@ -78,7 +78,7 @@ enum Advisors {
 
     /// The first few names, then how many more: "Arc, Figma and 3 more".
     private static func listed(_ first: [String], of count: Int) -> String {
-        first.joined(separator: ", ") + (count > first.count ? " and \(count - first.count) more" : "")
+        UIText.Catalog.Advisors.listed(first, more: max(count - first.count, 0))
     }
 
     /// The slider doesn't take what you've been using, even though it could come back.
@@ -93,9 +93,10 @@ enum Advisors {
             // An app, a film or a series says what it knows in its own words. A recent download isn't a sign of use.
             if row.box == .apps || row.box == .media { return }
             if androidBusy, row.nodes.contains(where: { tree.path($0).map { $0.contains("/Android/") || $0.contains("/.android/") } ?? false }) {
-                row.inUse = facts.androidRunning ? "Android tools are running" : "Emulator used in the last 2 weeks"
+                row.inUse =
+                    facts.androidRunning ? UIText.Catalog.Advisors.androidToolsAreRunning : UIText.Catalog.Advisors.emulatorUsedInTheLast2Weeks
             } else if row.parts.isEmpty, row.nodes.contains(where: { tree.statRow($0)[DiskTree.statRecent14] > 0 }) {
-                row.inUse = "Changed in the last 2 weeks"
+                row.inUse = UIText.Catalog.Found.changedInTheLast2Weeks
             }
         }
         for at in rows.indices {
@@ -180,34 +181,35 @@ enum Advisors {
 
             var bits: [String] = []
             let count = show.counted.count
-            bits.append(count == 1 ? "1 episode" : "\(count) episodes, \(formatBytes(UInt64(each))) each")
-            if shows.count >= 3, median > 0, each / median >= bigEpisodeRatio, each >= Double(bigEpisodeBytes) {
-                bits[0] += ", \(Titles.timesText(each / median)) your other series"
-            }
+            let bigger = shows.count >= 3 && median > 0 && each / median >= bigEpisodeRatio && each >= Double(bigEpisodeBytes)
+            bits.append(
+                UIText.Catalog.Advisors.episodes(count, each: formatBytes(UInt64(each)), times: bigger ? Titles.timesText(each / median) : nil))
             let paths = show.counted.compactMap { tree.path($0.node).map(PathMath.visible) }
-            if let opened = paths.compactMap({ facts.lastOpened[$0] }).max() { bits.append("Opened \(Titles.dayText(opened, now: now))") }
+            if let opened = paths.compactMap({ facts.lastOpened[$0] }).max() {
+                bits.append(UIText.Catalog.Advisors.opened(Titles.dayText(opened, now: now)))
+            }
             let plex = paths.compactMap { facts.plexFiles[$0] }
             if !plex.isEmpty {
                 let watched = plex.filter { $0.views > 0 }.count
                 if watched == 0 {
-                    bits.append("Not watched in Plex")
+                    bits.append(UIText.Catalog.Advisors.notWatchedInPlex)
                 } else if watched == plex.count {
-                    bits.append(watched == 1 ? "Watched in Plex" : "All \(watched) watched in Plex")
+                    bits.append(UIText.Catalog.Advisors.allWatchedInPlex(watched))
                 } else {
-                    bits.append("\(watched) of \(plex.count) watched in Plex")
+                    bits.append(UIText.Catalog.Advisors.watchedOfInPlex(watched, plex.count))
                 }
             }
             let names = show.counted.map { (tree.name($0.node), $0.bytes) }
             let elsewhere = names.compactMap { also(on: facts, name: $0.0, size: $0.1) }
             if elsewhere.count == names.count, let disk = elsewhere.first {
-                bits.insert(count == 1 ? "Same name and size on \(disk)" : "All \(count) have the same name and size on \(disk)", at: 0)
+                bits.insert(UIText.Catalog.Advisors.sameNameAndSizeAll(count, disk), at: 0)
             } else if elsewhere.count >= 2, let disk = elsewhere.first {
-                bits.append("\(elsewhere.count) of \(count) have the same name and size on \(disk)")
+                bits.append(UIText.Catalog.Advisors.sameNameAndSizeSome(elsewhere.count, count, disk))
             }
 
             var row = WinRow(
                 id: "series:" + show.key, title: show.name, subtitle: sentence(bits),
-                detail: "TV series. Deleted episodes disappear from Plex.", tier: .yourCall, nodes: nodesOfRow, bytes: paper, paperBytes: paper,
+                detail: UIText.Catalog.Advisors.seriesDetail, tier: .yourCall, nodes: nodesOfRow, bytes: paper, paperBytes: paper,
                 action: .trash, command: nil, bundleID: nil)
             row.previewPath = paths.first
             addOtherCopies(to: &row, title: show.name, links: videoLinks, tree: tree, facts: facts, now: now)
@@ -230,16 +232,16 @@ enum Advisors {
                 let bytes = nodes[Int(version)].bytes
                 return WinRow(
                     id: "film:" + (tree.path(version) ?? file), title: (file as NSString).deletingPathExtension,
-                    subtitle: "1 of \(same.count) versions",
-                    detail: "Same film, another quality. Plex shows the versions as one film.", tier: .yourCall, nodes: [version], bytes: bytes,
+                    subtitle: UIText.Catalog.Advisors.oneOfVersions(same.count),
+                    detail: UIText.Catalog.Advisors.versionDetail, tier: .yourCall, nodes: [version], bytes: bytes,
                     paperBytes: bytes,
                     action: .trash, command: nil, bundleID: nil)
             }
             out.append(
                 grouped(
-                    parts, id: "versions:" + (tree.path(folder) ?? name), title: "\(name): \(same.count) versions",
+                    parts, id: "versions:" + (tree.path(folder) ?? name), title: UIText.Catalog.Advisors.versions(name, same.count),
                     subtitle: parts.map { formatBytes($0.bytes) }.joined(separator: " · "),
-                    detail: "Same film in several qualities. Open to choose which to delete."))
+                    detail: UIText.Catalog.Advisors.versionsDetail))
         }
 
         for film in films where !versioned.contains(film) {
@@ -261,13 +263,15 @@ enum Advisors {
                 || path.split(separator: "/").contains { ["Movies", "Films", "Media", "TV", "Downloads", "Torrents"].contains(String($0)) }
             guard isLibrary else { continue }
             var bits: [String] = []
-            if let disk = also(on: facts, name: fileName, size: bytes) { bits.append("Same name and size on \(disk)") }
-            if let opened = facts.lastOpened[path] { bits.append("Opened \(Titles.dayText(opened, now: now))") }
-            if let plex = facts.plexFiles[path] { bits.append(plex.views > 0 ? "Watched in Plex" : "Not watched in Plex") }
-            if bits.isEmpty { bits.append("In \(DiskTree.friendly((path as NSString).deletingLastPathComponent))") }
+            if let disk = also(on: facts, name: fileName, size: bytes) { bits.append(UIText.Catalog.Advisors.sameNameAndSizeOn(disk)) }
+            if let opened = facts.lastOpened[path] { bits.append(UIText.Catalog.Advisors.opened(Titles.dayText(opened, now: now))) }
+            if let plex = facts.plexFiles[path] {
+                bits.append(plex.views > 0 ? UIText.Catalog.Advisors.watchedInPlex : UIText.Catalog.Advisors.notWatchedInPlex)
+            }
+            if bits.isEmpty { bits.append(UIText.Catalog.Advisors.inFolder(DiskTree.friendly((path as NSString).deletingLastPathComponent))) }
             var row = WinRow(
                 id: "film:" + (tree.path(node) ?? title), title: title, subtitle: sentence(bits),
-                detail: "Film. Deleting it removes it from Plex.", tier: .yourCall, nodes: [node], bytes: tree.totals[Int(node)],
+                detail: UIText.Catalog.Advisors.filmDetail, tier: .yourCall, nodes: [node], bytes: tree.totals[Int(node)],
                 paperBytes: tree.totals[Int(node)], action: .trash, command: nil, bundleID: nil)
             row.previewPath = path
             addOtherCopies(to: &row, title: title, links: videoLinks, tree: tree, facts: facts, now: now)
@@ -277,7 +281,7 @@ enum Advisors {
     }
 
     private static func sentence(_ bits: [String]) -> String {
-        bits.joined(separator: " · ")
+        bits.joined(separator: UIText.Shared.factsSeparator)
     }
 
     /// The same files in another folder: a torrent's, usually. They only free space once both are gone, so the row says
@@ -293,22 +297,22 @@ enum Advisors {
         let torrents = paths.compactMap { facts.torrent(holding: PathMath.visible($0)) }
         if !torrents.isEmpty {
             row.otherCopiesIsTorrent = true
-            row.otherCopiesTitle = found.folders.count > 1 ? "Include the \(found.folders.count) torrent copies" : "Include the torrent copy"
-            var note = "Frees \(formatBytes(row.paperBytes)). Transmission stops seeding \(found.folders.count > 1 ? "them" : "it")."
+            row.otherCopiesTitle = UIText.Catalog.Advisors.includeTorrentCopies(found.folders.count)
+            var note = UIText.Catalog.Advisors.freesStopsSeeding(formatBytes(row.paperBytes), many: found.folders.count > 1)
             // The newest one is the one that may still be sharing.
             if let finished = torrents.compactMap(\.finished).max() {
                 let days = Int(now.timeIntervalSince(finished) / 86_400)
                 if days < seedingDays {
-                    let when = days == 0 ? "today" : (days == 1 ? "yesterday" : "\(days) days ago")
+                    let when = UIText.Catalog.Advisors.daysAgo(days)
                     note =
-                        "Frees \(formatBytes(row.paperBytes)). \(found.folders.count > 1 ? "The newest torrent" : "The torrent") finished \(when) and may still be seeding."
-                    row.otherCopiesCaution = "\(found.folders.count > 1 ? "Newest torrent" : "Torrent") finished \(when), may still be seeding."
+                        UIText.Catalog.Advisors.freesNewestTorrent(formatBytes(row.paperBytes), many: found.folders.count > 1, when: when)
+                    row.otherCopiesCaution = UIText.Catalog.Advisors.torrentFinished(many: found.folders.count > 1, when: when)
                 }
             }
             row.otherCopiesNote = note
         } else {
-            row.otherCopiesTitle = "Include the copy in \(tree.name(tree.nodes[Int(found.folders[0])].parent))"
-            row.otherCopiesNote = "Frees \(formatBytes(row.paperBytes))."
+            row.otherCopiesTitle = UIText.Catalog.Advisors.includeCopyIn(tree.name(tree.nodes[Int(found.folders[0])].parent))
+            row.otherCopiesNote = UIText.Catalog.Advisors.frees(formatBytes(row.paperBytes))
         }
     }
 
@@ -321,9 +325,9 @@ enum Advisors {
         if parts.count == 1 { return parts }
         return [
             grouped(
-                parts, id: "group:quiet-apps", title: "\(parts.count) apps, no sign of use in 6 months",
+                parts, id: "group:quiet-apps", title: UIText.Catalog.Advisors.appsNoSignOfUse(parts.count),
                 subtitle: listed(parts.prefix(4).map(\.title), of: parts.count),
-                detail: "Based on each app's settings, caches, saved state and Spotlight. Open to review each app.", action: .uninstall)
+                detail: UIText.Catalog.Advisors.appsNoSignOfUseDetail, action: .uninstall)
         ]
     }
 
@@ -346,20 +350,20 @@ enum Advisors {
             if let node = tree.find(visible: path) { dataNodes.append(node) }
         }
         let bytes = nodes.reduce(UInt64(0)) { $0 &+ tree.totals[Int($1)] }
-        var bits = ["No sign of use for \(Titles.monthsText(since: newest, now: now))"]
-        if app.fromAppStore { bits.append("Re-downloadable from the App Store") }
+        var bits = [UIText.Catalog.Advisors.noSignOfUseFor(Titles.monthsText(since: newest, now: now))]
+        if app.fromAppStore { bits.append(UIText.Catalog.Advisors.reDownloadableFromTheAppStore) }
         if let note = app.makerNote { bits.append(note) }
         var row = WinRow(
             id: "app:" + app.bundleID, title: app.name, subtitle: sentence(bits),
-            detail: "Uninstall moves the app, its settings and caches to the Trash. Apps that only run in the background may show no sign of use.",
+            detail: UIText.Catalog.Advisors.appDetail,
             tier: .yourCall, nodes: nodes, bytes: bytes, paperBytes: bytes, action: .uninstall, command: nil, bundleID: app.bundleID)
         row.appPath = app.path
         row.extraPaths = extras
         let dataBytes = dataNodes.reduce(UInt64(0)) { $0 &+ tree.totals[Int($1)] }
         if dataBytes >= 1_000_000 {
             row.alsoNodes = dataNodes
-            row.alsoTitle = "Include its data: \(formatBytes(dataBytes))"
-            row.alsoNote = "May hold your own work."
+            row.alsoTitle = UIText.Catalog.Advisors.includeItsData(formatBytes(dataBytes))
+            row.alsoNote = UIText.Catalog.Advisors.mayHoldYourOwnWork
         }
         return row
     }
@@ -371,18 +375,18 @@ enum Advisors {
         for game in facts.games {
             guard let node = tree.find(visible: game.folder) else { continue }
             var bits: [String] = []
-            if let played = game.lastPlayed { bits.append("Last played \(Titles.dayText(played, now: now))") }
-            bits.append("Re-downloadable from Steam")
+            if let played = game.lastPlayed { bits.append(UIText.Catalog.Advisors.lastPlayed(Titles.dayText(played, now: now))) }
+            bits.append(UIText.Catalog.Advisors.reDownloadableFromSteam)
             let bytes = tree.totals[Int(node)]
             var row = WinRow(
                 id: "steam:" + game.appID, title: game.name, subtitle: sentence(bits),
-                detail: "Check that your saves are in Steam Cloud first. Steam then lists the game as not installed.", tier: .redownload,
+                detail: UIText.Catalog.Advisors.gameDetail, tier: .redownload,
                 nodes: [node], bytes: bytes, paperBytes: bytes,
                 action: .trash, command: nil, bundleID: "com.valvesoftware.steam")
             row.extraPaths = [game.manifest]
             // Saves may only be on this Mac, so a game only goes on a tick of your own.
             row.askFirst = true
-            if let played = game.lastPlayed, now.timeIntervalSince(played) < 14 * 86_400 { row.inUse = "Played in the last 2 weeks" }
+            if let played = game.lastPlayed, now.timeIntervalSince(played) < 14 * 86_400 { row.inUse = UIText.Catalog.Advisors.playedInTheLast2Weeks }
             out.append(row)
         }
         return out
@@ -404,10 +408,10 @@ enum Advisors {
             let onTheMap = nodes.reduce(UInt64(0)) { $0 &+ tree.totals[Int($1)] }
             let bytes = max(onTheMap, model.blobBytes)
             guard bytes >= 50_000_000, !nodes.isEmpty else { continue }
-            var bits = ["Re-downloadable from Hugging Face"]
-            if let changed = model.changed { bits.append("Downloaded \(Titles.dayText(changed))") }
+            var bits = [UIText.Catalog.Advisors.reDownloadableFromHuggingFace]
+            if let changed = model.changed { bits.append(UIText.Catalog.Advisors.downloaded(Titles.dayText(changed))) }
             var row = WinRow(
-                id: "model:" + model.name, title: model.name, subtitle: sentence(bits), detail: "AI model weights. Re-downloaded on next use.",
+                id: "model:" + model.name, title: model.name, subtitle: sentence(bits), detail: UIText.Catalog.Advisors.aiModelDetail,
                 tier: .redownload, nodes: nodes, bytes: bytes, paperBytes: bytes, action: .trash, command: nil, bundleID: nil)
             row.extraPaths = extras
             row.arrived = model.changed
@@ -418,9 +422,9 @@ enum Advisors {
         if parts.count == 1 { return parts }
         return [
             grouped(
-                parts, id: "group:models", title: "\(parts.count) AI models",
+                parts, id: "group:models", title: UIText.Catalog.Advisors.aiModels(parts.count),
                 subtitle: listed(parts.prefix(3).map { $0.title.split(separator: "/").last.map(String.init) ?? $0.title }, of: parts.count),
-                detail: "AI model weights from Hugging Face. Each is re-downloaded on next use.", tier: .redownload)
+                detail: UIText.Catalog.Advisors.aiModelsDetail, tier: .redownload)
         ]
     }
 
@@ -469,8 +473,8 @@ enum Advisors {
             let bytes = tree.totals[Int(node)]
             let row = WinRow(
                 id: "repo:" + repo.path, title: tree.name(node),
-                subtitle: "Last commit \(Titles.monthsText(since: last, now: now)) ago · Pushed to \(shortRemote(remote))",
-                detail: "Ignored files, such as settings, data and generated files, aren't on the remote. Check them first.", tier: .yourCall,
+                subtitle: UIText.Catalog.Advisors.lastCommitPushed(Titles.monthsText(since: last, now: now), shortRemote(remote)),
+                detail: UIText.Catalog.Advisors.projectDetail, tier: .yourCall,
                 nodes: [node], bytes: bytes, paperBytes: bytes,
                 action: .trash, command: nil, bundleID: nil)
             parts.append(row)
@@ -480,8 +484,9 @@ enum Advisors {
         if parts.count == 1 { return parts }
         return [
             grouped(
-                parts, id: "group:quiet-projects", title: "\(parts.count) pushed projects", subtitle: "Idle for 6 months · Clean and pushed",
-                detail: "No uncommitted changes, every branch pushed, no stashes. Ignored files aren't on the remote.")
+                parts, id: "group:quiet-projects", title: UIText.Catalog.Advisors.pushedProjects(parts.count),
+                subtitle: UIText.Catalog.Advisors.idleAndPushed,
+                detail: UIText.Catalog.Advisors.pushedProjectsDetail)
         ]
     }
 
@@ -501,13 +506,12 @@ enum Advisors {
             guard let node = tree.find(path: folder.path), Safety.canTrash(folder.path) else { continue }
             let bytes = tree.totals[Int(node)]
             let parent = tree.name(tree.nodes[Int(node)].parent)
-            var text = "\(folder.frames.formatted()) numbered frames"
-            if let video = folder.video { text += " next to \(video)" }
+            let text = UIText.Catalog.Advisors.numberedFrames(folder.frames.formatted(), nextTo: folder.video)
             let above = tree.name(tree.nodes[Int(tree.nodes[Int(node)].parent)].parent)
             parts.append(
                 WinRow(
-                    id: "frames:" + folder.path, title: "\(above) › \(parent) › \(tree.name(node))", subtitle: text,
-                    detail: "Likely rendered frames. They can be rendered again from the project.", tier: .yourCall, nodes: [node], bytes: bytes,
+                    id: "frames:" + folder.path, title: UIText.Catalog.Advisors.framesPath(above, parent, tree.name(node)), subtitle: text,
+                    detail: UIText.Catalog.Advisors.framesDetail, tier: .yourCall, nodes: [node], bytes: bytes,
                     paperBytes: bytes,
                     action: .trash, command: nil, bundleID: nil))
         }
@@ -516,9 +520,9 @@ enum Advisors {
         if parts.count == 1 { return parts }
         return [
             grouped(
-                parts, id: "group:frames", title: "\(parts.count) folders of numbered frames",
+                parts, id: "group:frames", title: UIText.Catalog.Advisors.foldersOfFrames(parts.count),
                 subtitle: listed(parts.prefix(3).map(\.title), of: parts.count),
-                detail: "Likely rendered frames. They can be rendered again from the project.")
+                detail: UIText.Catalog.Advisors.framesDetail)
         ]
     }
 
@@ -546,8 +550,8 @@ enum Advisors {
             let bytes = shots.reduce(UInt64(0)) { $0 &+ $1.bytes }
             var row = WinRow(
                 id: "screenshots:" + folder, title: DiskTree.friendly(folder),
-                subtitle: shots.count == 1 ? "1 file" : "\(shots.count) files",
-                detail: "Screenshots and screen recordings.", tier: .yourCall, nodes: nodes, bytes: bytes, paperBytes: bytes,
+                subtitle: UIText.Catalog.Advisors.files(shots.count),
+                detail: UIText.Catalog.Advisors.screenshotsDetail, tier: .yourCall, nodes: nodes, bytes: bytes, paperBytes: bytes,
                 action: .trash, command: nil, bundleID: nil)
             row.extraPaths = small
             row.previewPath = folder
@@ -564,23 +568,25 @@ enum Advisors {
         struct HandOff { var path: String; var id: String; var title: String; var app: String; var detail: String }
         let list = [
             HandOff(
-                path: "Pictures/Photos Library.photoslibrary", id: "com.apple.Photos", title: "Photos library", app: "Photos",
-                detail: "Manage it in Photos. With iCloud Photos, Optimize Mac Storage keeps smaller copies here."),
+                path: "Pictures/Photos Library.photoslibrary", id: "com.apple.Photos", title: UIText.Catalog.Advisors.photosLibrary,
+                app: UIText.Catalog.Advisors.photos,
+                detail: UIText.Catalog.Advisors.photosDetail),
             HandOff(
-                path: "Library/Messages", id: "com.apple.MobileSMS", title: "Messages", app: "Messages",
-                detail: "Manage it in Messages: Settings › General › Keep Messages."),
+                path: "Library/Messages", id: "com.apple.MobileSMS", title: UIText.Catalog.Advisors.messages, app: UIText.Catalog.Advisors.messages,
+                detail: UIText.Catalog.Advisors.messagesDetail),
             HandOff(
-                path: "Library/Mail", id: "com.apple.mail", title: "Mail", app: "Mail",
-                detail: "Manage it in Mail. Deleting mailboxes or accounts frees this space."),
+                path: "Library/Mail", id: "com.apple.mail", title: UIText.Catalog.Advisors.mail, app: UIText.Catalog.Advisors.mail,
+                detail: UIText.Catalog.Advisors.mailDetail),
             HandOff(
-                path: "Music/Music", id: "com.apple.Music", title: "Music library", app: "Music",
-                detail: "Manage it in Music by removing downloads."),
+                path: "Music/Music", id: "com.apple.Music", title: UIText.Catalog.Advisors.musicLibrary, app: UIText.Catalog.Advisors.music,
+                detail: UIText.Catalog.Advisors.musicDetail),
         ]
         var out: [WinRow] = []
         for thing in list {
             guard let node = tree.find(visible: NSHomeDirectory() + "/" + thing.path), tree.totals[Int(node)] >= 1_000_000_000 else { continue }
             var row = WinRow(
-                id: "handoff:" + thing.id, title: thing.title, subtitle: "Managed by \(thing.app)", detail: thing.detail, tier: .handsOff,
+                id: "handoff:" + thing.id, title: thing.title, subtitle: UIText.Catalog.Advisors.managedBy(thing.app), detail: thing.detail,
+                tier: .handsOff,
                 nodes: [node],
                 bytes: tree.totals[Int(node)], paperBytes: tree.totals[Int(node)], action: .openApp, command: nil, bundleID: thing.id)
             row.openAppName = thing.app
@@ -598,8 +604,9 @@ enum Advisors {
             let bytes = tree.totals[Int(node)]
             parts.append(
                 WinRow(
-                    id: "left:" + thing.path, title: Wins.appName(forFolder: thing.bundleID), subtitle: "\(thing.bundleID) · \(thing.place)",
-                    detail: "App data with no matching app. The app may have been deleted, or be on a disk that isn't connected.", tier: .yourCall,
+                    id: "left:" + thing.path, title: Wins.appName(forFolder: thing.bundleID),
+                    subtitle: UIText.Catalog.Advisors.idAndPlace(thing.bundleID, thing.place),
+                    detail: UIText.Catalog.Advisors.appDataDetail, tier: .yourCall,
                     nodes: [node], bytes: bytes, paperBytes: bytes,
                     action: .trash, command: nil, bundleID: nil))
         }
@@ -608,8 +615,9 @@ enum Advisors {
         if parts.count == 1 { return parts }
         return [
             grouped(
-                parts, id: "group:left-behind", title: "Leftover app data", subtitle: listed(parts.prefix(3).map(\.title), of: parts.count),
-                detail: "Folders named with an app ID whose app isn't installed. An app on a disconnected disk looks the same.")
+                parts, id: "group:left-behind", title: UIText.Catalog.Advisors.leftoverAppData,
+                subtitle: listed(parts.prefix(3).map(\.title), of: parts.count),
+                detail: UIText.Catalog.Advisors.leftoverAppDataDetail)
         ]
     }
 }

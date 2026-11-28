@@ -70,30 +70,38 @@ extension DiskTree {
 }
 
 /// What the ring shows: the disk, or the disk as it will be once the plan has run (`after`), with what goes gone and free
-/// space grown. Everything else is the disk's.
+/// space grown; with `chains`, a folder that is nearly all one subfolder drawn as one piece with it. Everything else is the
+/// disk's.
 struct MapTree: SunburstTree {
     let disk: DiskTree
     let after: AfterPlan?
+    let chains: FolderChains?
 
-    init(_ disk: DiskTree, after: AfterPlan? = nil) {
+    init(_ disk: DiskTree, after: AfterPlan? = nil, chains: FolderChains? = nil) {
         self.disk = disk
         self.after = after
+        self.chains = chains
     }
 
-    @inline(__always) func firstChild(of node: UInt32) -> UInt32 { disk.firstChild(of: node) }
-    @inline(__always) func nextSibling(of node: UInt32) -> UInt32 { disk.nextSibling(of: node) }
-    @inline(__always) func parent(of node: UInt32) -> UInt32 { disk.parent(of: node) }
+    @inline(__always) func firstChild(of node: UInt32) -> UInt32 { chains?.firstChild(of: node) ?? disk.firstChild(of: node) }
+    @inline(__always) func nextSibling(of node: UInt32) -> UInt32 { chains?.nextSibling(of: node) ?? disk.nextSibling(of: node) }
+    @inline(__always) func parent(of node: UInt32) -> UInt32 {
+        let parent = disk.parent(of: node)
+        return chains?.drawn(parent) ?? parent
+    }
     @inline(__always) func size(of node: UInt32) -> UInt64 {
         if let after { return after.size(node) }
         return disk.totals[Int(node)]
     }
-    @inline(__always) func ownSize(of node: UInt32) -> UInt64 { disk.ownSize(of: node) }
+    @inline(__always) func ownSize(of node: UInt32) -> UInt64 { chains?.ownSize(of: node) ?? disk.ownSize(of: node) }
     @inline(__always) func isFolder(_ node: UInt32) -> Bool { disk.isFolder(node) }
     @inline(__always) func role(of node: UInt32) -> SunburstRole { disk.role(of: node) }
-    @inline(__always) func nameKey(of node: UInt32) -> UInt64 { disk.nameKey(of: node) }
+    @inline(__always) func nameKey(of node: UInt32) -> UInt64 {
+        guard let chains else { return disk.nameKey(of: node) }
+        return disk.nameKey(of: node) ^ chains.keyShift(of: node)
+    }
     @inline(__always) func group(of node: UInt32) -> UInt8? { disk.group(of: node) }
     @inline(__always) func isInside(_ node: UInt32, _ folder: UInt32) -> Bool { disk.isInside(node, folder) }
-    @inline(__always) func isStillGrowing(_ node: UInt32) -> Bool { disk.isStillGrowing(node) }
     func branches(_ nodes: [UInt32]) -> NodeSet { disk.branches(nodes) }
 
     /// Nothing yet: a root with nothing in it, before a disk is read.

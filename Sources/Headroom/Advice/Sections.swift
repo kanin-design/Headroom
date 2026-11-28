@@ -102,7 +102,7 @@ enum Sections {
             guard let rows = kinds[role], !rows.isEmpty else { continue }
             kids.append(
                 Section(
-                    id: "leftovers." + role.key, title: role.title, detail: rows.count == 1 ? "1 folder" : "\(rows.count) folders", color: role.color,
+                    id: "leftovers." + role.key, title: role.title, detail: UIText.Catalog.Boxes.folders(rows.count), color: role.color,
                     rows: biggestFirst(rows)))
         }
 
@@ -111,44 +111,44 @@ enum Sections {
             guard let rows = found[box], !rows.isEmpty else { return }
             out.append(Section(id: box.rawValue, title: title, detail: detail(rows), color: color, rows: biggestFirst(rows)))
         }
-        func counted(_ one: String, _ many: String) -> ([WinRow]) -> String {
-            { rows in rows.count == 1 ? "1 \(one)" : "\(rows.count) \(many)" }
-        }
         // How many files a box of files holds, on the map or too small for it.
         func files(_ rows: [WinRow]) -> String {
             let count = rows.reduce(0) { $0 + $1.nodes.count + $1.extraPaths.count }
-            return count == 1 ? "1 file" : "\(count) files"
+            return UIText.Catalog.Boxes.files(count)
         }
-        add(.trash, "Trash", Palette.Box.trash, detail: names)
+        add(.trash, UIText.Catalog.Boxes.trash, Palette.Box.trash, detail: names)
         // Under a heading that says Caches, each is named for what it's a cache of.
-        add(.caches, "Caches", Palette.Box.quick, detail: { names($0, dropping: " cache") })
-        add(.junk, "Junk", Palette.Box.junk, detail: names)
-        add(.developer, "Developer", Palette.Box.android, detail: names)
-        add(.models, "AI models", Palette.Box.models, detail: counted("model", "models"))
-        add(.games, "Games", Palette.Box.games, detail: counted("game", "games"))
-        add(.apps, "Unused apps", Palette.Box.apps, detail: counted("app", "apps"))
-        add(.removedApps, "Leftover app data", Palette.Box.left, detail: counted("removed app", "removed apps"))
-        add(.backups, "iPhone backups", Palette.Box.watched) { rows in
+        add(.caches, UIText.Catalog.Boxes.caches, Palette.Box.quick, detail: { names($0, dropping: UIText.RingNames.appCache("")) })
+        add(.junk, UIText.Catalog.Boxes.junk, Palette.Box.junk, detail: names)
+        add(.developer, UIText.Catalog.Boxes.developer, Palette.Box.android, detail: names)
+        add(.models, UIText.Catalog.Boxes.aiModels, Palette.Box.models, detail: { UIText.Catalog.Boxes.models($0.count) })
+        add(.games, UIText.Catalog.Boxes.games, Palette.Box.games, detail: { UIText.Catalog.Boxes.gameCount($0.count) })
+        add(.apps, UIText.Catalog.Boxes.unusedApps, Palette.Box.apps, detail: { UIText.Catalog.Boxes.apps($0.count) })
+        add(
+            .removedApps, UIText.Catalog.Advisors.leftoverAppData, Palette.Box.left,
+            detail: { UIText.Catalog.Boxes.removedApps($0.count) })
+        add(.backups, UIText.Catalog.Boxes.iPhoneBackups, Palette.Box.watched) { rows in
             let count = rows.flatMap(\.nodes).reduce(0) { $0 + tree.children($1).filter { tree.nodes[Int($0)].has(NodeFlag.directory) }.count }
-            return count == 1 ? "1 backup" : "\(count) backups"
+            return UIText.Catalog.Boxes.backups(count)
         }
-        add(.installers, "Old installers", Palette.Box.installers, detail: files)
-        add(.screenshots, "Screenshots", Palette.Box.screenshots, detail: files)
-        add(.other, "Other", Palette.Box.other, detail: names)
+        add(.installers, UIText.Catalog.Boxes.oldInstallers, Palette.Box.installers, detail: files)
+        add(.screenshots, UIText.Catalog.Boxes.screenshots, Palette.Box.screenshots, detail: files)
+        add(.other, UIText.Catalog.Boxes.other, Palette.Box.other, detail: names)
         if !kids.isEmpty {
             out.append(
                 Section(
-                    id: BoxKind.leftovers.rawValue, title: "Project leftovers", detail: "Old versions, renders, review stills",
+                    id: BoxKind.leftovers.rawValue, title: UIText.Catalog.Boxes.projectLeftovers, detail: UIText.Catalog.Boxes.projectLeftoversDetail,
                     color: Palette.Box.leftovers, kids: kids))
         }
 
         // Last, the largest files that aren't in a box already: where the one huge thing you forgot turns up.
         let large = largestFiles(tree: tree, besides: out.flatMap(\.allRows) + others, facts: facts, now: now)
         if !large.isEmpty {
-            let detail = large.count == 1 ? "1 file" : "\(large.count) files"
+            let detail = UIText.Catalog.Boxes.files(large.count)
             out.append(
                 Section(
-                    id: BoxKind.largest.rawValue, title: "Largest files", detail: detail, color: Palette.Box.other, rows: large, isShortlist: true))
+                    id: BoxKind.largest.rawValue, title: UIText.Catalog.Boxes.largestFiles, detail: detail, color: Palette.Box.other, rows: large,
+                    isShortlist: true))
         }
         return Suggestions(sections: out, others: others)
     }
@@ -200,8 +200,7 @@ enum Sections {
     private static func names(_ rows: [WinRow], dropping ending: String) -> String {
         let sorted = biggestFirst(rows)
         let first = sorted.prefix(3).map { !ending.isEmpty && $0.title.hasSuffix(ending) ? String($0.title.dropLast(ending.count)) : $0.title }
-            .joined(separator: ", ")
-        return sorted.count > 3 ? "\(first) +\(sorted.count - 3)" : first
+        return UIText.Catalog.Boxes.names(first, more: max(sorted.count - 3, 0))
     }
 
     /// What a model is called, without who made it, and when it arrived. macOS can't say when a file was last used, so nothing here
@@ -209,9 +208,9 @@ enum Sections {
     private static func modelRow(_ row: WinRow, tree: DiskTree) -> WinRow {
         var copy = row
         copy.title = row.title.split(separator: "/").last.map(String.init) ?? row.title
-        var when = row.arrived.map { "Downloaded " + Titles.dayText($0) } ?? ""
+        var when = row.arrived.map { UIText.Catalog.Advisors.downloaded(Titles.dayText($0)) } ?? ""
         if when.isEmpty, let node = row.nodes.first, tree.nodes[Int(node)].modTime != 0 {
-            when = "Changed " + Titles.dayText(Date(timeIntervalSince1970: TimeInterval(tree.nodes[Int(node)].modTime)))
+            when = UIText.Catalog.Boxes.changed(Titles.dayText(Date(timeIntervalSince1970: TimeInterval(tree.nodes[Int(node)].modTime))))
         }
         if !when.isEmpty { copy.subtitle = when }
         return copy
@@ -281,7 +280,7 @@ enum Sections {
                 let inside = biggestFirst(rows(kid.rows))
                 guard !inside.isEmpty else { return nil }
                 return Box(
-                    id: kid.id, title: kid.title, detail: inside.count == 1 ? "1 folder" : "\(inside.count) folders",
+                    id: kid.id, title: kid.title, detail: UIText.Catalog.Boxes.folders(inside.count),
                     color: focus == 0 ? section.color : kid.color, rows: inside)
             }
             guard !kids.isEmpty else { continue }
@@ -355,29 +354,29 @@ enum Leftovers {
 
         var title: String {
             switch self {
-            case .tests: "Tests and scratch"
-            case .scenes: "Scene renders and frames"
-            case .review: "Review stills and clips"
-            case .olderVersions: "Older versions"
-            case .oldFolders: "Old version folders"
-            case .working: "Working folders"
-            case .backups: "Backups"
-            case .olderFinals: "Older finals"
+            case .tests: UIText.Catalog.Boxes.testsAndScratch
+            case .scenes: UIText.Catalog.Boxes.sceneRendersAndFrames
+            case .review: UIText.Catalog.Boxes.reviewStillsAndClips
+            case .olderVersions: UIText.Catalog.Boxes.olderVersions
+            case .oldFolders: UIText.Catalog.Boxes.oldVersionFolders
+            case .working: UIText.Catalog.Boxes.workingFolders
+            case .backups: UIText.Catalog.Boxes.backups
+            case .olderFinals: UIText.Catalog.Boxes.olderFinals
             default: ""
             }
         }
 
         var detail: String {
             switch self {
-            case .tests: "Test or scratch folder, mostly media files."
-            case .scenes: "Scene renders or frames. They can be rendered again from the project."
-            case .review: "Review stills or clips. They can be rendered again from the project."
-            case .olderVersions: "A newer version is nearby. Names with saved, keep or master are skipped."
-            case .oldFolders: "An earlier version's folder, or an older one in a numbered set."
-            case .working: "Working folder, mostly media files. Review before deleting."
-            case .backups: "Backup inside a project. Review before deleting."
-            case .olderFinals: "Older version among finals. A newer one is there too."
-            case .installers: "Disk image or archive. Rarely needed once installed or unpacked."
+            case .tests: UIText.Catalog.Boxes.testsAndScratchDetail
+            case .scenes: UIText.Catalog.Boxes.sceneRendersAndFramesDetail
+            case .review: UIText.Catalog.Boxes.reviewStillsAndClipsDetail
+            case .olderVersions: UIText.Catalog.Boxes.olderVersionsDetail
+            case .oldFolders: UIText.Catalog.Boxes.oldVersionFoldersDetail
+            case .working: UIText.Catalog.Boxes.workingFoldersDetail
+            case .backups: UIText.Catalog.Boxes.backupsDetail
+            case .olderFinals: UIText.Catalog.Boxes.olderFinalsDetail
+            case .installers: UIText.Catalog.Boxes.installerDetail
             default: ""
             }
         }

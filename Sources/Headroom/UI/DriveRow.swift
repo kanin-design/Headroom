@@ -70,8 +70,8 @@ private func icon(_ drive: DriveInfo) -> String {
 }
 
 private func detail(_ drive: DriveInfo) -> String {
-    guard drive.isConnected else { return "Not connected · \(drive.fileSystemTitle)" }
-    return "\(formatBytes(drive.free)) free of \(formatBytes(drive.capacity)) · \(drive.fileSystemTitle)"
+    guard drive.isConnected else { return UIText.Drives.menuDiskNotConnected(drive.fileSystemTitle) }
+    return UIText.Drives.menuDisk(formatBytes(drive.free), formatBytes(drive.capacity), drive.fileSystemTitle)
 }
 
 /// The disk the map is of. Choosing another reads that one.
@@ -89,7 +89,7 @@ private struct SourceCapsule: View {
                 } label: {
                     Label {
                         Text(volume.shownName)
-                        Text(info.map(detail) ?? "\(formatBytes(volume.free)) free of \(formatBytes(volume.capacity))")
+                        Text(info.map(detail) ?? UIText.Drives.diskFreeOf(formatBytes(volume.free), formatBytes(volume.capacity)))
                     } icon: {
                         Image(systemName: volume.mountPath == current?.mountPath ? "checkmark" : (volume.isBoot ? "internaldrive" : "externaldrive"))
                     }
@@ -100,20 +100,21 @@ private struct SourceCapsule: View {
             // What's free as the map counts it, so the capsule and the middle of the ring say the same. While the disk is
             // being read, how far that's got.
             let free = model.shownFree ?? drive?.free ?? current?.free ?? 0
-            let scanning = model.scanFiles > 0 ? "Scanning… \(formatCount(model.scanFiles)) files" : "Scanning…"
+            let scanning = model.scanFiles > 0 ? UIText.Drives.scanning(files: formatCount(model.scanFiles)) : UIText.Drives.scanning
             DriveCapsuleLabel(
                 icon: current?.isBoot == false ? "externaldrive" : "internaldrive",
-                title: current?.shownName ?? "Disk",
+                title: current?.shownName ?? UIText.Shared.disk,
                 detail: model.isScanning
                     ? scanning
-                    : drive.map { "\(formatBytes(free)) free · \($0.fileSystemTitle)" } ?? (current == nil ? "" : "\(formatBytes(free)) free"))
+                    : drive.map { UIText.Drives.diskFree(formatBytes(free), $0.fileSystemTitle) }
+                        ?? (current == nil ? "" : UIText.Drives.diskFree(formatBytes(free))))
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Choose the disk to show")
-        .accessibilityLabel("Disk shown")
+        .help(UIText.Drives.chooseDiskHelp)
+        .accessibilityLabel(UIText.Drives.diskShownLabel)
     }
 }
 
@@ -137,23 +138,25 @@ private struct DestinationCapsule: View {
                 choice(drive.name, on: drive, isCurrent: false) { model.chooseDestination(drive) }
             }
             Divider()
-            Button("Choose Folder…") { model.chooseDestinationFolder() }
+            Button(UIText.Drives.chooseFolder) { model.chooseDestinationFolder() }
                 .disabled(model.isCleaning)
         } label: {
             if let destination {
                 DriveCapsuleLabel(
                     icon: icon(destination.drive), title: destination.title,
-                    detail: connected.map { "\(formatBytes($0.free)) free · \($0.fileSystemTitle)" } ?? "Not connected", dim: connected == nil)
+                    detail: connected.map { UIText.Drives.diskFree(formatBytes($0.free), $0.fileSystemTitle) } ?? UIText.Shared.notConnected,
+                    dim: connected == nil)
             } else {
-                DriveCapsuleLabel(icon: "externaldrive.badge.plus", title: "Choose a location", detail: "Backup location", dim: true)
+                DriveCapsuleLabel(
+                    icon: "externaldrive.badge.plus", title: UIText.Drives.chooseLocation, detail: UIText.Drives.backupLocation, dim: true)
             }
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Choose where Backup puts files")
-        .accessibilityLabel("Backup location")
+        .help(UIText.Drives.chooseLocationHelp)
+        .accessibilityLabel(UIText.Drives.backupLocation)
     }
 
     /// One place to choose: its name, how full its drive is, and why it can't be chosen when it can't.
@@ -163,8 +166,8 @@ private struct DestinationCapsule: View {
             Label {
                 Text(title)
                 Text(
-                    why.map { "\($0) · \(drive.fileSystemTitle)" }
-                        ?? (drive.largestFile != nil ? detail(drive) + " · No files over 4 GB" : detail(drive)))
+                    why.map { UIText.Drives.cantChoose($0, drive.fileSystemTitle) }
+                        ?? (drive.largestFile != nil ? UIText.Drives.noFilesOver4GB(detail(drive)) : detail(drive)))
             } icon: {
                 Image(systemName: isCurrent ? "checkmark" : icon(drive))
             }

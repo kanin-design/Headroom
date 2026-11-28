@@ -4,11 +4,10 @@ import SwiftUI
 private enum AgentText {
     /// The program behind an agent in a list, and who signed it.
     static func originLabel(_ identity: AgentIdentity) -> String {
-        identity.programName + "  ·  " + (identity.signer ?? "Unsigned")
+        UIText.Windows.Agents.origin(identity.programName, signer: identity.signer ?? UIText.Windows.Agents.unsigned)
     }
 
-    static let whatAllowingMeans =
-        "It can see the names and sizes of your files and folders, and select them for Free Up or Backup. Only you can clean or move them."
+    static let whatAllowingMeans = UIText.Windows.Agents.whatAllowingMeans
 }
 
 /// Asks about an agent that wants in, one at a time, with the question SunburstAgents asks. It has no size of its own: it
@@ -36,7 +35,7 @@ struct AgentsConnected: View {
                     Circle()
                         .fill(Kit.green)
                         .frame(width: 6, height: 6)
-                    Text(names + " connected")
+                    Text(UIText.Windows.Agents.connected(names))
                         .font(Kit.Font.name)
                         .foregroundStyle(Kit.Text.primary)
                         .lineLimit(1)
@@ -47,7 +46,7 @@ struct AgentsConnected: View {
             }
             .buttonStyle(.plain)
             .glassEffect(.regular, in: Capsule())
-            .help("Agents")
+            .help(UIText.Windows.agents)
             .transition(.opacity)
         }
     }
@@ -58,8 +57,9 @@ struct AgentsConnected: View {
         for name in all where !seen.contains(name) { seen.append(name) }
         switch seen.count {
         case 0: return ""
-        case 1, 2: return seen.joined(separator: " and ")
-        default: return "\(seen[0]) and \(seen.count - 1) more"
+        case 1: return seen[0]
+        case 2: return UIText.Windows.Agents.bothNames(seen[0], seen[1])
+        default: return UIText.Windows.Agents.andMore(seen[0], seen.count - 1)
         }
     }
 }
@@ -72,38 +72,43 @@ struct AgentsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Agents")
+            Text(UIText.Windows.agents)
                 .font(Kit.Font.title)
                 .foregroundStyle(Kit.Text.primary)
                 .frame(maxWidth: .infinity)
             if agents.allowed.isEmpty && agents.connected.isEmpty {
-                Text("No agents")
+                Text(UIText.Windows.Agents.noAgents)
                     .font(Kit.Font.note)
                     .foregroundStyle(Kit.Text.primary)
             }
             if !agents.connected.isEmpty {
-                section("Connected") {
+                section(UIText.Windows.Agents.connected) {
                     ForEach(agents.connected) { one in
                         row(one.identity, detail: standing(one.identity)) { EmptyView() }
                     }
                 }
             }
             if !agents.allowed.isEmpty {
-                section("Allowed") {
+                section(UIText.Windows.Agents.allowed) {
                     ForEach(agents.allowed) { one in
-                        row(one.identity, detail: one.lastUsed.map { "Last used \(LastUse.ago($0, now: Date()))" } ?? "Not used yet") {
+                        row(
+                            one.identity,
+                            detail: one.lastUsed.map { UIText.Windows.Agents.lastUsed(LastUse.ago($0, now: Date())) }
+                                ?? UIText.Windows.Agents.notUsedYet
+                        ) {
                             Segmented(
-                                name: "Access", options: [true, false], selection: one.maySelect, title: { $0 ? "Look and select" : "Look only" },
-                                help: { $0 ? "Let it select files for Free Up and Backup" : "Let it only look" }
+                                name: UIText.Windows.Agents.access, options: [true, false], selection: one.maySelect,
+                                title: { $0 ? UIText.Windows.Agents.lookAndSelect : UIText.Windows.Agents.lookOnly },
+                                help: { $0 ? UIText.Windows.Agents.lookAndSelectHelp : UIText.Windows.Agents.lookOnlyHelp }
                             ) { agents.setMaySelect(one, $0) }
-                            Button("Remove") { agents.remove(one) }
+                            Button(UIText.Windows.Agents.remove) { agents.remove(one) }
                                 .buttonStyle(.pill)
-                                .help("Take back its access")
+                                .help(UIText.Windows.Agents.removeHelp)
                         }
                     }
                 }
             }
-            section("MCP server command") {
+            section(UIText.Windows.Agents.mcpCommand) {
                 HStack(spacing: Kit.Space.regular) {
                     Text(AgentDoor.command)
                         .font(Kit.Font.detail)
@@ -116,17 +121,17 @@ struct AgentsView: View {
                         .frame(height: 28)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .card(radius: Kit.Radius.row)
-                    Button(copied ? "Copied" : "Copy") {
+                    Button(copied ? UIText.Windows.Agents.copied : UIText.Windows.Agents.copy) {
                         AppModel.clipboard.clearContents()
                         AppModel.clipboard.setString(AgentDoor.command, forType: .string)
                         copied = true
                     }
                     .buttonStyle(.pill)
                 }
-                .help("Add to an agent as an MCP server")
+                .help(UIText.Windows.Agents.mcpHelp)
             }
             if !agents.activity.isEmpty {
-                section("Activity") {
+                section(UIText.Windows.Agents.activity) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 3) {
                             ForEach(agents.activity.reversed()) { one in
@@ -162,9 +167,9 @@ struct AgentsView: View {
 
     private func standing(_ identity: AgentIdentity) -> String {
         switch agents.standing(of: identity) {
-        case .allowed: "Allowed"
-        case .refused: "Not allowed"
-        case .asking: "Waiting"
+        case .allowed: UIText.Windows.Agents.allowed
+        case .refused: UIText.Windows.Agents.notAllowed
+        case .asking: UIText.Windows.Agents.waiting
         }
     }
 

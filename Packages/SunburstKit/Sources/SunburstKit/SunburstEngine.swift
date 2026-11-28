@@ -17,7 +17,7 @@ public enum RingTransition: Sendable, Equatable {
     case live
     /// A new picture of the same place, as after something changed or was removed.
     case settle
-    /// A different picture in its place, as a new map or another mode's: the old one draws back into the middle first, then
+    /// A different picture in its place, as another mode's: the old one draws back into the middle first, then
     /// the new one grows out from there, each ring out of the one it sits on, as rings do when you go into a folder.
     case replace
     /// The new picture at once: nothing moves or fades.

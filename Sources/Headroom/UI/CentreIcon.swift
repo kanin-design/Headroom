@@ -80,8 +80,22 @@ struct CentreIconView: View {
                 .font(.system(size: size, weight: .regular))
                 .foregroundStyle(.white.opacity(0.5))
         case .app(let path):
-            // Until its own icon is read, a symbol stands in for it.
-            if let image = AppIcons.shared.icon(path) {
+            AppIconView(path: path, size: size)
+        }
+    }
+}
+
+/// An app's own icon, a little larger than a symbol, as icons carry their own margin. Until it's read, off the main thread,
+/// a plain app symbol stands in for it.
+private struct AppIconView: View {
+    let path: String
+    let size: CGFloat
+    /// The icon read for a path, kept until another path's is.
+    @State private var read: (path: String, image: NSImage)?
+
+    var body: some View {
+        Group {
+            if let image = AppIcons.shared.known(path) ?? (read?.path == path ? read?.image : nil) {
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)
@@ -92,34 +106,38 @@ struct CentreIconView: View {
                     .foregroundStyle(.white.opacity(0.5))
             }
         }
+        .task(id: path) {
+            guard AppIcons.shared.known(path) == nil else { return }
+            let image = await AppIcons.shared.icon(path)
+            read = (path, image)
+        }
     }
 }
 
-/// Apps' icons, each read once, off the main thread: reading one can take long enough to hold up the pointer.
+/// Apps' icons, each read once, off the main thread: reading one can take long enough to hold up the pointer. Kept in a
+/// cache macOS empties as it needs, the least used first, rather than all at once.
 @MainActor
-@Observable
 private final class AppIcons {
     static let shared = AppIcons()
 
-    private var known: [String: NSImage] = [:]
-    @ObservationIgnored private var reading: Set<String> = []
+    private let kept = NSCache<NSString, NSImage>()
+    /// Reads under way, so an icon is read once however often it's asked for meanwhile.
+    private var reading: [String: Task<Read, Never>] = [:]
 
-    /// The app's icon if it's been read; nil while it's being read.
-    func icon(_ path: String) -> NSImage? {
-        if let image = known[path] { return image }
-        guard !reading.contains(path) else { return nil }
-        reading.insert(path)
-        Task.detached(priority: .utility) {
-            let read = Read(image: NSWorkspace.shared.icon(forFile: path))
-            await MainActor.run { AppIcons.shared.keep(read.image, for: path) }
-        }
-        return nil
-    }
+    private init() { kept.countLimit = 200 }
 
-    private func keep(_ image: NSImage, for path: String) {
-        if known.count > 200 { known.removeAll() }
-        known[path] = image
-        reading.remove(path)
+    /// The app's icon, if it's been read.
+    func known(_ path: String) -> NSImage? { kept.object(forKey: path as NSString) }
+
+    /// The app's icon: read now, if it hasn't been.
+    func icon(_ path: String) async -> NSImage {
+        if let image = known(path) { return image }
+        let task = reading[path] ?? Task.detached(priority: .utility) { Read(image: NSWorkspace.shared.icon(forFile: path)) }
+        reading[path] = task
+        let image = await task.value.image
+        reading[path] = nil
+        kept.setObject(image, forKey: path as NSString)
+        return image
     }
 
     /// An icon on its way from the thread that read it.

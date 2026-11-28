@@ -35,12 +35,12 @@ final class ChartTests: XCTestCase {
         var told: [UInt32] = []
         chart.onFocus = { told.append($0) }
         chart.zoom(into: tree.node("Music"))
-        // Music is nearly all one album, so the zoom goes to where the picture changes: the album.
-        XCTAssertEqual(chart.focus, tree.node("Music/Album"))
-        XCTAssertEqual(chart.summary().name, "Album")
+        // Music is nearly all one album, and the zoom still goes to Music, with the album around it.
+        XCTAssertEqual(chart.focus, tree.node("Music"))
+        XCTAssertEqual(chart.summary().name, "Music")
         chart.zoomOut()
-        XCTAssertEqual(chart.focus, 0, "out past Music, which would only show the album again")
-        XCTAssertEqual(told, [tree.node("Music/Album"), 0])
+        XCTAssertEqual(chart.focus, 0)
+        XCTAssertEqual(told, [tree.node("Music"), 0])
     }
 
     func testAFileOpensInsteadOfZooming() {
@@ -176,20 +176,15 @@ final class ChartTests: XCTestCase {
         XCTAssertEqual(told, [0])
     }
 
-    func testAFolderInTheMiddleOfAChainLightsTheChain() throws {
+    func testEachFolderOfAFolderThatIsNearlyAllOneFolderIsAPieceOfItsOwn() throws {
         let tree = TestTree([("A/B/C/x.bin", 500 * mb), ("A/B/C/y.bin", 400 * mb), ("other.bin", 300 * mb)])
         let a = tree.node("A"), b = tree.node("A/B"), c = tree.node("A/B/C")
         let chart = SunburstChart(tree: tree, name: { tree.nodes[Int($0)].name }, engine: SunburstEngine(reducesMotion: { false }))
         let layout = chart.engine.layout
-        let piece = try XCTUnwrap(layout.piece(of: a))
-        XCTAssertEqual(layout.piece(of: b), piece, "A › B › C is one piece")
-        XCTAssertEqual(layout.piece(of: c), piece)
-        chart.highlight([a])
-        let whole = chart.engine.litPieces
-        chart.highlight([b])
-        XCTAssertEqual(chart.engine.litPieces, whole)
+        let pieces = try [a, b, c].map { try XCTUnwrap(layout.piece(of: $0)) }
+        XCTAssertEqual(pieces.map { layout.pieces[$0].ring }, [0, 1, 2], "A, B and C each have a piece, one ring further out")
         let x = try XCTUnwrap(chart.summary().pieces.first { $0.node == tree.node("A/B/C/x.bin") })
-        XCTAssertEqual(x.inside, c, "inside the folder at the chain's end")
+        XCTAssertEqual(x.inside, c)
     }
 
     func testSomethingTooSmallToDrawLightsTheSmallerItemsItsIn() throws {

@@ -149,6 +149,23 @@ struct ArcTextTests {
                 "the first ring is always set straight")
     }
 
+    @Test("From the second ring out, a name that doesn't fit along its piece isn't set straight there")
+    func neverStraightPastTheFirstRing() throws {
+        // A thin wedge at three o'clock in the second ring: too short an arc for its name, thick enough for it set straight.
+        let tree = TestTree([("A/a1.mov", 232 * mb), ("A/a2 long.mov", 35 * mb), ("b.mov", 250 * mb), ("c.mov", 250 * mb), ("d.mov", 233 * mb)])
+        let layout = RingLayout.build(tree: tree, focus: 0, parts: tree.parts, colorer: { _ in .zero })
+        let a2 = try #require(layout.piece(of: tree.node("A/a2 long.mov")))
+        #expect(layout.pieces[a2].ring == 1)
+        let area = LabelArea(center: CGPoint(x: 500, y: 400), radius: 300, width: 1000, height: 800, bottom: 776)
+        var named = LabelPlacer.Placed()
+        let labels = LabelPlacer.inside(layout: layout, order: LabelPlacer.order(layout), area: area, named: &named) { p in
+            p.isSmaller ? nil : (tree.nodes[Int(p.node)].name, "32 MB")
+        }
+        #expect(!labels.contains { $0.pieceIndex == a2 }, "not along its arc, so not on it at all")
+        #expect(labels.filter { layout.pieces[$0.pieceIndex].ring > 0 }.allSatisfy { $0.place == .along })
+        #expect(!named.labelled.contains(a2), "left for the side")
+    }
+
     @Test("Past a band, the first ring of things is the one set straight")
     func pastABand() throws {
         // The band holds the two folders; what's in them is the first ring of things.
@@ -222,6 +239,58 @@ struct SideNameTests {
                 #expect(abs(name.position.y - level) <= 35 * 2.5 + 0.01)
             }
         }
+    }
+
+    @Test("A name at the side is the longest form that fits its column at full size, and the view gets the same room")
+    func longestThatFits() throws {
+        // A season's episodes, named at the left of a ring with 204 points beside it.
+        var files: [(String, UInt64)] = [("B.mov", 500 * mb)]
+        for e in 1...4 { files.append(("Show/Northwater Mysteries (2021) - S01E0\(e) - 1080p WEB-DL.mkv", UInt64(60 - e) * mb)) }
+        let tree = TestTree(files)
+        let layout = RingLayout.build(tree: tree, focus: 0, parts: tree.parts, colorer: { _ in .zero })
+        let order = LabelPlacer.order(layout)
+        let short = ShortNames(layout: layout, pieces: order, context: [""]) { tree.nodes[Int(layout.pieces[$0].node)].name }
+        let picks = (1...4).compactMap { e -> LabelPlacer.Pick? in
+            let name = "Northwater Mysteries (2021) - S01E0\(e) - 1080p WEB-DL.mkv"
+            return layout.piece(of: tree.node("Show/" + name)).map { LabelPlacer.Pick(index: $0, title: name, value: "1 MB", score: Double(10 - e)) }
+        }
+        let labels = LabelPlacer.sides(picks, layout: layout, area: area, eachCounts: true, short: short)
+        #expect(labels.count == 4 && labels.allSatisfy { $0.place == .left })
+        func width(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: LabelFont.sideTitle.font]).width) }
+        for label in labels {
+            let column: CGFloat = 500 - 250 - 34
+            #expect(label.room == column - 12, "from the column to the view's edge")
+            let forms = short.forms(of: label.pieceIndex, full: picks.first { $0.index == label.pieceIndex }?.title ?? "")
+            let at = try #require(forms.firstIndex(of: label.title))
+            #expect(forms.count > 1 && at > 0, "the whole name doesn't fit")
+            #expect(width(label.title) <= label.room, "at 12 points, never smaller")
+            #expect(width(forms[at - 1]) > label.room, "the longest that fits")
+        }
+        // A name with no shorter form is written whole, for the view to cut once in the middle.
+        let long = String(repeating: "Lantern ", count: 8) + "end.mkv"
+        let one = LabelPlacer.sides([LabelPlacer.Pick(index: picks[0].index, title: long, value: "1 MB", score: 1)], layout: layout, area: area,
+                                    eachCounts: true)
+        #expect(one.first?.title == long)
+    }
+
+    @Test("As many names at a side as rows fit between the top and the bottom, and never more than seven")
+    func rowsThatFit() {
+        // Six small things just before twelve o'clock, on the left: each level with a row between 100 and 170 points down.
+        var files: [(String, UInt64)] = [("B.mov", 900 * mb)]
+        for i in 1...6 { files.append(("s\(i).mov", UInt64(16 - i) * mb)) }
+        let tree = TestTree(files)
+        let layout = RingLayout.build(tree: tree, focus: 0, parts: tree.parts, colorer: { _ in .zero })
+        let picks = (1...6).compactMap { i -> LabelPlacer.Pick? in
+            layout.piece(of: tree.node("s\(i).mov")).map { LabelPlacer.Pick(index: $0, title: "s\(i)", value: "1 MB", score: Double(16 - i)) }
+        }
+        #expect(picks.count == 6 && picks.allSatisfy { layout.pieces[$0.index].midAngle > 5.5 })
+        // Three rows, 35 points apart, fit from 100 down to 170.
+        let three = LabelArea(center: CGPoint(x: 500, y: 400), radius: 250, width: 1000, height: 800, top: 100, bottom: 170)
+        let names = LabelPlacer.sides(picks, layout: layout, area: three, eachCounts: true)
+        #expect(names.count == 3)
+        #expect(names.allSatisfy { $0.position.y >= 100 && $0.position.y <= 170 }, "none above the top or below the bottom")
+        let tall = LabelPlacer.sides(picks + picks.map { var p = $0; p.salt = 1; return p }, layout: layout, area: area, eachCounts: true)
+        for side in [SunburstLabel.Place.left, .right] { #expect(tall.filter { $0.place == side }.count <= 7) }
     }
 
     @Test("Names pushed far from their pieces go, least important first")

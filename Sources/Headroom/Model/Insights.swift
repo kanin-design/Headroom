@@ -58,7 +58,8 @@ struct WinRow: Identifiable, Equatable {
     /// Where it's listed in Free Up.
     var box: BoxKind = .other
     /// One row for many folders of the same kind, wherever they are. Its second line says how many, and what of.
-    var counts: String? = nil
+    var counts: Counted? = nil
+    enum Counted { case folders, apps }
     /// Nothing to rebuild these from was found next to them.
     var lacksRecipe = false
     /// Versions of the same tools, which are grouped when there are several.
@@ -267,8 +268,12 @@ enum Wins {
             guard let what = rows[at].counts else { continue }
             let count = rows[at].nodes.count
             // One folder is better named than counted. Apps are always counted: their caches all sit in the same place.
-            rows[at].subtitle = count == 1 && what == "folders" ? tree.friendlyPath(rows[at].nodes[0]) : "\(count) \(what)"
-            if rows[at].lacksRecipe { rows[at].subtitle += " · No manifest" }
+            let line =
+                switch what {
+                case .folders: count == 1 ? tree.friendlyPath(rows[at].nodes[0]) : UIText.Catalog.Found.folders(count)
+                case .apps: UIText.Catalog.Found.apps(count)
+                }
+            rows[at].subtitle = rows[at].lacksRecipe ? UIText.Catalog.Found.withNoManifest(line) : line
         }
 
         // On any other disk the Trash is a folder at the top of the disk.
@@ -311,13 +316,13 @@ enum Wins {
     private static func groupRow(_ id: UInt32, _ rule: Rule, total: UInt64, active: Bool, noRecipe: Bool) -> WinRow {
         var row = WinRow(
             id: "group:" + rule.title + (noRecipe ? ":no-recipe" : (active ? ":active" : "")), title: rule.title, subtitle: "",
-            detail: noRecipe ? "No manifest next to these, so it's unclear what to reinstall." : rule.detail,
+            detail: noRecipe ? UIText.Catalog.Found.noManifestNextToThese : rule.detail,
             tier: noRecipe ? .yourCall : rule.tier, nodes: [id], bytes: 0, paperBytes: total, action: .trash, command: noRecipe ? nil : rule.command,
             bundleID: rule.appBundleID)
         row.isQuick = !active && !noRecipe
-        row.counts = "folders"
+        row.counts = .folders
         row.lacksRecipe = noRecipe
-        row.inUse = active && !noRecipe ? "Changed in the last 2 weeks" : nil
+        row.inUse = active && !noRecipe ? UIText.Catalog.Found.changedInTheLast2Weeks : nil
         row.box = rule.box
         return row
     }
@@ -331,12 +336,12 @@ enum Wins {
         var subtitle = DiskTree.friendly(parentPath(tree, id))
         var bundle = rule.appBundleID
         if rule.namedByBundleID {
-            title = appName(forFolder: shown) + " cache"
+            title = UIText.RingNames.appCache(appName(forFolder: shown))
             if folder.contains(".") { bundle = folder }
         } else if rule.usesFolderName {
             // A bare version number means nothing on its own.
             let isVersion = folder.first?.isNumber ?? false
-            title = isVersion ? "\(rule.title) \(shown)" : shown
+            title = isVersion ? UIText.Catalog.Found.versioned(rule.title, shown) : shown
             subtitle = isVersion ? DiskTree.friendly(parentPath(tree, id)) : rule.title
         }
         // Some of these can't be moved without an administrator, so they're explained and not offered.
@@ -352,9 +357,9 @@ enum Wins {
             if rule.namedByBundleID || bundle != nil {
                 // An app's cache is safe to clear unless the app is open right now.
                 if let bundle, running.contains(bundle) {
-                    row.inUse = "\(appName(forFolder: bundle)) is open"
+                    row.inUse = UIText.Catalog.Found.isOpen(appName(forFolder: bundle))
                 } else if rule.namedByBundleID, isOpen(folder: folder, running: running) {
-                    row.inUse = "\(appName(forFolder: shown)) is open"
+                    row.inUse = UIText.Catalog.Found.isOpen(appName(forFolder: shown))
                 } else {
                     row.isQuick = true
                 }
@@ -362,10 +367,10 @@ enum Wins {
                 // Kept where caches go, but nothing says what's in it or how it comes back. It's not for the one click or the slider.
                 row.tier = .redownload
                 row.askFirst = true
-                row.detail = "Unknown tool. It may hold more than a cache, such as a model."
+                row.detail = UIText.Catalog.Found.unknownTool
             } else if tree.statRow(id)[DiskTree.statRecent14] > 0 {
                 // A tool's cache costs a download or a slower build next time, so one you're using isn't part of the one click.
-                row.inUse = "Used in the last 2 weeks"
+                row.inUse = UIText.Catalog.Found.usedInTheLast2Weeks
             } else {
                 row.isQuick = true
             }
@@ -378,10 +383,10 @@ enum Wins {
         let sum = caches.reduce(UInt64(0)) { $0 &+ tree.totals[Int($1)] }
         guard !caches.isEmpty, sum >= smallestRow else { return nil }
         var row = WinRow(
-            id: smallerCachesID, title: "Smaller app caches", subtitle: "", detail: "App caches under 100 MB each. Rebuilt as you use the apps.",
+            id: smallerCachesID, title: UIText.Catalog.Found.smallerAppCaches, subtitle: "", detail: UIText.Catalog.Found.smallerAppCachesDetail,
             tier: .rebuilds, nodes: caches, bytes: 0, paperBytes: sum, action: .trash, command: nil, bundleID: nil)
         row.isQuick = true
-        row.counts = "apps"
+        row.counts = .apps
         row.box = .caches
         return row
     }
@@ -457,9 +462,9 @@ enum Wins {
         let sum = unfinished.reduce(UInt64(0)) { $0 &+ tree.totals[Int($1)] }
         guard sum >= smallestJunk else { return }
         var row = WinRow(
-            id: "junk:unfinished", title: "Unfinished downloads",
-            subtitle: unfinished.count == 1 ? tree.name(unfinished[0]) : "\(unfinished.count) files",
-            detail: "Downloads that stopped and were left for over a week.", tier: .noLoss, nodes: unfinished, bytes: sum, paperBytes: sum,
+            id: "junk:unfinished", title: UIText.Catalog.Found.unfinishedDownloads,
+            subtitle: unfinished.count == 1 ? tree.name(unfinished[0]) : UIText.Catalog.Found.files(unfinished.count),
+            detail: UIText.Catalog.Found.unfinishedDownloadsDetail, tier: .noLoss, nodes: unfinished, bytes: sum, paperBytes: sum,
             action: .trash, command: nil, bundleID: nil)
         row.isQuick = true
         row.box = .junk
@@ -478,8 +483,8 @@ enum Wins {
         if let trash, tree.totals[Int(trash)] > 1_000_000 {
             let items = Int(tree.totalFiles[Int(trash)])
             var row = WinRow(
-                id: PlanItem.trashID, title: "Trash", subtitle: items == 1 ? "1 item" : "\(items.formatted()) items",
-                detail: "Freed when the Trash is emptied, always the last step.",
+                id: PlanItem.trashID, title: UIText.Catalog.Folders.trash, subtitle: UIText.Catalog.Found.trashItems(items),
+                detail: UIText.Catalog.Found.trashRowDetail,
                 tier: .noLoss, nodes: [trash], bytes: Accounting.reclaimable([trash], in: tree), paperBytes: 0, action: .emptyTrash, command: nil,
                 bundleID: nil)
             row.isQuick = true
@@ -496,13 +501,13 @@ enum Wins {
         let restartBytes = restartNodes.reduce(UInt64(0)) { $0 &+ tree.totals[Int($1)] }
         if restartBytes >= 1_000_000_000 {
             var parts: [String] = []
-            if swap != 0, tree.totals[Int(swap)] >= 500_000_000 { parts.append("\(formatBytes(tree.totals[Int(swap)])) swap") }
+            if swap != 0, tree.totals[Int(swap)] >= 500_000_000 { parts.append(UIText.Catalog.Found.swap(formatBytes(tree.totals[Int(swap)]))) }
             let others = restartExtras.reduce(UInt64(0)) { $0 &+ tree.totals[Int($1)] }
-            if others >= 500_000_000 { parts.append("\(formatBytes(others)) temporary files") }
+            if others >= 500_000_000 { parts.append(UIText.Catalog.Found.temporaryFiles(formatBytes(others))) }
             rows.append(
                 WinRow(
-                    id: "restart", title: "Restart your Mac", subtitle: parts.joined(separator: " · "),
-                    detail: "A restart clears swap and temporary files. Swap grows again as you work.",
+                    id: "restart", title: UIText.Catalog.Found.restartYourMac, subtitle: parts.joined(separator: UIText.Shared.factsSeparator),
+                    detail: UIText.Catalog.Found.restartDetail,
                     tier: .noLoss, nodes: restartNodes, bytes: restartBytes, paperBytes: 0, action: .restart, command: nil, bundleID: nil))
         }
         // A startup area well beyond its usual size means an update is sitting there, downloaded and waiting.
@@ -512,8 +517,8 @@ enum Wins {
             if total > usual + 2_000_000_000, updateIsWaiting() {
                 rows.append(
                     WinRow(
-                        id: "update", title: "Install macOS update", subtitle: "Downloaded, waiting to install",
-                        detail: "A downloaded update waits on the startup volumes. Installing it frees most of this. The size is an estimate.",
+                        id: "update", title: UIText.Catalog.Found.installMacOSUpdate, subtitle: UIText.Catalog.Found.downloadedWaitingToInstall,
+                        detail: UIText.Catalog.Found.installMacOSUpdateDetail,
                         tier: .noLoss, nodes: [updates], bytes: total - usual, paperBytes: 0, action: .softwareUpdate, command: nil, bundleID: nil))
             }
         }

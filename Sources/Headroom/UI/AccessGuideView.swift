@@ -13,7 +13,7 @@ struct AccessGuideView: View {
                 .resizable()
                 .frame(width: 84, height: 84)
             VStack(spacing: Kit.Space.medium) {
-                Text("Allow Full Disk Access")
+                Text(UIText.Windows.AccessGuide.title)
                     .font(Kit.Font.title)
                     .foregroundStyle(Kit.Text.primary)
                 Text(why)
@@ -25,18 +25,18 @@ struct AccessGuideView: View {
             }
             .padding(.top, Kit.Space.large)
             steps
-            Text("Nothing about your disk leaves your Mac.")
+            Text(UIText.Windows.AccessGuide.privacy)
                 .font(Kit.Font.detail)
                 .foregroundStyle(Kit.Text.tertiary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, Kit.Space.section)
             HStack(spacing: Kit.rowInset) {
-                Button("Not now") { notNow() }
+                Button(UIText.Windows.AccessGuide.notNow) { notNow() }
                     .buttonStyle(.glass)
-                    .help("Hide until the next version")
+                    .help(UIText.Windows.AccessGuide.notNowHelp)
                 Spacer()
-                Button("Open System Settings") { model.openFullDiskAccess() }
+                Button(UIText.Windows.AccessGuide.openSystemSettings) { model.openFullDiskAccess() }
                     .buttonStyle(.glassProminent)
                     .keyboardShortcut(.defaultAction)
             }
@@ -58,13 +58,13 @@ struct AccessGuideView: View {
     }
 
     /// What's private, and why Headroom waits rather than ask about each folder.
-    private let why = "Required to scan Desktop, Documents, Downloads, Mail, Messages and other app data. Without it, Headroom reads nothing."
+    private let why = UIText.Windows.AccessGuide.why
 
     private var steps: some View {
         VStack(alignment: .leading, spacing: Kit.Space.large) {
-            step(1, "Open System Settings › Privacy & Security › Full Disk Access.")
-            step(2, "Turn on Headroom. If it's already on, turn it off and on again. If it's not listed, click + and add it.")
-            step(3, "If asked, click Quit & Reopen. The scan starts by itself.")
+            step(1, UIText.Windows.AccessGuide.step1)
+            step(2, UIText.Windows.AccessGuide.step2)
+            step(3, UIText.Windows.AccessGuide.step3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)

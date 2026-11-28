@@ -29,6 +29,7 @@ extension SunburstChart {
     /// Lights a node as if it were pointed at: from a row in a list, say. Nil lets go. The pointer on the ring takes over again
     /// as soon as it moves there.
     public func point(at node: UInt32?) {
+        nameUnderPointer = nil
         attention.point(at: node)
         hover(piece: attention.pointedPiece(in: engine.layout, tree: tree))
     }
@@ -51,6 +52,7 @@ extension SunburstChart {
     // MARK: From the view
 
     func pointerMoved(to point: Polar?) {
+        nameUnderPointer = nil
         attention.pointerMoved(to: point)
         // The pointer on the ring takes over from whatever was lit from outside it.
         let takesOver = point != nil && highlight != nil
@@ -66,6 +68,7 @@ extension SunburstChart {
 
     /// The pointer is on a name: its piece lights, as on the ring.
     @_spi(Diagnostics) public func pointerOnLabel(piece index: Int) {
+        nameUnderPointer = labels.first { $0.isAtSide && $0.pieceIndex == index }?.id
         attention.point(at: index < engine.layout.pieces.count ? engine.layout.pieces[index].node : nil)
         hover(piece: index)
     }
@@ -74,6 +77,12 @@ extension SunburstChart {
     /// isn't lit any more.
     @_spi(Diagnostics) public func pointerLeftLabel(piece index: Int) {
         guard hoveredPiece == index else { return }
+        pointerLeftGoneLabel()
+    }
+
+    /// The pointer is off the name it was on, which may have gone from under it: what it lit goes out.
+    func pointerLeftGoneLabel() {
+        nameUnderPointer = nil
         attention.point(at: nil)
         hover(piece: nil)
     }
@@ -146,6 +155,7 @@ extension SunburstChart {
         highlightShown = nil
         // What's pointed at goes, for what the app lights instead.
         attention.letGoOfPointed()
+        nameUnderPointer = nil
         hoveredPiece = nil
         hovered = nil
         pointedEmphasis = nil
@@ -186,6 +196,7 @@ extension SunburstChart {
         hoverTask = nil
         pendingMove = nil
         attention = RingAttention()
+        nameUnderPointer = nil
         lastPointed = nil
         pointedEmphasis = nil
         namesTask?.cancel()

@@ -73,7 +73,7 @@ final class ChartToolsTests: XCTestCase {
         XCTAssertEqual(try json(answer(chart, "chart_zoom_out"))["note"] as? String, "Already showing the whole tree.")
 
         _ = try answer(chart, "chart_zoom_in", ["node": Int(tree.node("Music"))])
-        XCTAssertEqual(chart.focus, tree.node("Music/Album"), "Music is nearly all one album, so the zoom goes to the album")
+        XCTAssertEqual(chart.focus, tree.node("Music"), "into Music, though it's nearly all one album")
         _ = try answer(chart, "chart_zoom_out", ["to_root": true])
         XCTAssertEqual(chart.focus, 0)
     }
@@ -139,7 +139,7 @@ final class ChartToolsTests: XCTestCase {
 
         // Off the ring, and still a node to zoom into.
         _ = try answer(chart, "chart_zoom_in", ["node": Int(tree.node("Music"))])
-        XCTAssertEqual(chart.focus, tree.node("Music/Album"))
+        XCTAssertEqual(chart.focus, tree.node("Music"))
     }
 
     func testAccentsAreIgnoredInAName() throws {
@@ -257,13 +257,13 @@ final class ChartToolsTests: XCTestCase {
         XCTAssertEqual(sent.count, plain.count, "the tool sends the plain one")
     }
 
-    func testAFolderInTheMiddleOfAChainIsOnTheRing() throws {
+    func testAFolderInsideAFolderThatIsNearlyAllOfItIsOnTheRing() throws {
         let tree = PathTree([("A/B/C/x.bin", 500 * mb), ("A/B/C/y.bin", 400 * mb), ("other.bin", 300 * mb)])
         let chart = SunburstChart(tree: tree, name: { tree.nodes[Int($0)].name }, engine: SunburstEngine(reducesMotion: { false }))
         let b = Int(tree.node("A/B"))
         XCTAssertEqual(try json(answer(chart, "chart_highlight", ["nodes": [b]]))["lit"] as? Int, 1)
         _ = try answer(chart, "chart_zoom_in", ["node": b])
-        XCTAssertEqual(chart.focus, tree.node("A/B/C"), "into the chain's end, where the picture changes")
+        XCTAssertEqual(chart.focus, tree.node("A/B"), "into the folder asked for")
     }
 
     /// Through a door, as an app gives them: an agent allowed only to look can read the chart but not move it.

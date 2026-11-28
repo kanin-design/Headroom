@@ -113,18 +113,18 @@ func splitBytes(_ bytes: UInt64) -> (value: String, unit: String) { SunburstForm
 
 func formatBytes(_ bytes: UInt64) -> String { SunburstFormat.bytes(bytes) }
 
-/// A count with its noun: "1 file", "3 files". `many` for a noun that isn't made plural with an s.
-func counted(_ n: Int, _ one: String, _ many: String? = nil) -> String {
-    n == 1 ? "1 \(one)" : "\(n) \(many ?? one + "s")"
-}
-
 /// What something gives back: "Frees 3.20 GB", "Frees nothing", and where, when that's to be said: "on this Mac".
 func freesText(_ bytes: UInt64, on place: String? = nil) -> String {
-    (bytes == 0 ? "Frees nothing" : "Frees \(formatBytes(bytes))") + (place.map { " on \($0)" } ?? "")
+    switch (bytes == 0, place) {
+    case (true, nil): UIText.Shared.freesNothing
+    case (true, let place?): UIText.Shared.freesNothing(on: place)
+    case (false, nil): UIText.Shared.frees(formatBytes(bytes))
+    case (false, let place?): UIText.Shared.frees(formatBytes(bytes), on: place)
+    }
 }
 
 func formatCount(_ n: Int) -> String {
-    if n >= 1_000_000 { return String(format: "%.1fM", Double(n) / 1_000_000) }
-    if n >= 10_000 { return "\(n / 1000)K" }
+    if n >= 1_000_000 { return UIText.Shared.countMillions(String(format: "%.1f", Double(n) / 1_000_000)) }
+    if n >= 10_000 { return UIText.Shared.countThousands(n / 1000) }
     return n.formatted()
 }

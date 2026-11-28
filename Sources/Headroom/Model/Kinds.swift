@@ -9,17 +9,17 @@ enum Kind: UInt8, CaseIterable {
 
     var title: String {
         switch self {
-        case .other: "Other"
-        case .video: "Video"
-        case .audio: "Audio"
-        case .image: "Images"
-        case .document: "Documents"
-        case .code: "Code"
-        case .app: "Apps"
-        case .archive: "Archives"
-        case .model: "AI models"
-        case .cache: "Caches"
-        case .system: "System"
+        case .other: UIText.FileKinds.other
+        case .video: UIText.FileKinds.video
+        case .audio: UIText.FileKinds.audio
+        case .image: UIText.FileKinds.images
+        case .document: UIText.FileKinds.documents
+        case .code: UIText.FileKinds.code
+        case .app: UIText.FileKinds.apps
+        case .archive: UIText.FileKinds.archives
+        case .model: UIText.FileKinds.aiModels
+        case .cache: UIText.FileKinds.caches
+        case .system: UIText.FileKinds.system
         }
     }
 }

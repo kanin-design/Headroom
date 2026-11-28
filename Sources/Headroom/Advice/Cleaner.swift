@@ -215,29 +215,29 @@ enum Cleaner {
     static func whyItFailed(_ error: Error) -> CheckProblem {
         switch error {
         case FinderAsk.Failure.notAllowed:
-            return .couldntGo("Headroom isn't allowed to control the Finder.", askSettings: true)
+            return .couldntGo(UIText.Inspector.FreeUp.Checks.notAllowedToControlFinder, askSettings: true)
         case FinderAsk.Failure.cancelled:
-            return .couldntGo("Cancelled.", askSettings: false)
+            return .couldntGo(UIText.Inspector.FreeUp.Checks.cancelled, askSettings: false)
         case FinderAsk.Failure.failed(let text):
-            return .couldntGo("The Finder couldn't move this: \(text)", askSettings: false)
+            return .couldntGo(UIText.Inspector.FreeUp.Checks.finderCouldntMove(text), askSettings: false)
         case Failure.notAllowed:
-            return .couldntGo("Protected by macOS.", askSettings: false)
+            return .couldntGo(UIText.Inspector.FreeUp.Checks.protectedByMacOS, askSettings: false)
         case Failure.wouldOverwrite:
-            return .couldntGo("An item with that name already exists there.", askSettings: false)
+            return .couldntGo(UIText.Inspector.FreeUp.Checks.nameTaken, askSettings: false)
         case Failure.copyDidNotMatch:
-            return .couldntGo("The copy didn't match the original, so the original was kept.", askSettings: false)
+            return .couldntGo(UIText.Inspector.FreeUp.Checks.copyDidntMatch, askSettings: false)
         case Failure.sameFile:
-            return .couldntGo("Already there.", askSettings: false)
+            return .couldntGo(UIText.Inspector.FreeUp.Checks.alreadyThere, askSettings: false)
         case Failure.stopped:
-            return .couldntGo("Stopped before this item.", askSettings: false)
+            return .couldntGo(UIText.Inspector.FreeUp.Checks.stoppedBeforeThisItem, askSettings: false)
         case Failure.lostInTrash:
-            return .couldntGo("It's in the Trash, but not on record, so Undo can't put it back.", askSettings: false)
+            return .couldntGo(UIText.Inspector.FreeUp.Checks.notOnRecord, askSettings: false)
         case Failure.linkFailed(let left):
             return .couldntGo(
-                left == nil ? "The link couldn't be made, so the copy was kept." : "The link couldn't be made. The copy is in the Trash.",
+                left == nil ? UIText.Inspector.FreeUp.Checks.linkNotMade : UIText.Inspector.FreeUp.Checks.linkNotMadeCopyInTrash,
                 askSettings: false)
         case Failure.cantCopy(let path):
-            return .couldntGo("\((path as NSString).lastPathComponent) can't be copied to another disk.", askSettings: false)
+            return .couldntGo(UIText.Inspector.FreeUp.Checks.cantCopyToOtherDisk((path as NSString).lastPathComponent), askSettings: false)
         default:
             return .couldntGo((error as NSError).localizedDescription, askSettings: false)
         }

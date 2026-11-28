@@ -31,10 +31,10 @@ enum LookContents {
         node == 0 || tree.nodes[Int(node)].has(NodeFlag.directory)
     }
 
-    /// What's inside, biggest first. A folder that's nearly all one folder shows what's in that one, as the ring does.
+    /// What's inside, biggest first.
     static func rows(of node: UInt32, in tree: DiskTree) -> [UInt32] {
         guard isFolder(node, in: tree) else { return [] }
-        return biggestFirst(tree.children(RingLayout.chainTail(tree: tree, node)), in: tree)
+        return biggestFirst(tree.children(node), in: tree)
     }
 
     private static func biggestFirst(_ nodes: [UInt32], in tree: DiskTree) -> [UInt32] {
@@ -98,7 +98,7 @@ enum LookContents {
         var bits: [String] = []
         if isFolder(node, in: tree) {
             let files = tree.totalFiles[Int(node)]
-            if files > 0 { bits.append("\(files.formatted()) \(files == 1 ? "file" : "files")") }
+            if files > 0 { bits.append(UIText.Card.files(Int(files))) }
         } else {
             let type = (tree.rawName(node) as NSString).pathExtension
             if !type.isEmpty, let words = UTType(filenameExtension: type)?.localizedDescription {
@@ -107,9 +107,9 @@ enum LookContents {
         }
         let newest = tree.newest[Int(node)]
         if newest > 0 {
-            bits.append("changed " + LastUse.ago(Date(timeIntervalSince1970: TimeInterval(newest)), now: Date()))
+            bits.append(UIText.Card.changedAgo(LastUse.ago(Date(timeIntervalSince1970: TimeInterval(newest)), now: Date())))
         }
-        return bits.isEmpty ? nil : bits.joined(separator: " · ")
+        return bits.isEmpty ? nil : bits.joined(separator: UIText.Shared.factsSeparator)
     }
 }
 
@@ -246,7 +246,7 @@ extension AppModel {
         if node == 0 {
             go(to: 0)
         } else {
-            zoom(into: RingLayout.chainTail(tree: tree, node))
+            zoom(into: node)
         }
     }
 

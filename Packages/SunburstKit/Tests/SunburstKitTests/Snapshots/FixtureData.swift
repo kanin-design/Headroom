@@ -12,7 +12,6 @@ struct FixtureNode {
     var kind: Kind = .thing
     /// The place a Backup-like tree sorts it by.
     var group: UInt8?
-    var growing = false
     var always = false
     /// Stretches the node is cut into: (size, colour index or nil, marked).
     var cuts: [(size: UInt64, color: Int?, marked: Bool)]?
@@ -76,7 +75,8 @@ struct FixtureRandom {
 }
 
 enum Fixtures {
-    /// A home folder: branches of different depths, chains, a few huge files and many tiny ones.
+    /// A home folder: branches of different depths, folders that are nearly all one subfolder, a few huge files and many
+    /// tiny ones.
     static func home(into data: inout FixtureData, at root: UInt32, seed: UInt64, scale: Double = 1) {
         var r = FixtureRandom(state: seed)
         func grow(_ parent: UInt32, depth: Int, budget: Int) {
@@ -85,7 +85,7 @@ enum Fixtures {
                 let isFolder = depth < 9 && r.unit() < max(0.15, 0.68 - Double(depth) * 0.06)
                 if isFolder {
                     let id = data.add("d\(depth)-\(i)", in: parent, folder: true)
-                    // Now and then a folder that's nearly all one subfolder, so chains are drawn.
+                    // Now and then a folder that's nearly all one subfolder, drawn as a ring of its own like any other.
                     if r.unit() < 0.1 {
                         let inner = data.add("only\(depth)", in: id, folder: true)
                         data.add("tiny", in: id, own: r.bytes(scale * 10), folder: false)
@@ -134,8 +134,6 @@ enum Fixtures {
             d.ranks[you] = 0
             d.ranks[system] = 1
             d.ranks[apps] = 2
-            d.nodes[Int(d.node(named: "Your files/Photos"))].growing = true
-            d.nodes[Int(you)].growing = true
         }
         d.finish()
         return d

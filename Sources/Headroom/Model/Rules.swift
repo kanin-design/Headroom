@@ -14,22 +14,22 @@ enum Tier: UInt8, Comparable {
     var title: String {
         switch self {
         case .none: ""
-        case .noLoss: "No loss"
-        case .rebuilds: "Rebuilds itself"
-        case .redownload: "Re-downloadable"
-        case .yourCall: "Review first"
-        case .handsOff: "Managed by macOS"
+        case .noLoss: UIText.Catalog.Safety.noLoss
+        case .rebuilds: UIText.Catalog.Safety.rebuildsItself
+        case .redownload: UIText.Catalog.Safety.reDownloadable
+        case .yourCall: UIText.Catalog.Safety.reviewFirst
+        case .handsOff: UIText.Catalog.Safety.managedByMacOS
         }
     }
 
     var promise: String {
         switch self {
         case .none: ""
-        case .noLoss: "Nothing is lost."
-        case .rebuilds: "Made again when needed."
-        case .redownload: "Comes back, but you wait for the download."
-        case .yourCall: "Only you know if these still matter."
-        case .handsOff: "macOS looks after this."
+        case .noLoss: UIText.Catalog.Safety.nothingIsLost
+        case .rebuilds: UIText.Catalog.Safety.madeAgainWhenNeeded
+        case .redownload: UIText.Catalog.Safety.comesBackButYouWait
+        case .yourCall: UIText.Catalog.Safety.onlyYouKnowIfThese
+        case .handsOff: UIText.Catalog.Safety.macOSLooksAfterThis
         }
     }
 }
@@ -49,9 +49,9 @@ enum BoxKind: String, CaseIterable {
 enum RuleFamily: Equatable {
     case androidTools
 
-    var title: String { "Android tools" }
-    var detail: String { "Android SDK tools and emulator system images. Android Studio re-downloads them when needed." }
-    func subtitle(_ count: Int) -> String { "\(count) SDK versions and system images" }
+    var title: String { UIText.Catalog.Folders.androidTools }
+    var detail: String { UIText.Catalog.Folders.androidSDKToolsAndEmulator }
+    func subtitle(_ count: Int) -> String { UIText.Catalog.Folders.sdkVersions(count) }
     var id: String { "group:android" }
 }
 
@@ -122,20 +122,20 @@ private struct NameTable {
 /// Everything Headroom knows about particular folders, and the tables the scanner uses to look that up quickly.
 final class RuleBook: @unchecked Sendable {
     static let swap = Rule(
-        title: "Memory swap", detail: "Memory that macOS moved to disk. It fills up when many apps are open and resets on restart.",
+        title: UIText.RingNames.memorySwap, detail: UIText.Catalog.Folders.memorySwapDetail,
         tier: .noLoss, kind: .system, restartClears: true, notTrashable: true)
     static let updates = Rule(
-        title: "Startup and updates",
-        detail: "The startup volumes, plus any downloaded macOS update. Installing a waiting update frees most of the extra space.",
+        title: UIText.RingNames.startupAndUpdates,
+        detail: UIText.Catalog.Folders.startupAndUpdatesDetail,
         tier: .noLoss, kind: .system, notTrashable: true)
     static let macOS = Rule(
-        title: "macOS", detail: "The operating system, on its own sealed volume. It can't be changed or removed.",
+        title: UIText.RingNames.macOS, detail: UIText.Catalog.Folders.macOSDetail,
         tier: .handsOff, kind: .system, notTrashable: true)
     static let recovery = Rule(
-        title: "Recovery", detail: "macOS Recovery, for repairing or reinstalling macOS.",
+        title: UIText.RingNames.recovery, detail: UIText.Catalog.Folders.recoveryDetail,
         tier: .handsOff, kind: .system, notTrashable: true)
     private static let hiddenData = Rule(
-        title: "Hidden", detail: "In use, but Headroom can't read it: private macOS folders, root-only data and APFS snapshots.",
+        title: UIText.RingNames.hidden, detail: UIText.Catalog.Folders.hiddenDetail,
         tier: .handsOff, kind: .system, notTrashable: true)
 
     private(set) var rules: [Rule] = [Rule(title: "", detail: "", tier: .none)]
@@ -426,7 +426,7 @@ final class RuleBook: @unchecked Sendable {
     }
     /// A model cache also holds your login, so it's only ever suggested model by model.
     private static var huggingFace: Rule {
-        var rule = model("Hugging Face models", "AI model weights. Each is re-downloaded on next use.")
+        var rule = model(UIText.Catalog.Folders.huggingFaceModels, UIText.Catalog.Folders.huggingFaceModelsDetail)
         rule.thingByThing = true
         return rule
     }
@@ -463,130 +463,140 @@ final class RuleBook: @unchecked Sendable {
 
     /// Whole areas with one colour. They say nothing about removing anything.
     private static let neutralRules: [(String, Rule)] = [
-        ("Applications", Rule(title: "Apps", detail: "Installed apps. Deleting one leaves its settings behind.", tier: .none, kind: .app)),
-        ("Library", Rule(title: "System Library", detail: "Files shared by every user and by the system.", tier: .none, kind: .system)),
-        ("System", Rule(title: "System", detail: "The parts of macOS that live on your data volume.", tier: .none, kind: .system)),
-        ("private", Rule(title: "System data", detail: "Logs, temporary files and the working data of macOS.", tier: .none, kind: .system)),
-        ("usr", Rule(title: "System tools", detail: "Command-line tools.", tier: .none, kind: .code)),
-        ("opt", Rule(title: "Installed tools", detail: "Command-line tools, usually from Homebrew.", tier: .none, kind: .code)),
+        ("Applications", Rule(title: UIText.RingNames.apps, detail: UIText.Catalog.Folders.appsDetail, tier: .none, kind: .app)),
+        (
+            "Library",
+            Rule(title: UIText.Catalog.Folders.systemLibrary, detail: UIText.Catalog.Folders.systemLibraryDetail, tier: .none, kind: .system)
+        ),
+        ("System", Rule(title: UIText.Catalog.Folders.system, detail: UIText.Catalog.Folders.systemDetail, tier: .none, kind: .system)),
+        ("private", Rule(title: UIText.Catalog.Folders.systemData, detail: UIText.Catalog.Folders.systemDataDetail, tier: .none, kind: .system)),
+        ("usr", Rule(title: UIText.Catalog.Folders.systemTools, detail: UIText.Catalog.Folders.systemToolsDetail, tier: .none, kind: .code)),
+        ("opt", Rule(title: UIText.Catalog.Folders.installedTools, detail: UIText.Catalog.Folders.installedToolsDetail, tier: .none, kind: .code)),
     ]
 
     /// `~` is your home folder, and `*` is any one folder. The most specific match wins, because it's reached later.
     private static let pathRules: [(String, Rule)] = [
         (
             "~/.Trash",
-            Rule(title: "Trash", detail: "Deleted items. They use space until the Trash is emptied.", tier: .noLoss, notTrashable: true, box: .trash)
+            Rule(title: UIText.Catalog.Folders.trash, detail: UIText.Catalog.Folders.trashDetail, tier: .noLoss, notTrashable: true, box: .trash)
         ),
 
         (
             "private/tmp",
             Rule(
-                title: "Temporary files", detail: "Scratch files from running apps and sessions. A restart clears them.", tier: .noLoss, kind: .cache,
+                title: UIText.Catalog.Folders.temporaryFiles, detail: UIText.Catalog.Folders.temporaryFilesDetail, tier: .noLoss, kind: .cache,
                 restartClears: true, notTrashable: true)
         ),
         (
             "private/var/folders/*/*/X/com.google.Chrome.code_sign_clone",
             Rule(
-                title: "Chrome signing copies",
-                detail: "Copies Chrome makes of itself to check its signature. Mostly clones of Chrome. A restart clears them.", tier: .noLoss,
+                title: UIText.Catalog.Folders.chromeSigningCopies,
+                detail: UIText.Catalog.Folders.chromeSigningCopiesDetail, tier: .noLoss,
                 kind: .cache, restartClears: true, notTrashable: true)
         ),
         (
             "System/Library/AssetsV2",
             Rule(
-                title: "System downloads",
-                detail: "Siri voices, Apple Intelligence models and other things macOS fetches for itself. macOS manages them.", tier: .handsOff,
+                title: UIText.Catalog.Folders.systemDownloads,
+                detail: UIText.Catalog.Folders.systemDownloadsDetail, tier: .handsOff,
                 kind: .system, notTrashable: true)
         ),
         (
             "Library/Caches/*",
             Rule(
-                title: "System cache", detail: "Cached files shared by every user. They rebuild themselves.", tier: .rebuilds, kind: .cache,
+                title: UIText.Catalog.Folders.systemCache, detail: UIText.Catalog.Folders.systemCacheDetail, tier: .rebuilds, kind: .cache,
                 box: .caches)
         ),
 
         (
             "~/Library/Caches/*",
             Rule(
-                title: "App cache", detail: "An app's cache. Rebuilt as you use the app, which may be slower at first.", tier: .rebuilds,
+                title: UIText.Catalog.Folders.appCache, detail: UIText.Catalog.Folders.appCacheDetail, tier: .rebuilds,
                 kind: .cache, namedByBundleID: true, box: .caches)
         ),
         (
             "~/Library/Logs",
-            Rule(title: "Logs", detail: "Log files and crash reports. Apps write new ones.", tier: .rebuilds, kind: .cache, box: .junk)
+            Rule(title: UIText.Catalog.Folders.logs, detail: UIText.Catalog.Folders.logsDetail, tier: .rebuilds, kind: .cache, box: .junk)
         ),
-        ("~/Library/Caches/Homebrew", cache("Homebrew downloads", "Installers Homebrew kept after installing.", command: "brew cleanup -s")),
-        ("~/Library/Caches/pip", cache("pip downloads", "Python packages pip kept after installing.", command: "pip cache purge")),
+        (
+            "~/Library/Caches/Homebrew",
+            cache(UIText.Catalog.Folders.homebrewDownloads, UIText.Catalog.Folders.homebrewDownloadsDetail, command: "brew cleanup -s")
+        ),
+        ("~/Library/Caches/pip", cache(UIText.Catalog.Folders.pipDownloads, UIText.Catalog.Folders.pipDownloadsDetail, command: "pip cache purge")),
         (
             "~/Library/Caches/Google",
             Rule(
-                title: "Chrome cache", detail: "Copies of web pages. Sites load a little slower at first. Your logins aren't stored here.",
+                title: UIText.Catalog.Folders.chromeCache, detail: UIText.Catalog.Folders.chromeCacheDetail,
                 tier: .rebuilds, kind: .cache, appBundleID: "com.google.Chrome", box: .caches)
         ),
         (
             "~/Library/Caches/ms-playwright",
-            cache("Playwright browsers", "Browsers Playwright downloads for testing.", command: "npx playwright uninstall --all")
+            cache(
+                UIText.Catalog.Folders.playwrightBrowsers, UIText.Catalog.Folders.playwrightBrowsersDetail, command: "npx playwright uninstall --all")
         ),
         (
             "~/.cache/*",
             {
-                var rule = named(cache("Tool cache", "A command-line tool's cache. It rebuilds the next time the tool runs."));
+                var rule = named(cache(UIText.Catalog.Folders.toolCache, UIText.Catalog.Folders.toolCacheDetail));
                 rule.knownNames = knownToolCaches; return rule
             }()
         ),
-        ("~/.cache/uv", only(cache("uv cache", "Python packages cached by uv. Quit tools using them first.", command: "uv cache prune"))),
+        ("~/.cache/uv", only(cache(UIText.Catalog.Folders.uvCache, UIText.Catalog.Folders.uvCacheDetail, command: "uv cache prune"))),
         ("~/.cache/huggingface", huggingFace),
-        ("~/.npm/_cacache", cache("npm cache", "Packages npm has downloaded before.", command: "npm cache clean --force")),
-        ("~/.npm/_npx", cache("npx cache", "Tools npx has downloaded before.")),
-        ("~/.gradle/caches", cache("Gradle cache", "Android and Java build dependencies. The next build downloads them again and takes longer.")),
-        ("~/.gradle/wrapper/dists", cache("Gradle versions", "Copies of Gradle itself, downloaded by project builds.")),
-        ("~/.cargo/registry", cache("Cargo packages", "Rust dependencies. The next build downloads them again.")),
-        ("~/go/pkg/mod", only(cache("Go modules", "Go dependencies. The next build downloads them again.", command: "go clean -modcache"))),
-        ("~/Library/pnpm/store", only(cache("pnpm store", "Packages shared between your projects.", command: "pnpm store prune"))),
-        ("~/.pnpm-store", only(cache("pnpm store", "Packages shared between your projects.", command: "pnpm store prune"))),
-        ("~/.bun/install/cache", cache("Bun cache", "Packages Bun has downloaded before.", command: "bun pm cache rm")),
-        ("~/Library/Developer/Xcode/DerivedData", cache("Xcode build output", "Xcode makes this again on the next build, which takes longer.")),
-        ("~/Library/Developer/CoreSimulator/Caches", cache("Simulator caches", "Rebuild the next time a simulator starts.")),
+        ("~/.npm/_cacache", cache(UIText.Catalog.Folders.npmCache, UIText.Catalog.Folders.npmCacheDetail, command: "npm cache clean --force")),
+        ("~/.npm/_npx", cache(UIText.Catalog.Folders.npxCache, UIText.Catalog.Folders.npxCacheDetail)),
+        ("~/.gradle/caches", cache(UIText.Catalog.Folders.gradleCache, UIText.Catalog.Folders.gradleCacheDetail)),
+        ("~/.gradle/wrapper/dists", cache(UIText.Catalog.Folders.gradleVersions, UIText.Catalog.Folders.gradleVersionsDetail)),
+        ("~/.cargo/registry", cache(UIText.Catalog.Folders.cargoPackages, UIText.Catalog.Folders.cargoPackagesDetail)),
+        ("~/go/pkg/mod", only(cache(UIText.Catalog.Folders.goModules, UIText.Catalog.Folders.goModulesDetail, command: "go clean -modcache"))),
+        ("~/Library/pnpm/store", only(cache(UIText.Catalog.Folders.pnpmStore, UIText.Catalog.Folders.pnpmStoreDetail, command: "pnpm store prune"))),
+        ("~/.pnpm-store", only(cache(UIText.Catalog.Folders.pnpmStore, UIText.Catalog.Folders.pnpmStoreDetail, command: "pnpm store prune"))),
+        ("~/.bun/install/cache", cache(UIText.Catalog.Folders.bunCache, UIText.Catalog.Folders.bunCacheDetail, command: "bun pm cache rm")),
+        ("~/Library/Developer/Xcode/DerivedData", cache(UIText.Catalog.Folders.xcodeBuildOutput, UIText.Catalog.Folders.xcodeBuildOutputDetail)),
+        ("~/Library/Developer/CoreSimulator/Caches", cache(UIText.Catalog.Folders.simulatorCaches, UIText.Catalog.Folders.simulatorCachesDetail)),
         (
             "~/Library/Application Support/Claude/Cache",
-            owned(cache("Claude app cache", "Web content cached by the Claude app."), "com.anthropic.claudefordesktop")
+            owned(cache(UIText.Catalog.Folders.claudeAppCache, UIText.Catalog.Folders.claudeAppCacheDetail), "com.anthropic.claudefordesktop")
         ),
         (
             "~/Library/Application Support/Claude/Code Cache",
-            owned(cache("Claude app code cache", "Compiled code cached by the Claude app."), "com.anthropic.claudefordesktop")
+            owned(cache(UIText.Catalog.Folders.claudeAppCodeCache, UIText.Catalog.Folders.claudeAppCodeCacheDetail), "com.anthropic.claudefordesktop")
         ),
-        ("~/Library/Application Support/Code/Cache", owned(cache("VS Code cache", "Web content cached by VS Code."), "com.microsoft.VSCode")),
+        (
+            "~/Library/Application Support/Code/Cache",
+            owned(cache(UIText.Catalog.Folders.vsCodeCache, UIText.Catalog.Folders.vsCodeCacheDetail), "com.microsoft.VSCode")
+        ),
         (
             "~/Library/Application Support/Code/CachedData",
-            owned(cache("VS Code compiled cache", "Compiled code cached by VS Code."), "com.microsoft.VSCode")
+            owned(cache(UIText.Catalog.Folders.vsCodeCompiledCache, UIText.Catalog.Folders.vsCodeCompiledCacheDetail), "com.microsoft.VSCode")
         ),
 
         (
             "~/Library/Developer/Xcode/iOS DeviceSupport",
             Rule(
-                title: "iPhone debug symbols",
-                detail: "Xcode copies these from each iPhone or iOS version you've debugged. It copies them again when needed.", tier: .redownload,
+                title: UIText.Catalog.Folders.iPhoneDebugSymbols,
+                detail: UIText.Catalog.Folders.iPhoneDebugSymbolsDetail, tier: .redownload,
                 kind: .cache, box: .developer)
         ),
         (
             "~/Library/Developer/CoreSimulator/Devices",
             Rule(
-                title: "Simulator devices", detail: "Simulated iPhones and their data. Apps and files inside them are lost.", tier: .redownload,
+                title: UIText.Catalog.Folders.simulatorDevices, detail: UIText.Catalog.Folders.simulatorDevicesDetail, tier: .redownload,
                 kind: .app, command: "xcrun simctl delete unavailable", commandOnly: true, box: .developer)
         ),
         (
             "~/Library/Application Support/Steam/steamapps/common/*",
             named(
                 Rule(
-                    title: "Steam game", detail: "Steam can download this game again. Check first that your saves are in Steam Cloud.",
+                    title: UIText.Catalog.Folders.steamGame, detail: UIText.Catalog.Folders.steamGameDetail,
                     tier: .redownload, kind: .app, box: .games))
         ),
-        ("~/.ollama/models", model("Ollama models", "AI model weights. Pull them again with Ollama.")),
-        ("~/.lmstudio/models", model("LM Studio models", "AI model weights. Download them again from LM Studio.")),
+        ("~/.ollama/models", model(UIText.Catalog.Folders.ollamaModels, UIText.Catalog.Folders.ollamaModelsDetail)),
+        ("~/.lmstudio/models", model(UIText.Catalog.Folders.lmStudioModels, UIText.Catalog.Folders.lmStudioModelsDetail)),
         (
             "~/LLM/*",
             {
-                var rule = named(model("Local AI models", "AI model weights. Re-downloadable if you know where they came from."));
+                var rule = named(model(UIText.Catalog.Folders.localAIModels, UIText.Catalog.Folders.localAIModelsDetail));
                 rule.askFirst = true; return rule
             }()
         ),
@@ -594,26 +604,26 @@ final class RuleBook: @unchecked Sendable {
         (
             "~/Library/Android/sdk/system-images",
             Rule(
-                title: "Android system images", detail: "Emulator system images. Android Studio re-downloads them when needed.", tier: .redownload,
+                title: UIText.Catalog.Folders.androidSystemImages, detail: UIText.Catalog.Folders.androidSystemImagesDetail, tier: .redownload,
                 kind: .app, box: .developer, family: .androidTools)
         ),
         (
             "~/Library/Android/sdk/ndk/*",
             named(
                 Rule(
-                    title: "Android NDK", detail: "A version of the native build tools. A project that asks for it downloads it again.",
+                    title: UIText.Catalog.Folders.androidNDK, detail: UIText.Catalog.Folders.androidNDKDetail,
                     tier: .redownload, kind: .app, box: .developer, family: .androidTools))
         ),
         (
             "~/.rustup/toolchains",
             Rule(
-                title: "Rust toolchains", detail: "Versions of the Rust compiler. rustup installs them again.", tier: .redownload, kind: .app,
+                title: UIText.Catalog.Folders.rustToolchains, detail: UIText.Catalog.Folders.rustToolchainsDetail, tier: .redownload, kind: .app,
                 box: .developer)
         ),
         (
             "~/Library/Application Support/com.apple.wallpaper",
             Rule(
-                title: "Aerial wallpapers", detail: "Video wallpapers. macOS downloads them again when you pick one.", tier: .redownload,
+                title: UIText.Catalog.Folders.aerialWallpapers, detail: UIText.Catalog.Folders.aerialWallpapersDetail, tier: .redownload,
                 kind: .video, notTrashable: true)
         ),
 
@@ -621,25 +631,25 @@ final class RuleBook: @unchecked Sendable {
             "~/.android/avd/*",
             named(
                 Rule(
-                    title: "Android emulator", detail: "A virtual Android device and everything on it. Removing it loses that data.", tier: .yourCall,
+                    title: UIText.Catalog.Folders.androidEmulator, detail: UIText.Catalog.Folders.androidEmulatorDetail, tier: .yourCall,
                     kind: .app, box: .developer))
         ),
         (
             "~/Library/Developer/Xcode/Archives",
             Rule(
-                title: "Xcode archives", detail: "Past app builds, only needed to debug crashes in those versions.", tier: .yourCall, kind: .app,
+                title: UIText.Catalog.Folders.xcodeArchives, detail: UIText.Catalog.Folders.xcodeArchivesDetail, tier: .yourCall, kind: .app,
                 box: .developer)
         ),
         (
             "~/Library/Application Support/MobileSync/Backup",
             Rule(
-                title: "iPhone backups", detail: "Local backups of your iPhone or iPad. They can't be recreated if the device is gone.",
+                title: UIText.Catalog.Folders.iPhoneBackups, detail: UIText.Catalog.Folders.iPhoneBackupsDetail,
                 tier: .yourCall, kind: .archive, box: .backups)
         ),
         (
             "~/Library/Containers/com.docker.docker",
             Rule(
-                title: "Docker", detail: "Docker's images and volumes. Prune inside Docker: moving this folder removes everything at once.",
+                title: UIText.Catalog.Folders.docker, detail: UIText.Catalog.Folders.dockerDetail,
                 tier: .yourCall, kind: .app, command: "docker system prune", commandOnly: true, notTrashable: true, box: .developer)
         ),
     ]
@@ -647,37 +657,47 @@ final class RuleBook: @unchecked Sendable {
     private static let nameRuleList: [(String, Rule)] = [
         (
             "node_modules",
-            rebuilt(from: ["package.json"], build("node_modules", "JavaScript packages for a project. `npm install` brings them back."))
+            rebuilt(from: ["package.json"], build(UIText.Catalog.Folders.nodeModules, UIText.Catalog.Folders.nodeModulesDetail))
         ),
         (
             ".venv",
             rebuilt(
                 from: pythonRecipes,
-                marked(build("Python environments", "A project's Python packages. Recreate them with its requirements or `uv sync`."), "pyvenv.cfg"))
+                marked(build(UIText.Catalog.Folders.pythonEnvironments, UIText.Catalog.Folders.pythonEnvironmentsDetail), "pyvenv.cfg"))
         ),
         (
             "venv",
             rebuilt(
                 from: pythonRecipes,
-                marked(build("Python environments", "A project's Python packages. Recreate them with its requirements or `uv sync`."), "pyvenv.cfg"))
+                marked(build(UIText.Catalog.Folders.pythonEnvironments, UIText.Catalog.Folders.pythonEnvironmentsDetail), "pyvenv.cfg"))
         ),
-        ("__pycache__", build("Python bytecode", "Compiled Python. It's made again the next time the code runs.")),
-        (".pytest_cache", build("Python tool caches", "Caches from Python tools. They rebuild on the next run.")),
-        (".mypy_cache", build("Python tool caches", "Caches from Python tools. They rebuild on the next run.")),
-        (".ruff_cache", build("Python tool caches", "Caches from Python tools. They rebuild on the next run.")),
-        (".build", rebuilt(from: ["Package.swift"], build("Swift build output", "SwiftPM makes this again on the next build."))),
-        ("DerivedData", build("Xcode build output", "Xcode makes this again on the next build, which takes longer.")),
-        (".gradle", build("Gradle project caches", "Gradle makes these again on the next build.")),
-        ("Pods", rebuilt(from: ["Podfile"], marked(build("CocoaPods packages", "`pod install` brings these back."), "Manifest.lock"))),
-        (".next", rebuilt(from: ["package.json"], build("Web build output", "The framework makes this again on the next build."))),
-        (".nuxt", rebuilt(from: ["package.json"], build("Web build output", "The framework makes this again on the next build."))),
-        (".turbo", rebuilt(from: ["package.json"], build("Web build output", "The framework makes this again on the next build."))),
-        (".parcel-cache", rebuilt(from: ["package.json"], build("Web build output", "The framework makes this again on the next build."))),
-        (".dart_tool", rebuilt(from: ["pubspec.yaml"], build("Flutter build output", "`flutter pub get` and the next build make this again."))),
-        (".terraform", build("Terraform plugins", "`terraform init` brings these back.")),
+        ("__pycache__", build(UIText.Catalog.Folders.pythonBytecode, UIText.Catalog.Folders.pythonBytecodeDetail)),
+        (".pytest_cache", build(UIText.Catalog.Folders.pythonToolCaches, UIText.Catalog.Folders.pythonToolCachesDetail)),
+        (".mypy_cache", build(UIText.Catalog.Folders.pythonToolCaches, UIText.Catalog.Folders.pythonToolCachesDetail)),
+        (".ruff_cache", build(UIText.Catalog.Folders.pythonToolCaches, UIText.Catalog.Folders.pythonToolCachesDetail)),
+        (".build", rebuilt(from: ["Package.swift"], build(UIText.Catalog.Folders.swiftBuildOutput, UIText.Catalog.Folders.swiftBuildOutputDetail))),
+        ("DerivedData", build(UIText.Catalog.Folders.xcodeBuildOutput, UIText.Catalog.Folders.xcodeBuildOutputDetail)),
+        (".gradle", build(UIText.Catalog.Folders.gradleProjectCaches, UIText.Catalog.Folders.gradleProjectCachesDetail)),
+        (
+            "Pods",
+            rebuilt(
+                from: ["Podfile"],
+                marked(build(UIText.Catalog.Folders.cocoaPodsPackages, UIText.Catalog.Folders.cocoaPodsPackagesDetail), "Manifest.lock"))
+        ),
+        (".next", rebuilt(from: ["package.json"], build(UIText.Catalog.Folders.webBuildOutput, UIText.Catalog.Folders.webBuildOutputDetail))),
+        (".nuxt", rebuilt(from: ["package.json"], build(UIText.Catalog.Folders.webBuildOutput, UIText.Catalog.Folders.webBuildOutputDetail))),
+        (".turbo", rebuilt(from: ["package.json"], build(UIText.Catalog.Folders.webBuildOutput, UIText.Catalog.Folders.webBuildOutputDetail))),
+        (".parcel-cache", rebuilt(from: ["package.json"], build(UIText.Catalog.Folders.webBuildOutput, UIText.Catalog.Folders.webBuildOutputDetail))),
+        (
+            ".dart_tool",
+            rebuilt(from: ["pubspec.yaml"], build(UIText.Catalog.Folders.flutterBuildOutput, UIText.Catalog.Folders.flutterBuildOutputDetail))
+        ),
+        (".terraform", build(UIText.Catalog.Folders.terraformPlugins, UIText.Catalog.Folders.terraformPluginsDetail)),
         (
             ".tox",
-            rebuilt(from: ["tox.ini", "pyproject.toml", "setup.cfg"], build("Python test environments", "tox makes these again on the next run."))
+            rebuilt(
+                from: ["tox.ini", "pyproject.toml", "setup.cfg"],
+                build(UIText.Catalog.Folders.pythonTestEnvironments, UIText.Catalog.Folders.pythonTestEnvironmentsDetail))
         ),
         ("huggingface", huggingFace),
     ]

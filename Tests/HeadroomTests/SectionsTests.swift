@@ -313,16 +313,16 @@ final class SectionsTests: XCTestCase {
         XCTAssertGreaterThan(first.count, 1, "Its children light with it")
     }
 
-    func testAChainDrawnAsOneStillLights() throws {
+    func testAFolderInsideAFolderThatIsNearlyAllOfItIsDrawnAndLights() throws {
         let d = FakeDisk()
         d.file("/Volumes/Fake/a/review/stills/f.png", 40 * gb, kind: .image)
         d.file("/Volumes/Fake/a/small.bin", 1_000_000)
         d.finish()
         let stills = d.node("/Volumes/Fake/a/review/stills")
         let layout = ring(d)
-        XCTAssertFalse(layout.pieces.contains { $0.node == stills }, "It has no piece of its own: the chain is drawn as one")
+        XCTAssertTrue(layout.pieces.contains { $0.node == stills }, "It has a piece of its own, as every folder does")
         let lit = layout.light([stills], in: d.tree)
-        XCTAssertFalse(lit.full.isEmpty && lit.holding.isEmpty, "It lights all the same")
+        XCTAssertFalse(lit.full.isEmpty, "It lights")
     }
 
     func testSomethingTooSmallToDrawLightsWhatHoldsIt() {

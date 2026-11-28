@@ -23,7 +23,7 @@ final class Updater {
         var facts: URL? = nil
 
         var number: String { version.map(String.init).joined(separator: ".") }
-        var shown: String { number + (stage.map { " " + $0 } ?? "") }
+        var shown: String { stage.map { UIText.Windows.Update.withStage(number, $0) } ?? number }
         /// What the notes say is new, a line each.
         var whatsNew: [String] { Updater.newThings(in: notes) }
     }
@@ -58,7 +58,9 @@ final class Updater {
     static let currentBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
     /// This copy's version as it reads: the number, and "beta" when it is one. macOS wants the number to be only a number,
     /// so the stage is kept apart from it.
-    static let currentShown = currentNumber + ((Bundle.main.object(forInfoDictionaryKey: "HeadroomStage") as? String).map { " " + $0 } ?? "")
+    static let currentShown =
+        (Bundle.main.object(forInfoDictionaryKey: "HeadroomStage") as? String).map { UIText.Windows.Update.withStage(currentNumber, $0) }
+        ?? currentNumber
 
     private static let skippedKey = "skippedUpdate"
     // Fixed addresses, so they can't fail.
@@ -187,13 +189,13 @@ final class Updater {
     /// the two apart then.
     static func name(of release: Release, current: [Int] = Updater.current) -> String {
         guard let build = release.build, isSame(release.version, current) else { return release.shown }
-        return "\(release.shown), build \(build)"
+        return UIText.Windows.Update.withBuild(release.shown, build: build)
     }
 
     /// What this copy is called beside a release: with its build when the two are the same version.
     static func currentName(besides release: Release) -> String {
         guard release.build != nil, isSame(release.version, current) else { return currentShown }
-        return "\(currentShown), build \(currentBuild)"
+        return UIText.Windows.Update.withBuild(currentShown, build: currentBuild)
     }
 
     private struct GitHubRelease: Decodable {
@@ -521,11 +523,11 @@ final class Updater {
 
         var errorDescription: String? {
             switch self {
-            case .noAnswer: "GitHub sent an unexpected response. Try again later."
-            case .notADisk: "The download isn't a valid disk image."
-            case .notThisApp: "The download contains a different version."
-            case .damaged: "The new version's signature doesn't match, so it wasn't installed."
-            case .cantWrite: "Headroom couldn't replace the installed version."
+            case .noAnswer: UIText.Windows.Update.noAnswer
+            case .notADisk: UIText.Windows.Update.notADisk
+            case .notThisApp: UIText.Windows.Update.notThisApp
+            case .damaged: UIText.Windows.Update.damaged
+            case .cantWrite: UIText.Windows.Update.cantWrite
             }
         }
     }
@@ -534,8 +536,8 @@ final class Updater {
         if let problem = error as? Problem { return problem.errorDescription ?? "" }
         if let error = error as? URLError {
             switch error.code {
-            case .notConnectedToInternet, .networkConnectionLost: return "No internet connection."
-            case .timedOut: return "The connection to GitHub timed out."
+            case .notConnectedToInternet, .networkConnectionLost: return UIText.Windows.Update.noInternet
+            case .timedOut: return UIText.Windows.Update.timedOut
             default: break
             }
         }

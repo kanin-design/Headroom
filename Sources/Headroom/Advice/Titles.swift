@@ -116,10 +116,10 @@ enum Titles {
     /// How a number of months reads, for "no sign of use".
     static func monthsText(since date: Date, now: Date = Date()) -> String {
         let days = Int(now.timeIntervalSince(date) / 86_400)
-        if days < 14 { return days <= 1 ? "a day" : "\(days) days" }
-        if days < 60 { return "\(days / 7) weeks" }
-        if days < 730 { return "\(days / 30) months" }
-        return "\(days / 365) years"
+        if days < 14 { return UIText.Catalog.Advisors.days(days) }
+        if days < 60 { return UIText.Catalog.Advisors.weeks(days / 7) }
+        if days < 730 { return UIText.Catalog.Advisors.months(days / 30) }
+        return UIText.Catalog.Advisors.years(days / 365)
     }
 
     /// Headroom is written in English, so its dates are too: with the clock and the order of the days of where you are,
@@ -145,9 +145,10 @@ enum Titles {
         if ratio >= 1.9 {
             let whole = Int(ratio.rounded())
             let close = abs(ratio - ratio.rounded()) < 0.12
-            return ratio < ratio.rounded() && !close ? "nearly \(whole)x" : (close ? "\(whole)x" : "over \(Int(ratio))x")
+            return ratio < ratio.rounded() && !close
+                ? UIText.Catalog.Advisors.nearly(whole) : (close ? UIText.Catalog.Advisors.times(whole) : UIText.Catalog.Advisors.over(Int(ratio)))
         }
-        return "bigger than"
+        return UIText.Catalog.Advisors.biggerThan
     }
 }
 

@@ -98,9 +98,15 @@ enum Accounting {
         guard let place = story.sharedPlace else { return nil }
         let isClones = story.clonesWithPlace > story.sharedWithPlace / 2
         let isFile = !tree.nodes[Int(node)].has(NodeFlag.directory)
-        let name = isClones ? (isFile ? "Clone of" : "Clones of") : (isFile ? "Hardlink to" : "Hardlinks to")
-        if Double(story.sharedWithPlace) >= Double(bytes) * 0.99 { return "\(name) \(place)" }
-        return "\(formatBytes(story.sharedWithPlace)) in \(name.lowercased()) \(place)"
+        if Double(story.sharedWithPlace) >= Double(bytes) * 0.99 {
+            return isClones
+                ? (isFile ? UIText.Middle.cloneOf(place) : UIText.Middle.clonesOf(place))
+                : (isFile ? UIText.Middle.hardlinkTo(place) : UIText.Middle.hardlinksTo(place))
+        }
+        let size = formatBytes(story.sharedWithPlace)
+        return isClones
+            ? (isFile ? UIText.Middle.sizeInCloneOf(size, place) : UIText.Middle.sizeInClonesOf(size, place))
+            : (isFile ? UIText.Middle.sizeInHardlinkTo(size, place) : UIText.Middle.sizeInHardlinksTo(size, place))
     }
 
     /// Hard links and clones were counted by whichever worker saw them first, unless they were somewhere shy. This settles

@@ -25,8 +25,19 @@ enum Motion {
     /// What `withAnimation` does, except SwiftUI takes the change in at once instead of at the end of this turn of the run
     /// loop. A change still waiting there can meet a new window frame from the same turn (macOS tiling the window, a zoom,
     /// Stage Manager, a window manager), and on macOS 27 SwiftUI then fights over the window's size: the window shrinks to
-    /// its smallest, or AppKit stops the app. Every animated change in the app goes through here; `jiggle` and `collide` in
-    /// ScriptRunner check it.
+    /// its smallest, or AppKit stops the app.
+    ///
+    /// Every animated change the app makes goes through here instead of `withAnimation`: the inspector, the view and the
+    /// mode, what's opened and ticked in the panel. Not through here: the `.animation(_:value:)` modifiers and `RingCard`'s
+    /// spinners, which animate one part from inside it. In the main window each of those parts sits in a frame the window
+    /// sets (the bottom row and the path bar in the map's, the bar under the inspector in its column), so what they change
+    /// can't reach the window's size; the small windows that take their content's size can't be resized or tiled. `jiggle`
+    /// and `collide` in ScriptRunner check both kinds against new window frames: `collide … mode` switches the mode, which
+    /// animates the bottom row as well.
+    ///
+    /// Apple advises against calling `CATransaction.flush()` yourself: it can split what would reach the screen as one
+    /// update. It stays because the crashes above are worse than a change reaching the screen a frame early, and nothing
+    /// else found so far makes SwiftUI take the change in at once.
     @MainActor @discardableResult
     static func animate<Result>(_ animation: Animation?, _ change: () throws -> Result) rethrows -> Result {
         let result = try withAnimation(animation, change)

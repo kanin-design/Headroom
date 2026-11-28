@@ -24,8 +24,7 @@ struct HeadroomNames: SunburstNamer {
         let lens = lens
         guard lens == .map || lens == .freeUp || lens == .backup, let tree = model.tree else { return nil }
         if lens == .freeUp && p.role != .room { return nil }
-        // The top of a chain is what you'd call it. The whole chain shows when you point at it.
-        return (p.role == .room ? "Free" : model.displayName(p.node), tree.sizeText(p.node))
+        return (p.role == .room ? UIText.RingNames.free : model.ringName(p.node), tree.sizeText(p.node))
     }
 
     /// Out at the sides: what's big but can't hold its own name, or what this view's lists point at.
@@ -44,15 +43,17 @@ struct HeadroomNames: SunburstNamer {
         switch lens {
         case .map, .backup:
             candidates = LabelPlacer.bigPieces(layout: layout, order: ranked, named: &named) { p in
-                (model.displayName(p.node), tree.sizeText(p.node))
+                (model.ringName(p.node), tree.sizeText(p.node))
             }
         case .changes:
             for row in model.changeRows.prefix(18) {
                 if let i = layout.nearestPiece(to: row.node, tree: tree), !candidates.contains(where: { $0.index == i }) {
                     // What grew has a plus. What's gone untouched is just how much.
-                    let sign = model.changeWindow.isUntouched ? "" : "+"
+                    let size = formatBytes(UInt64(max(row.delta, 0)))
                     candidates.append(
-                        Candidate(index: i, title: row.title, value: sign + formatBytes(UInt64(max(row.delta, 0))), score: Double(row.delta)))
+                        Candidate(
+                            index: i, title: row.title, value: model.changeWindow.isUntouched ? size : UIText.RingNames.grew(size),
+                            score: Double(row.delta)))
                 }
             }
         case .copies:
@@ -84,10 +85,10 @@ struct HeadroomNames: SunburstNamer {
                         ? group.extras.filter { tree.nodes[Int($0)].parent == node }.reduce(UInt64(0)) { $0 &+ tree.nodes[Int($1)].bytes } : n.bytes
                     let value =
                         switch group.kind {
-                        case .duplicate: stays ? "keep" : formatBytes(bytes)
-                        case .sameFile: "hardlink"
-                        case .sharedCopy: "clone"
-                        case .alias, .broken: stays ? "target" : "symlink"
+                        case .duplicate: stays ? UIText.RingNames.keep : formatBytes(bytes)
+                        case .sameFile: UIText.RingNames.hardlink
+                        case .sharedCopy: UIText.RingNames.clone
+                        case .alias, .broken: stays ? UIText.RingNames.target : UIText.RingNames.symlink
                         }
                     candidates.append(
                         Candidate(
@@ -121,7 +122,8 @@ struct HeadroomNames: SunburstNamer {
                 let i = layout.nearestPiece(to: trash, tree: tree)
             {
                 candidates.removeAll { $0.index == i }
-                candidates.insert(Candidate(index: i, title: "In the Trash", value: tree.sizeText(trash), score: .greatestFiniteMagnitude), at: 0)
+                candidates.insert(
+                    Candidate(index: i, title: UIText.RingNames.inTheTrash, value: tree.sizeText(trash), score: .greatestFiniteMagnitude), at: 0)
             }
         }
         return candidates
@@ -243,15 +245,15 @@ private struct CenterReadout: View {
             }
             // The name sits on the number, as the lines under it hang from it: one line just above it, a second above that.
             above()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
                 .frame(width: g.width, height: g.titleHeight, alignment: .bottom)
                 .position(x: mid, y: mid + g.titleY)
             number
                 .frame(height: g.numberHeight)
                 .position(x: mid, y: mid)
             below()
-                .frame(width: g.width, height: g.belowHeight, alignment: .top)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(width: g.lineWidth, height: g.belowHeight, alignment: .top)
                 .position(x: mid, y: mid + g.belowTop + g.belowHeight / 2)
         }
         .frame(width: size, height: size)
@@ -259,10 +261,10 @@ private struct CenterReadout: View {
 
     /// `about` is the thing the number is about: its digits roll when that thing changes size, and just change when the
     /// number is about something else.
-    private func bigNumber(_ bytes: UInt64, size: CGFloat, color: Color = .white, sign: String = "", about: AnyHashable) -> some View {
+    private func bigNumber(_ bytes: UInt64, size: CGFloat, color: Color = .white, text: String? = nil, about: AnyHashable) -> some View {
         // Changes has a sign in front, so its number keeps room for one whatever it shows.
         SunburstNumber(
-            sign + formatBytes(bytes), size: bytes, diameter: size, color: color,
+            text ?? formatBytes(bytes), size: bytes, diameter: size, color: color,
             widest: model.view == .changes ? "−8.88 MB" : "8.88 MB", about: about)
     }
 
@@ -280,25 +282,23 @@ private struct CenterReadout: View {
                 EmptyView()
             } below: {
                 VStack(spacing: CentreGrid(u: size).lineGap) {
-                    Text(planning ? "free after cleaning" : "free of \(formatBytes(capacity))")
+                    Text(planning ? UIText.Middle.freeAfterCleaning : UIText.Middle.freeOfDisk(formatBytes(capacity)))
                         .font(.system(size: CentreGrid(u: size).detail, weight: .medium))
                         .foregroundStyle(.white.opacity(0.55))
                     if let pointing = model.pointing, model.mode == .freeUp {
                         pointingLine(pointing, size: size)
                     } else if planning {
-                        Text("+\(formatBytes(model.planNumbers.total))")
+                        Text(UIText.Middle.cleaningAdds(formatBytes(model.planNumbers.total)))
                             .font(.system(size: CentreGrid(u: size).caption, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Kit.green.opacity(0.8))
                     } else if let delta = sinceLast(free) {
                         deltaCapsule(delta, size: size)
                     } else {
-                        Text(String(format: "%.0f%% full", usedShare * 100))
+                        Text(UIText.Middle.diskFull(String(format: "%.0f", usedShare * 100)))
                             .font(.system(size: CentreGrid(u: size).caption, weight: .medium).monospacedDigit())
                             .foregroundStyle(.white.opacity(0.36))
                     }
                 }
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
             }
         }
     }
@@ -317,21 +317,22 @@ private struct CenterReadout: View {
         ) {
             // At the top of the disk, no name: the disk selector names it, as on the Map.
             if pair.realFolder != 0 {
-                Text(pair.folderName)
-                    .font(.system(size: CentreGrid(u: size).title, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
+                let forms = model.bareTree.map { CentreNames.forms(of: pair.realFolder, in: $0, name: $0.name) } ?? []
+                CentreName(forms: forms.first == pair.folderName ? forms : [pair.folderName], u: size, opacity: 0.92)
             }
         } below: {
             VStack(spacing: CentreGrid(u: size).lineGap) {
-                Text(picked > 0 ? "\(picked) selected" : "on this Mac")
+                Text(picked > 0 ? UIText.Middle.backupSelected(picked) : UIText.Middle.onThisMac)
                     .font(.system(size: CentreGrid(u: size).detail, weight: .medium))
                     .foregroundStyle(.white.opacity(0.55))
-                Text(picked > 0 ? "\(formatBytes(pair.macBytes)) on this Mac" : "\(formatBytes(pair.driveBytes)) on \(pair.driveName)")
-                    .font(.system(size: CentreGrid(u: size).caption, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.36))
+                Text(
+                    picked > 0
+                        ? UIText.Middle.macSideSize(formatBytes(pair.macBytes))
+                        : UIText.Middle.driveSideSize(formatBytes(pair.driveBytes), pair.driveName)
+                )
+                .font(.system(size: CentreGrid(u: size).caption, weight: .medium).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.36))
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
         }
     }
 
@@ -352,18 +353,19 @@ private struct CenterReadout: View {
             EmptyView()
         } below: {
             VStack(spacing: CentreGrid(u: size).lineGap) {
-                Text(hot.map(\.title) ?? (model.copiesReading ? "in duplicates so far" : "in duplicates"))
+                Text(hot.map(\.title) ?? (model.copiesReading ? UIText.Middle.inDuplicatesSoFar : UIText.Middle.inDuplicates))
                     .font(.system(size: CentreGrid(u: size).detail, weight: .medium))
                     .foregroundStyle(.white.opacity(0.55))
                 if let hot {
                     let outside = model.copiesOutside(hot)
-                    Text(outside > 0 ? "+\(outside) outside this folder" : hot.kind == .duplicate ? "reclaimable" : "no extra space")
-                        .font(.system(size: CentreGrid(u: size).caption, weight: .medium))
-                        .foregroundStyle(colour.opacity(0.8))
+                    Text(
+                        outside > 0
+                            ? UIText.Middle.copiesOutside(outside) : hot.kind == .duplicate ? UIText.Middle.reclaimable : UIText.Middle.noExtraSpace
+                    )
+                    .font(.system(size: CentreGrid(u: size).caption, weight: .medium))
+                    .foregroundStyle(colour.opacity(0.8))
                 }
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
         }
     }
 
@@ -371,33 +373,37 @@ private struct CenterReadout: View {
     /// touched, going by file dates.
     private func changesContent(size: CGFloat) -> some View {
         let window = model.changeWindow
-        let when = window == .lastScan ? "since the last scan" : "in the last \(window.title)"
+        let when = window == .lastScan ? UIText.Middle.sinceLastScan : UIText.Middle.inTheLast(window.title)
         let history = model.changeUsesHistory
         // `changeTotal` counts down from free space when comparing with history, and up from what was touched otherwise.
         let change = history ? -model.changeTotal : model.changeTotal
         let colour = history ? (change < 0 ? Palette.grew.swiftUI : (change > 0 ? Palette.cool.swiftUI : .white)) : .white
-        let sign = history ? (change < 0 ? "−" : (change > 0 ? "+" : "")) : ""
-        return slots(size, number: bigNumber(UInt64(abs(change)), size: size, color: colour, sign: sign, about: "changed")) {
+        let amount = formatBytes(UInt64(abs(change)))
+        let text = !history || change == 0 ? amount : (change < 0 ? UIText.Middle.freeSpaceDown(amount) : UIText.Middle.freeSpaceUp(amount))
+        return slots(size, number: bigNumber(UInt64(abs(change)), size: size, color: colour, text: text, about: "changed")) {
             EmptyView()
         } below: {
             VStack(spacing: CentreGrid(u: size).lineGap) {
-                Text(window.isUntouched ? "untouched \(window.span)" : history ? "free space \(when)" : "modified \(when)")
-                    .font(.system(size: CentreGrid(u: size).detail, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.55))
+                // Against an earlier scan, when that was: "free space since 17 Nov", as the spec has it.
+                let since = model.changeSince.isEmpty ? when : model.changeSince
+                Text(
+                    window.isUntouched
+                        ? UIText.Middle.untouched(window.span) : history ? UIText.Middle.freeSpace(since) : UIText.Middle.modified(when)
+                )
+                .font(.system(size: CentreGrid(u: size).detail, weight: .medium))
+                .foregroundStyle(.white.opacity(0.55))
                 if !history {
-                    Text("by date modified")
+                    Text(UIText.Middle.byDateModified)
                         .font(.system(size: CentreGrid(u: size).caption, weight: .medium))
                         .foregroundStyle(.white.opacity(0.36))
                 }
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
         }
     }
 
     /// What you're pointing at in the panel, in its own colour.
     private func pointingLine(_ pointing: Pointing, size: CGFloat) -> some View {
-        Text("\(pointing.title): \(formatBytes(pointing.bytes))")
+        Text(UIText.Middle.pointingInFreeUp(pointing.title, formatBytes(pointing.bytes)))
             .font(.system(size: CentreGrid(u: size).caption, weight: .semibold).monospacedDigit())
             .foregroundStyle(pointing.color.swiftUI)
             .lineLimit(1)
@@ -414,83 +420,56 @@ private struct CenterReadout: View {
         let delta = Int64(bitPattern: free) - Int64(bitPattern: older.free)
         guard abs(delta) >= 500_000_000 else { return nil }
         let hours = now.timeIntervalSince(older.date) / 3600
-        let label = hours < 36 ? "since yesterday" : (hours < 24 * 9 ? "in \(Int(hours / 24)) days" : "in \(Int(hours / 24 / 7)) weeks")
-        return (delta, label)
+        let amount = formatBytes(UInt64(abs(delta)))
+        let line =
+            hours < 36
+            ? UIText.Middle.freeChangeSinceYesterday(amount)
+            : (hours < 24 * 9
+                ? UIText.Middle.freeChangeInDays(amount, Int(hours / 24)) : UIText.Middle.freeChangeInWeeks(amount, Int(hours / 24 / 7)))
+        return (delta, line)
     }
 
+    /// The arrow is a letter of the line, in its size, so the line keeps to the middle's three sizes.
     private func deltaCapsule(_ info: (delta: Int64, label: String), size: CGFloat) -> some View {
         let down = info.delta < 0
-        return HStack(spacing: 3) {
-            Image(systemName: down ? "arrow.down" : "arrow.up")
-                .font(.system(size: CentreGrid(u: size).caption * 0.84, weight: .bold))
-            Text("\(formatBytes(UInt64(abs(info.delta)))) \(info.label)")
-                .font(.system(size: CentreGrid(u: size).caption, weight: .semibold).monospacedDigit())
-        }
-        .foregroundStyle(down ? Color(red: 1, green: 0.58, blue: 0.48) : Kit.green)
+        let arrow = Image(systemName: down ? "arrow.down" : "arrow.up")
+        return Text("\(arrow) \(info.label)")
+            .font(.system(size: CentreGrid(u: size).caption, weight: .semibold).monospacedDigit())
+            .foregroundStyle(down ? Color(red: 1, green: 0.58, blue: 0.48) : Kit.green)
     }
 
     private func folderContent(_ tree: DiskTree, size: CGFloat) -> some View {
         let moved = tree.movedBytes(inside: model.focus)
         return slots(size, icon: model.centreIcon(model.focus), number: bigNumber(tree.bytesHere(model.focus), size: size, about: model.focus)) {
-            HStack(spacing: 2) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: CentreGrid(u: size).caption, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.42))
-                Text(model.displayName(model.focus))
-                    .font(.system(size: CentreGrid(u: size).title, weight: .semibold))
-                    .truncationMode(.middle)
-            }
-            .foregroundStyle(.white.opacity(0.92))
+            CentreName(forms: CentreNames.forms(of: model.focus, in: tree, name: model.displayName), u: size, opacity: 0.92, goesBack: true)
         } below: {
             VStack(spacing: CentreGrid(u: size).lineGap) {
-                Text(tree.isStillGrowing(model.focus) ? "so far" : side(tree) ?? shareOfDisk(tree))
+                Text(tree.isStillGrowing(model.focus) ? UIText.Middle.soFar : side(tree) ?? shareOfDisk(tree))
                     .font(.system(size: CentreGrid(u: size).detail, weight: .medium))
                     .foregroundStyle(.white.opacity(0.5))
                 if moved > 0 {
-                    Text("+ \(formatBytes(moved)) moved")
+                    Text(UIText.Middle.moved(formatBytes(moved)))
                         .font(.system(size: CentreGrid(u: size).caption, weight: .medium).monospacedDigit())
                         .foregroundStyle(.white.opacity(0.36))
                 }
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
         }
     }
 
     /// On one side of both disks, which side: the picture is of two disks, so it has no share of one.
     private func side(_ tree: DiskTree) -> String? {
         guard let pair = model.pair, pair.tree === tree else { return nil }
-        return pair.isOnDrive(model.focus) ? "on \(pair.driveName)" : "on this Mac"
+        return pair.isOnDrive(model.focus) ? UIText.Middle.onDrive(pair.driveName) : UIText.Middle.onThisMac
     }
 
     private func shareOfDisk(_ tree: DiskTree) -> String {
         let percent = Double(tree.bytesHere(model.focus)) / Double(max(tree.capacityBytes, 1)) * 100
-        return (percent >= 10 ? String(format: "%.0f%%", percent) : String(format: "%.1f%%", percent)) + " of the disk"
+        return UIText.Middle.shareOfDisk(percent >= 10 ? String(format: "%.0f%%", percent) : String(format: "%.1f%%", percent))
     }
 
     private func hoverContent(_ hover: HoverInfo, size: CGFloat) -> some View {
         slots(size, icon: hover.icon, number: bigNumber(hover.bytes, size: size, about: [AnyHashable(hover.node), AnyHashable(hover.title)])) {
-            Group {
-                // The real name: on one line if it fits, else on two smaller ones; only then cut where it's like its
-                // neighbours, each way of writing it on one line, then on two, so as much of the name stays as fits.
-                let titles = hover.titles.isEmpty ? [hover.title] : hover.titles
-                ViewThatFits(in: .horizontal) {
-                    ForEach(titles, id: \.self) { title in
-                        Text(title).fixedSize()
-                        // Two lines hold about 48 characters here; a longer one is cut further instead.
-                        if title.count <= 48 {
-                            Text(title)
-                                .font(.system(size: CentreGrid(u: size).twoLineTitle, weight: .semibold))
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(width: CentreGrid(u: size).twoLineWidth)
-                        }
-                    }
-                    Text(titles.last ?? hover.title).truncationMode(.middle)
-                }
-                .font(.system(size: CentreGrid(u: size).title, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.95))
-            }
+            CentreName(forms: hover.titles.isEmpty ? [hover.title] : hover.titles, u: size, opacity: 0.95)
         } below: {
             hoverLine(hover, size: size)
         }
@@ -505,8 +484,6 @@ private struct CenterReadout: View {
                     .font(.system(size: CentreGrid(u: size).status, weight: .semibold))
                     .foregroundStyle(Kit.amber)
                     .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                    .truncationMode(.middle)
             } else if !hover.note.isEmpty {
                 // In Changes the line says what changed, in the view's own colours. When it says when something was last
                 // used, it looks as it does on the map.
@@ -514,23 +491,96 @@ private struct CenterReadout: View {
                 Text(hover.note)
                     .font(.system(size: CentreGrid(u: size).status, weight: saysChange ? .semibold : .medium))
                     .foregroundStyle(saysChange ? changeColour(shrank: hover.shrank) : .white.opacity(0.72))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
             } else if !hover.share.isEmpty {
                 Text(hover.share)
                     .font(.system(size: CentreGrid(u: size).status, weight: .medium))
                     .foregroundStyle(.white.opacity(0.5))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .truncationMode(.middle)
             }
         }
     }
 }
 
+/// The name in the middle of the ring, in every state that has one: what's pointed at, the folder you're in, the folder both
+/// disks are of. The first way of writing it that fits is used (DESIGN.md, *The name, when it doesn't fit*): the whole name
+/// on one line; on two smaller lines, if it's 48 characters or fewer; each shorter form on one line, then on two; last, the
+/// shortest cut once more in the middle. Each is measured as it's laid out, across and down, so a form that would need a
+/// third line is passed over rather than cut. Nothing is ever made smaller than its size.
+private struct CentreName: View {
+    /// The name, then shorter ways of writing it, longest first.
+    let forms: [String]
+    let u: CGFloat
+    let opacity: Double
+    /// A "‹" before it: a click in the middle goes back out of the folder it names.
+    var goesBack = false
+
+    var body: some View {
+        let g = CentreGrid(u: u)
+        let forms = self.forms.isEmpty ? [""] : self.forms
+        let one = Font.system(size: g.title, weight: .semibold), two = Font.system(size: g.twoLineTitle, weight: .semibold)
+        ViewThatFits(in: [.horizontal, .vertical]) {
+            ForEach(Array(forms.enumerated()), id: \.offset) { at, form in
+                written(Text(form).font(one).fixedSize(), g)
+                if at > 0 || form.count <= 48 {
+                    written(Text(form).font(two).lineLimit(nil).frame(width: g.twoLineWidth), g)
+                }
+            }
+            written(Text(forms[forms.count - 1]).font(one).lineLimit(1).truncationMode(.middle), g)
+        }
+        // Measured against less than three lines, not the room itself: two lines fill the room, and as laid out they can
+        // come to a fraction of a point more. Drawn at the room's foot either way.
+        .frame(width: g.width, height: g.nameFits, alignment: .bottom)
+        .foregroundStyle(.white.opacity(opacity))
+    }
+
+    @ViewBuilder
+    private func written(_ name: some View, _ g: CentreGrid) -> some View {
+        if goesBack {
+            HStack(spacing: 2) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: g.caption, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.42))
+                name
+            }
+        } else {
+            name
+        }
+    }
+}
+
+/// The names in the middle that aren't a piece's, and so have no forms from the ring: the folder you're in, and in Backup
+/// the folder both disks are of. Each is cut as the ring cuts names (`ShortNames`), among the biggest of its neighbours in
+/// the folder it's in, leaving out what the folders around it already say. Worked out once for each of the last few.
+@MainActor
+enum CentreNames {
+    private struct Key: Equatable {
+        let tree: ObjectIdentifier
+        let node: UInt32
+    }
+
+    private static var known: [(key: Key, forms: [String])] = []
+
+    /// The node's name, then shorter ways of writing it, longest first. `name` names a node of `tree`.
+    static func forms(of node: UInt32, in tree: DiskTree, name: (UInt32) -> String) -> [String] {
+        let full = name(node)
+        guard node != 0, Int(node) < tree.count else { return [full] }
+        let key = Key(tree: ObjectIdentifier(tree), node: node)
+        if let hit = known.first(where: { $0.key == key }), hit.forms.first == full { return hit.forms }
+        let parent = tree.nodes[Int(node)].parent
+        // As many neighbours as the ring names among, the biggest.
+        var neighbours = tree.children(parent).filter { $0 != node }
+        if neighbours.count > 259 { neighbours = Array(neighbours.sorted { tree.totals[Int($0)] > tree.totals[Int($1)] }.prefix(259)) }
+        let around = tree.ancestors(of: parent).map(name)
+        let forms = ShortNames.forms(of: [full] + neighbours.map(name), around: around).first ?? [full]
+        known.removeAll { $0.key == key }
+        known.append((key, forms))
+        if known.count > 8 { known.removeFirst() }
+        return forms
+    }
+}
+
 /// Where everything in the middle of the ring goes, worked out from its size `u`: the side of the square it's drawn in,
-/// 0.86 of the hole across, about 176 points in a 1400-point window. Every state uses the same places, so nothing moves
-/// with the pointer or with what's written.
+/// 0.86 of the hole across, about 222 points in a 1440 × 900 window with the inspector closed. Every state uses the same
+/// places, so nothing moves with the pointer or with what's written.
 ///
 /// Text comes in three sizes a step of ×1.2 apart: the name, what's said about the number, and a quieter third line. The
 /// number is more than three times the name, so there are two clear levels: the number, and what's said about it.
@@ -557,6 +607,8 @@ struct CentreGrid {
     // Widths.
     var width: CGFloat { u * 0.86 }
     var twoLineWidth: CGFloat { u * 0.78 }
+    /// The lines under the number: where they are, the hole is at least 1.05 u across.
+    var lineWidth: CGFloat { u * 0.95 }
 
     // Places, as offsets of each part's middle from the ring's middle, down positive.
     // The digits' capitals reach 0.082 u either side of the middle; 0.035 u clear of them sit the name's foot above and the
@@ -566,6 +618,9 @@ struct CentreGrid {
     /// the digits.
     var titleY: CGFloat { -u * 0.1745 }
     var titleHeight: CGFloat { u * 0.149 }
+    /// How high a name may be and count as fitting: more than two lines at `twoLineTitle` (about 0.148 u), less than three
+    /// (about 0.22 u).
+    var nameFits: CGFloat { u * 0.18 }
     var numberHeight: CGFloat { u * 0.28 }
     /// Where the lines under the number start, so the first one's capitals are 0.035 u under the digits, and how much room
     /// they have.

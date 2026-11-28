@@ -115,13 +115,14 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(first[0].r0, RingLayout.hole, accuracy: 0.0001)
     }
 
-    func testAFolderThatIsNearlyAllOneFolderIsDrawnAsOneWithIt() throws {
+    func testAFolderThatIsNearlyAllOneFolderHasARingOfItsOwn() throws {
         let tree = TestTree([("top/media/tv/show", 90 * mb), ("top/media/note", 1 * mb), ("other", 50 * mb)])
         let layout = RingLayout.build(tree: tree, focus: 0, parts: tree.parts, colorer: none)
-        let at = try XCTUnwrap(layout.piece(of: tree.node("top")))
-        XCTAssertEqual(layout.pieces[at].tail, tree.node("top/media/tv"), "Top › Media › TV is one piece")
-        XCTAssertEqual(layout.piece(of: tree.node("top/media/tv")), at, "found by the folder at its end too")
-        XCTAssertEqual(RingLayout.chainTail(tree: tree, tree.node("top")), tree.node("top/media/tv"))
+        // Every folder on the way down is a piece of its own, one ring further out, as it is on the disk.
+        for (ring, path) in ["top", "top/media", "top/media/tv", "top/media/tv/show"].enumerated() {
+            let at = try XCTUnwrap(layout.piece(of: tree.node(path)), path)
+            XCTAssertEqual(layout.pieces[at].ring, Int32(ring), path)
+        }
     }
 
     func testThePointerFindsThePieceUnderIt() throws {

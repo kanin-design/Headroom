@@ -72,9 +72,9 @@ public struct SunburstReadoutView: View {
 }
 
 /// The centre's big number, its unit smaller beside it: for an app's own centre that should read like the kit's. `size` sets
-/// which way the digits roll; `diameter` is the centre's room. In `color`, with the unit a little fainter. `widest` is the
-/// widest text it will show, such as "−8.88 MB": the number and the unit each keep that much room, so neither moves as the
-/// value changes.
+/// which way the digits roll; `diameter` is the centre's room. The digits are in `color`; the unit is white at 0.55 whatever
+/// their colour. `widest` is the widest text it will show, such as "−8.88 MB": the number and the unit each keep that much
+/// room, so neither moves as the value changes.
 ///
 /// The digits roll when the thing the number is about changes size, as while it's measured or after something is removed.
 /// `about` says what that thing is: when it's another thing, as when the pointer moves to another piece, the number just
@@ -120,7 +120,7 @@ public struct SunburstNumber: View {
                 if let room { Text(room.1).font(units).hidden() }
                 Text(unit)
                     .font(units)
-                    .foregroundStyle(color.opacity(0.62))
+                    .foregroundStyle(.white.opacity(0.55))
             }
         }
         .foregroundStyle(color)

@@ -18,22 +18,22 @@ enum ChangeWindow: Hashable, Identifiable {
 
     var title: String {
         switch self {
-        case .lastScan: "Last scan"
-        case .days(1): "24 hours"
-        case .days(let d): "\(d) days"
-        case .untouched(30): "1 month"
-        case .untouched(91): "3 months"
-        case .untouched(365): "1 year"
-        case .untouched(let d): "\(d) days"
+        case .lastScan: UIText.Inspector.Changes.lastScan
+        case .days(1): UIText.Inspector.Changes.hours24
+        case .days(let d): UIText.Inspector.Changes.days(d)
+        case .untouched(30): UIText.Inspector.Changes.oneMonth
+        case .untouched(91): UIText.Inspector.Changes.threeMonths
+        case .untouched(365): UIText.Inspector.Changes.oneYear
+        case .untouched(let d): UIText.Inspector.Changes.days(d)
         }
     }
 
     /// How long, in a sentence: "for a year".
     var span: String {
         switch self {
-        case .untouched(30): "for a month"
-        case .untouched(365): "for a year"
-        default: "for \(title)"
+        case .untouched(30): UIText.Inspector.Changes.forAMonth
+        case .untouched(365): UIText.Inspector.Changes.forAYear
+        default: UIText.Inspector.Changes.forSpan(title)
         }
     }
 
@@ -81,8 +81,8 @@ final class ChangeMap: @unchecked Sendable {
         if case .untouched(let days) = window {
             isUntouched = true
             fillUntouched(tree, days: days, rules: rules, used: used)
-            caption = "Not changed \(window.span), going by file dates." + (tree.isPartial ? " Still reading, so this may grow." : "")
-            shortCaption = "untouched \(window.span)"
+            caption = UIText.Inspector.Changes.notChanged(window.span, stillReading: tree.isPartial)
+            shortCaption = UIText.Middle.untouched(window.span)
             return
         }
         // Half-read folders would look as if they'd shrunk, so a comparison waits until the scan is done.
@@ -93,11 +93,12 @@ final class ChangeMap: @unchecked Sendable {
         let n = tree.count
         if let snapshot {
             compare(tree, with: snapshot)
+            if window == .lastScan { shortCaption = UIText.Middle.sinceLastScan }
         } else if window == .lastScan {
             caption =
                 tree.isPartial
-                ? "This can compare once the scan has finished."
-                : "There's no earlier scan to compare with yet. Come back after your next scan."
+                ? UIText.Inspector.Changes.canCompareOnceFinished
+                : UIText.Inspector.Changes.noEarlierScan
             shortCaption = ""
         } else {
             let days: Int
@@ -113,12 +114,28 @@ final class ChangeMap: @unchecked Sendable {
                     values[i] = Int64(bitPattern: tree.totals[i])
                 }
             }
-            let label = window == .days(1) ? "the last 24 hours" : "the last \(days) days"
-            caption =
-                "New or changed in \(label), going by file dates."
-                + (tree.isPartial ? " Still reading, so this may grow." : " History builds up from today.")
-            shortCaption = "in \(label)"
+            caption = UIText.Inspector.Changes.newOrChanged(inTheLast: window.title, stillReading: tree.isPartial)
+            shortCaption = UIText.Middle.inTheLast(window.title)
         }
+    }
+
+    /// When, as the middle of the ring says it: a time today ("14:02"), "yesterday", or a day ("17 Nov").
+    static func day(_ date: Date, now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        if calendar.isDate(date, inSameDayAs: now) {
+            let formatter = DateFormatter()
+            formatter.locale = Titles.locale
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+            return formatter.string(from: date)
+        }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return UIText.Middle.yesterday
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Titles.locale
+        formatter.setLocalizedDateFormatFromTemplate(calendar.isDate(date, equalTo: now, toGranularity: .year) ? "d MMM" : "d MMM yyyy")
+        return formatter.string(from: date)
     }
 
     /// A comparison with this earlier scan, rather than one History finds.
@@ -157,8 +174,9 @@ final class ChangeMap: @unchecked Sendable {
         formatter.doesRelativeDateFormatting = true
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
-        caption = "Compared with the scan from \(formatter.string(from: snapshot.date))."
-        shortCaption = "since then"
+        caption = UIText.Inspector.Changes.comparedWith(formatter.string(from: snapshot.date))
+        // Said with the day it's from, as "since 17 Nov": "since then" pointed at nothing on screen.
+        shortCaption = UIText.Middle.since(Self.day(snapshot.date))
         // The disk's own free space is the honest total.
         total = Int64(bitPattern: snapshot.free) &- Int64(bitPattern: tree.freeBytes)
     }
@@ -363,7 +381,7 @@ final class ChangeMap: @unchecked Sendable {
                 parent != root && name.count <= 8 && nodes[Int(id)].has(NodeFlag.directory)
                 && (name.first?.isNumber == true || name == name.lowercased())
             return ChangeRow(
-                node: id, title: generic ? "\(tree.name(parent)) › \(name)" : name,
+                node: id, title: generic ? UIText.RingNames.inParent(tree.name(parent), name) : name,
                 subtitle: tree.path(parent).map(DiskTree.friendly) ?? tree.name(parent), delta: sign * delta)
         }
     }

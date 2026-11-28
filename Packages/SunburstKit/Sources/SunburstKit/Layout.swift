@@ -13,8 +13,6 @@ public struct RingLayout: Sendable {
     public static let minimumArc: Float = 2.2
     /// The radius, in points, that sizes in points above are measured on.
     public static let typicalRadius: Float = 400
-    /// A folder at least this share one subfolder is drawn together with it.
-    public static let chainShare = 0.88
     /// The thinnest a ring gets: five points on a typical window, so it stays easy to see and to point at.
     public static let thinnest: Float = 5 / typicalRadius
 
@@ -62,8 +60,6 @@ public struct RingLayout: Sendable {
 
     // Where things are in `pieces`, worked out once when the picture is made, so nothing has to search it.
     @usableFromInline var pieceOf: [UInt32: Int32] = [:]
-    /// The folders between the ends of each chain, and the piece the chain is drawn as.
-    @usableFromInline var chainLinks: [(node: UInt32, piece: Int32)] = []
     @usableFromInline var smallerIn: [Int32: Int32] = [:]
     /// The "smaller items" piece of the node in the middle itself.
     public var outerSmaller: Int? { _outerSmaller }
@@ -180,33 +176,12 @@ public struct RingLayout: Sendable {
 
     // MARK: The tree, as the rings see it
 
-    /// What's drawn directly inside a folder, once a folder that's nearly all one subfolder is drawn as one with it.
+    /// What's drawn directly inside a folder, and the bytes of the folder's own files.
     @inlinable
-    public static func visibleChildren<T: SunburstTree>(tree: T, of parent: UInt32) -> (kids: [UInt32], tail: UInt32, ownBytes: UInt64) {
+    public static func visibleChildren<T: SunburstTree>(tree: T, of parent: UInt32) -> (kids: [UInt32], ownBytes: UInt64) {
         let lists = ChildLists()
         let v = lists.visible(tree, of: parent, mode: .ring(byGroup: false))
-        return (Array(lists.buffer[v.start..<v.start + v.count]), v.tail, v.own)
-    }
-
-    /// Whether a node draws as one with its biggest subfolder, and which one that ends at.
-    @inlinable
-    public static func chainTail<T: SunburstTree>(tree: T, _ id: UInt32) -> UInt32 {
-        guard id != 0 else { return id }
-        var tail = id
-        // While a folder is still being read, what looks like nearly all of it may turn out to be a small part.
-        while !tree.isStillGrowing(tail) {
-            var best: UInt32 = 0
-            var c = tree.firstChild(of: tail)
-            while c != 0 {
-                if best == 0 || tree.size(of: c) > tree.size(of: best) { best = c }
-                c = tree.nextSibling(of: c)
-            }
-            guard best != 0, tree.isFolder(best), tree.firstChild(of: best) != 0,
-                Double(tree.size(of: best)) >= Double(tree.size(of: tail)) * chainShare
-            else { return tail }
-            tail = best
-        }
-        return tail
+        return (Array(lists.buffer[v.start..<v.start + v.count]), v.own)
     }
 
     /// A folder's key is made from the key of the folder it's in and its own name, so the names on the way down from the
@@ -239,7 +214,7 @@ public struct RingLayout: Sendable {
 
     // MARK: Finding pieces
 
-    /// The piece that stands for a node: its own, or the one a chain like Media › TV is drawn as, for any folder in the chain.
+    /// The piece that stands for a node.
     public func piece(of node: UInt32) -> Int? { pieceOf[node].map(Int.init) }
 
     /// The pieces a piece's node is drawn as side by side: just the piece, unless its node is cut into stretches.
@@ -308,10 +283,8 @@ public struct RingLayout: Sendable {
                 if p.parent >= 0 { smallerIn[p.parent] = at32 } else { _outerSmaller = at }
             } else {
                 if pieceOf[p.node] == nil { pieceOf[p.node] = at32 }
-                if pieceOf[p.tail] == nil { pieceOf[p.tail] = at32 }
                 if p.role == .room, _roomPiece == nil { _roomPiece = at }
             }
         }
-        for link in chainLinks where pieceOf[link.node] == nil { pieceOf[link.node] = link.piece }
     }
 }

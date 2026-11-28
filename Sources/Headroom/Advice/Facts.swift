@@ -434,11 +434,11 @@ extension Facts {
                 let maker = parts.prefix(2).joined(separator: ".")
                 if !sharedPrefixes.contains(maker) {
                     if let other = running.first(where: { $0.bundleID.hasPrefix(maker + ".") && $0.bundleID != id }) {
-                        makerNote = "\(other.name), by the same developer, is running"
+                        makerNote = UIText.Catalog.Advisors.byTheSameDeveloperRunning(other.name)
                     } else if let process = open.running(containing: maker) {
-                        makerNote = "\(process.process), by the same developer, is running"
+                        makerNote = UIText.Catalog.Advisors.byTheSameDeveloperRunning(process.process)
                     } else if launchItems(home).contains(where: { $0.hasPrefix(maker + ".") }) {
-                        makerNote = "A background item by the same developer is installed"
+                        makerNote = UIText.Catalog.Advisors.backgroundItemBySameDeveloper
                     }
                 }
             }

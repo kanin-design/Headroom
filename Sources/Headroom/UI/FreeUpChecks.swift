@@ -10,7 +10,7 @@ struct NeedsALook: View {
             .sorted { (model.checks[$0.item.id]?.canGo ?? true ? 1 : 0) < (model.checks[$1.item.id]?.canGo ?? true ? 1 : 0) }
         if !found.isEmpty {
             VStack(alignment: .leading, spacing: Kit.Space.tight) {
-                SectionHeading(text: "Needs attention", colour: Kit.amber)
+                SectionHeading(text: UIText.Shared.needsAttention, colour: Kit.amber)
                     .padding(.top, Kit.Space.regular)
                 ForEach(found, id: \.item.id) { one in
                     LookRow(model: model, item: one.item, problems: one.problems)
@@ -30,20 +30,26 @@ private struct LookRow: View {
     let item: PlanItem
     let problems: [CheckProblem]
     @State private var isHovered = false
-    @State private var isOpen = false
+
+    private var isOpen: Bool { model.openChecks.contains(item.id) }
+    private var nodes: [UInt32] { model.planPlaces.nodes[item.id] ?? [] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Kit.Space.tight) {
             HStack(alignment: .firstTextBaseline, spacing: Kit.Space.medium) {
+                // A click on the row shows its paths: said so to VoiceOver on its name. Its buttons stay buttons.
                 Text(item.title)
                     .font(Kit.Font.name)
                     .foregroundStyle(Kit.Text.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityValue(isOpen ? UIText.VoiceOver.pathsShown : "")
+                    .accessibilityAction { openOrClose() }
                 Spacer(minLength: Kit.Space.small)
                 ForEach(Array(problems.enumerated()), id: \.offset) { _, problem in fix(problem) }
-                action("Keep") { model.keep(item: item) }
-                    .help("Don't suggest this again")
+                action(UIText.Inspector.FreeUp.keep) { model.keep(item: item) }
+                    .help(UIText.Inspector.FreeUp.keepHelp)
             }
             ForEach(Array(problems.enumerated()), id: \.offset) { _, problem in
                 Text(problem.text)
@@ -59,12 +65,20 @@ private struct LookRow: View {
         .contentShape(Rectangle())
         .onHover { inside in
             isHovered = inside
-            model.highlight(nodes: inside ? (model.planPlaces.nodes[item.id] ?? []) : [])
+            // Leaving puts out only this row's own light: the next row's arrival can come first.
+            if inside { model.light(nodes, for: Self.owner(item)) } else { model.letGo(of: Self.owner(item)) }
         }
-        .onTapGesture {
-            Motion.animate(.snappy(duration: 0.2)) { isOpen.toggle() }
+        .onTapGesture { openOrClose() }
+        .named(NamedThing(nodes: nodes, title: item.title), in: model)
+    }
+
+    /// Who lit the ring: this row, by its planned thing, since two can be on none of it.
+    private static func owner(_ item: PlanItem) -> String { "check " + item.id }
+
+    private func openOrClose() {
+        Motion.animate(.snappy(duration: 0.2)) {
+            if isOpen { model.openChecks.remove(item.id) } else { model.openChecks.insert(item.id) }
         }
-        .named(NamedThing(nodes: model.planPlaces.nodes[item.id] ?? [], title: item.title), in: model)
     }
 
     private func action(_ text: String, _ run: @escaping () -> Void) -> some View {
@@ -78,19 +92,19 @@ private struct LookRow: View {
     private func fix(_ problem: CheckProblem) -> some View {
         switch problem {
         case .appOpen(let name, let id):
-            action("Quit \(name)") { model.quit(bundleID: id) }
+            action(UIText.Inspector.FreeUp.quit(name)) { model.quit(bundleID: id) }
         case .inUse, .someInUse:
             // If you go and close what's using it, it's looked at again when you come back.
-            action("Clean anyway") { model.acceptInUse(for: item.id) }
+            action(UIText.Inspector.FreeUp.cleanAnyway) { model.acceptInUse(for: item.id) }
         case .changed:
-            action("Clean anyway") { model.acceptChange(for: item.id) }
+            action(UIText.Inspector.FreeUp.cleanAnyway) { model.acceptChange(for: item.id) }
         case .noGain:
             if model.otherCopies[item.id] != nil {
-                action("Include other copy") { model.alsoPlanOtherCopy(for: item) }
+                action(UIText.Inspector.FreeUp.includeOtherCopy) { model.alsoPlanOtherCopy(for: item) }
             }
         case .couldntGo(_, let askSettings):
-            action("Try again") { model.tryAgain(item) }
-            if askSettings { action("Open Settings") { model.openAutomationSettings() } }
+            action(UIText.Inspector.FreeUp.tryAgain) { model.tryAgain(item) }
+            if askSettings { action(UIText.Inspector.FreeUp.openSettings) { model.openAutomationSettings() } }
         default:
             EmptyView()
         }
@@ -108,10 +122,10 @@ private struct LookRow: View {
                     .textSelection(.enabled)
             }
             if item.paths.count > 30 {
-                MoreLine(text: "\(item.paths.count - 30) more")
+                MoreLine(text: UIText.Inspector.more(item.paths.count - 30))
             }
             if !item.excluded.isEmpty {
-                Text("Excluded: \(item.excluded.map { ($0 as NSString).lastPathComponent }.joined(separator: ", "))")
+                Text(UIText.Inspector.FreeUp.excluded(item.excluded.map { ($0 as NSString).lastPathComponent }))
                     .font(Kit.Font.caption)
                     .foregroundStyle(Kit.Text.tertiary)
                     .fixedSize(horizontal: false, vertical: true)

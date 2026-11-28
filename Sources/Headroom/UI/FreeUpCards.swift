@@ -11,7 +11,8 @@ struct FreeUpTopCard: View {
 
     var body: some View {
         if let progress = model.cleanProgress {
-            CleaningCard(progress: progress, title: model.driveJob?.isRunning == true ? progress.title : "Cleaning").padding(.bottom, gap)
+            CleaningCard(progress: progress, title: model.driveJob?.isRunning == true ? progress.title : UIText.Inspector.FreeUp.cleaning).padding(
+                .bottom, gap)
         } else if let after = model.afterClean {
             AfterCleanCard(model: model, after: after).padding(.bottom, gap)
         } else if showsSelection, !model.plan.isEmpty {
@@ -36,14 +37,17 @@ private struct CleaningCard: View {
     var body: some View {
         RingCard(title: title) {
             if progress.total > 0 {
-                CardRing(fraction: share, accent: Kit.green, text: "\(Int(share * 100))%")
+                CardRing(fraction: share, accent: Kit.green, text: UIText.Inspector.progressPercent(Int(share * 100)))
             } else {
                 CardRing(fraction: 0, accent: Kit.green, spins: true) { EmptyView() }
             }
         } lines: {
             CardLine(
                 text: progress.total > 0
-                    ? "\(progress.done) of \(progress.total)" + (progress.title == title ? "" : " · \(progress.title)") : progress.title)
+                    ? (progress.title != title
+                        ? UIText.Inspector.FreeUp.cleaningProgress(progress.done, of: progress.total, progress.title)
+                        : UIText.Inspector.FreeUp.cleaningProgress(progress.done, of: progress.total))
+                    : progress.title)
         } content: {
             if progress.bytesTotal > 0 {
                 ThinBar(fraction: Double(progress.bytesDone) / Double(progress.bytesTotal), tint: Kit.green)
@@ -61,43 +65,43 @@ private struct AfterCleanCard: View {
     var body: some View {
         switch after.state {
         case .waiting:
-            RingCard(title: "\(formatBytes(after.bytes)) in the Trash") {
+            RingCard(title: UIText.Inspector.FreeUp.inTheTrash(formatBytes(after.bytes))) {
                 CardRing(ended: after.failed > 0 ? Kit.amber : Kit.green, symbol: after.failed > 0 ? "exclamationmark" : "checkmark")
             } lines: {
                 CardNote(
                     text: after.includesOldTrash && after.oldTrashBytes > 0
-                        ? "Includes \(formatBytes(after.oldTrashBytes)) that was already in the Trash"
-                        : "Not freed until the Trash is emptied"
+                        ? UIText.Inspector.FreeUp.includesOldTrash(formatBytes(after.oldTrashBytes))
+                        : UIText.Inspector.FreeUp.notFreedUntilEmptied
                 ) {
-                    Button("Open Trash") { model.openTrash() }
+                    Button(UIText.Inspector.FreeUp.openTrash) { model.openTrash() }
                         .buttonStyle(.textLink)
                 }
-                if after.failed > 0 { CardLine(text: "\(after.failed) couldn't be moved", colour: Kit.amber) }
-                if after.heldBack > 0 { CardLine(text: "\(after.heldBack) skipped") }
+                if after.failed > 0 { CardLine(text: UIText.Inspector.FreeUp.couldntBeMoved(after.failed), colour: Kit.amber) }
+                if after.heldBack > 0 { CardLine(text: UIText.Inspector.FreeUp.skipped(after.heldBack)) }
             }
         case .emptying:
-            RingCard(title: "Emptying the Trash") {
+            RingCard(title: UIText.Inspector.FreeUp.emptyingTheTrash) {
                 CardRing(fraction: 0, accent: Kit.green, spins: true) { EmptyView() }
             } lines: {
-                CardLine(text: "\(formatBytes(after.bytes)) to free")
+                CardLine(text: UIText.Inspector.FreeUp.toFree(formatBytes(after.bytes)))
             }
         case .done(let got):
-            RingCard(title: "Freed \(formatBytes(got))") {
+            RingCard(title: UIText.Inspector.FreeUp.freed(formatBytes(got))) {
                 CardRing(ended: after.notDeleted > 0 ? Kit.amber : Kit.green, symbol: after.notDeleted > 0 ? "exclamationmark" : "checkmark")
             } lines: {
                 if after.notDeleted > 0 {
                     CardNote(
-                        text: "\(after.notDeleted) left in the Trash. Only Finder can delete \(after.notDeleted == 1 ? "it" : "them").",
+                        text: UIText.Inspector.FreeUp.leftInTheTrash(after.notDeleted),
                         colour: Kit.amber
                     ) {
-                        Button("Open Trash") { model.openTrash() }
+                        Button(UIText.Inspector.FreeUp.openTrash) { model.openTrash() }
                             .buttonStyle(.textLink)
                     }
                 }
                 if Double(got) < Double(after.bytes) * 0.93 {
                     CardLine(
                         text:
-                            "\(formatBytes(after.bytes &- min(after.bytes, got))) still held by a snapshot or another link. Snapshots expire on their own.",
+                            UIText.Inspector.FreeUp.stillHeld(formatBytes(after.bytes &- min(after.bytes, got))),
                         wraps: true)
                 }
             }
@@ -117,28 +121,29 @@ private struct FreeUpSelectionCard: View {
         let bytes = max(items.reduce(UInt64(0)) { $0 &+ $1.lastKnownBytes }, frees)
         let share = bytes == 0 ? 1 : min(Double(frees) / Double(bytes), 1)
         let short = model.boxes.filter { model.shortfall(of: $0) != nil }
-        let diskName = model.volume.map { $0.isBoot ? "this Mac" : $0.shownName } ?? "this Mac"
-        RingCard(title: "\(formatBytes(bytes)) selected") {
+        let diskName = model.volume.map { $0.isBoot ? UIText.Shared.thisMacInText : $0.shownName } ?? UIText.Shared.thisMacInText
+        RingCard(title: UIText.Inspector.selectedTitle(formatBytes(bytes))) {
             CardRing(fraction: share, upTo: 1, accent: Kit.green, text: "\(items.count)")
-                .help(counted(items.count, "item"))
+                .help(UIText.Inspector.FreeUp.selectedCount(items.count))
         } lines: {
             CardLine(text: freesText(frees, on: diskName))
             if let chip = AgentChip(agents: items.compactMap(\.agent), of: items.count) { chip }
         } content: {
             if let free = model.shownFree, model.shownCapacity > 0 {
                 RoomBar(
-                    icon: model.volume?.isBoot == false ? "externaldrive.fill" : "internaldrive.fill", place: model.volume?.shownName ?? "Disk",
+                    icon: model.volume?.isBoot == false ? "externaldrive.fill" : "internaldrive.fill",
+                    place: model.volume?.shownName ?? UIText.Shared.disk,
                     capacity: model.shownCapacity, free: free, adds: frees, frees: true,
-                    trailing: "\(formatBytes(free &+ frees)) free after", accent: Kit.green)
+                    trailing: UIText.Inspector.freeAfter(formatBytes(free &+ frees)), accent: Kit.green)
             }
             if !short.isEmpty {
-                CardNote(text: "Other copies remain", colour: Kit.amber, symbol: "exclamationmark.triangle.fill") {
-                    Button("Include other copies") {
+                CardNote(text: UIText.Inspector.FreeUp.otherCopiesRemain, colour: Kit.amber, symbol: "exclamationmark.triangle.fill") {
+                    Button(UIText.Inspector.FreeUp.includeOtherCopies) {
                         Motion.animate(.snappy(duration: 0.2)) { for box in short { model.includeOtherCopies(of: box) } }
                     }
                     .buttonStyle(.pill(nil, size: .small))
                     .disabled(model.isCleaning)
-                    .help("Also select the hardlinks and clones elsewhere, so the space is freed. Torrents stop seeding.")
+                    .help(UIText.Inspector.FreeUp.includeOtherCopiesHelp)
                 }
             }
         }

@@ -21,6 +21,20 @@ final class BackupTests: XCTestCase {
         try? FileManager.default.removeItem(atPath: folder)
     }
 
+    /// The selected files' folders are open or closed from the moment the list starts, not by how long it has grown: ticking
+    /// the eleventh file doesn't close them all at once.
+    func testTheSelectedListsFoldersStayAsTheyStarted() {
+        var open = AppModel.picksOpen(true, from: 0, to: 1)
+        XCTAssertTrue(open, "a list that starts small starts open")
+        for count in 1..<40 { open = AppModel.picksOpen(open, from: count, to: count + 1) }
+        XCTAssertTrue(open, "and stays open as it grows past ten")
+        open = AppModel.picksOpen(open, from: 40, to: 0)
+        open = AppModel.picksOpen(open, from: 0, to: 50)
+        XCTAssertFalse(open, "fifty at once, as an agent picks them, start closed")
+        open = AppModel.picksOpen(open, from: 50, to: 3)
+        XCTAssertFalse(open, "and stay so as some are taken off")
+    }
+
     /// Both disks are put together by the number of each path, worked out a name at a time: it has to be the number of
     /// the path written out, which is how a thing is looked up afterwards.
     func testAPathsNumberWorkedOutByNameIsThatOfThePathWrittenOut() {

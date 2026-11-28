@@ -10,13 +10,13 @@ enum PairPlace: Int, CaseIterable, Codable, Sendable {
 
     func title(drive: String) -> String {
         switch self {
-        case .both: "On both"
-        case .onlyMac: "Only on this Mac"
-        case .onlyDrive: "Only on \(drive)"
-        case .moved: "Moved to \(drive)"
-        case .differs: "Different on each"
-        case .missing: "Missing from \(drive)"
-        case .leftOut: "Not for Backup"
+        case .both: UIText.Inspector.Backup.onBoth
+        case .onlyMac: UIText.Inspector.Backup.onlyOnThisMac
+        case .onlyDrive: UIText.Inspector.Backup.onlyOn(drive)
+        case .moved: UIText.Inspector.Backup.movedTo(drive)
+        case .differs: UIText.Inspector.Backup.differentOnEach
+        case .missing: UIText.Inspector.Backup.missingFrom(drive)
+        case .leftOut: UIText.Inspector.Backup.notForBackup
         }
     }
 
@@ -220,16 +220,16 @@ struct PairPicture {
         ghosts: Bool, online: Bool = true, listingID: String? = nil, mount: String? = nil, stop: LockedFlag? = nil
     ) -> PairPicture? {
         let builder = Builder()
-        let root = builder.add(parent: 0, name: "This Mac and \(driveName)", flags: NodeFlag.synthetic | NodeFlag.directory, isRoot: true)
+        let root = builder.add(parent: 0, name: UIText.RingNames.bothDisks(driveName), flags: NodeFlag.synthetic | NodeFlag.directory, isRoot: true)
         // At the top of the disk the Mac's half is the disk itself, named as the map's own top is, so paths read from it are real.
         let mac = builder.add(parent: root, name: macPath == "/" ? "" : macPath, flags: NodeFlag.anchor | NodeFlag.directory | NodeFlag.projects)
         let drive = builder.add(parent: root, name: drivePath, flags: NodeFlag.anchor | NodeFlag.directory)
         let tree = builder.tree
-        tree.displayNames[mac] = "This Mac"
+        tree.displayNames[mac] = UIText.Shared.thisMac
         tree.displayNames[drive] = driveName
-        tree.free = builder.add(parent: root, name: "Free", flags: NodeFlag.synthetic | NodeFlag.free)
-        tree.hidden = builder.add(parent: root, name: "Hidden", flags: NodeFlag.synthetic | NodeFlag.hidden)
-        tree.volumeName = "This Mac and \(driveName)"
+        tree.free = builder.add(parent: root, name: UIText.RingNames.free, flags: NodeFlag.synthetic | NodeFlag.free)
+        tree.hidden = builder.add(parent: root, name: UIText.RingNames.hidden, flags: NodeFlag.synthetic | NodeFlag.hidden)
+        tree.volumeName = UIText.RingNames.bothDisks(driveName)
         tree.rootPath = macPath
         tree.scanID = UUID()
 

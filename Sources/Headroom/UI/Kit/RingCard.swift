@@ -8,17 +8,18 @@ struct CardRing<Centre: View>: View {
     let accent: Color
     var spins = false
     @ViewBuilder let centre: () -> Centre
-    @State private var turned = false
 
     var body: some View {
         ZStack {
             Circle().stroke(Kit.Fill.track, lineWidth: 6)
             if spins {
-                Circle()
-                    .trim(from: 0, to: 0.28)
-                    .stroke(accent, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                    .rotationEffect(.degrees(turned ? 270 : -90))
-                    .onAppear { withAnimation(.linear(duration: 1.1).repeatForever(autoreverses: false)) { turned = true } }
+                // Where it is in its turn is read off the clock, not kept: whenever it's on screen, it's turning.
+                TimelineView(.animation) { timeline in
+                    Circle()
+                        .trim(from: 0, to: 0.28)
+                        .stroke(accent, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                        .rotationEffect(.degrees(-90 + 360 * Spinner.turn(at: timeline.date, every: 1.1)))
+                }
             } else {
                 if let upTo, upTo > fraction + 0.001 {
                     Circle()
@@ -237,7 +238,7 @@ extension AgentChip {
     init?(agents: [String], of total: Int) {
         guard let first = agents.first else { return nil }
         let count = agents.filter { $0 == first }.count
-        self.init(name: count == total ? first : "\(count) by \(first)")
+        self.init(name: count == total ? first : UIText.Inspector.agentChip(count, first))
     }
 }
 
@@ -251,8 +252,10 @@ struct ThinBar: View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(Kit.Fill.track)
+                // Nothing done draws nothing, as in `RoomBar`: a dot would say something was.
+                let done = min(max(fraction, 0), 1)
                 Capsule().fill(tint.opacity(0.9))
-                    .frame(width: max(g.size.width * min(max(fraction, 0), 1), height))
+                    .frame(width: done > 0 ? max(g.size.width * done, height) : 0)
                     .animation(.linear(duration: 0.15), value: fraction)
             }
         }
@@ -264,17 +267,24 @@ struct ThinBar: View {
 struct Spinner: View {
     var size: CGFloat = 11
     var tint: Color = Kit.Text.secondary
-    @State private var turned = false
 
     var body: some View {
         ZStack {
             Circle().stroke(Kit.Fill.control, lineWidth: max(size / 6, 1.5))
-            Circle()
-                .trim(from: 0, to: 0.3)
-                .stroke(tint, style: StrokeStyle(lineWidth: max(size / 6, 1.5), lineCap: .round))
-                .rotationEffect(.degrees(turned ? 360 : 0))
+            // Where it is in its turn is read off the clock, not kept: whenever it's on screen, it's turning. Started in
+            // `onAppear` and kept, it would stand still if it came back with what it kept.
+            TimelineView(.animation) { timeline in
+                Circle()
+                    .trim(from: 0, to: 0.3)
+                    .stroke(tint, style: StrokeStyle(lineWidth: max(size / 6, 1.5), lineCap: .round))
+                    .rotationEffect(.degrees(360 * Self.turn(at: timeline.date, every: 0.9)))
+            }
         }
         .frame(width: size, height: size)
-        .onAppear { withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { turned = true } }
+    }
+
+    /// How far round a turn that takes `period` seconds is at this moment, from 0 to 1.
+    static func turn(at date: Date, every period: TimeInterval) -> Double {
+        date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
     }
 }

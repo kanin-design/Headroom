@@ -251,7 +251,20 @@ struct SymbolButtonStyle: ButtonStyle {
             .background {
                 if circle != nil { Circle().fill(configuration.isPressed ? Kit.Fill.controlLit : Kit.Fill.control) }
             }
-            .contentShape(Circle())
+            // Bare, the symbol is a few points across: it's pressed over a square round it instead.
+            .contentShape(circle == nil ? AnyShape(HitArea(width: 24, height: 24)) : AnyShape(Circle()))
+    }
+}
+
+/// Where a small control is pressed: at least this big, centred on what's drawn, past its edges if need be, so a click a few
+/// points off still counts and nothing on screen moves. macOS asks for 20 by 20 points at the least.
+struct HitArea: Shape {
+    var width: CGFloat
+    var height: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let w = max(rect.width, width), h = max(rect.height, height)
+        return Path(CGRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h))
     }
 }
 

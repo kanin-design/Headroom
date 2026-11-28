@@ -41,7 +41,6 @@ struct FixtureTree: SunburstTree {
     }
     func isShared(_ node: UInt32) -> Bool { data.nodes[Int(node)].kind == .shared }
     func group(of node: UInt32) -> UInt8? { data.nodes[Int(node)].group }
-    func isStillGrowing(_ node: UInt32) -> Bool { data.nodes[Int(node)].growing }
 
     /// The parts the fixture was drawn with before parts: its band, halves, groups, ranks, kept and cut nodes.
     func parts(_ sizes: RingSizes) -> SunburstParts {

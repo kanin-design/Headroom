@@ -20,18 +20,18 @@ enum LastUse {
         let isFolder = tree.nodes[Int(node)].has(NodeFlag.directory)
         if let watched = plexWatched(path, database: home + plexDatabase, now: now) { return watched }
         if let played = steamPlayed(path, library: home + "/Library/Application Support/Steam/steamapps") {
-            return played == .distantPast ? "Not played yet" : "Played " + ago(played, now: now)
+            return played == .distantPast ? UIText.Middle.notPlayedYet : UIText.Middle.played(ago(played, now: now))
         }
-        if isFolder, hasGit(node, in: tree), let commit = lastCommit(in: full) { return "Last commit " + ago(commit, now: now) }
-        if !isFolder || path.hasSuffix(".app"), let opened = openedBySpotlight(path) { return "Opened " + ago(opened, now: now) }
+        if isFolder, hasGit(node, in: tree), let commit = lastCommit(in: full) { return UIText.Middle.lastCommit(ago(commit, now: now)) }
+        if !isFolder || path.hasSuffix(".app"), let opened = openedBySpotlight(path) { return UIText.Middle.opened(ago(opened, now: now)) }
         let newest = tree.newest[Int(node)]
         guard orChange, newest > 0, !Task.isCancelled else { return nil }
-        return "Changed " + ago(Date(timeIntervalSince1970: TimeInterval(newest)), now: now)
+        return UIText.Middle.changed(ago(Date(timeIntervalSince1970: TimeInterval(newest)), now: now))
     }
 
     // MARK: The Trash
 
-    static let trashLine = "In the Trash"
+    static let trashLine = UIText.Middle.inTheTrash
 
     /// Inside a Trash, yours or a disk's. The Trash folder itself isn't.
     static func isInTrash(_ path: String, home: String) -> Bool {
@@ -71,8 +71,8 @@ enum LastUse {
                 sqlite3_bind_text(statement, 3, form + "0", -1, transient)
                 guard sqlite3_step(statement) == SQLITE_ROW, sqlite3_column_int(statement, 0) > 0 else { continue }
                 let seen = sqlite3_column_int64(statement, 2)
-                if seen > 0 { return "Watched " + ago(Date(timeIntervalSince1970: TimeInterval(seen)), now: now) }
-                return sqlite3_column_int(statement, 1) > 0 ? "Watched" : "Not watched yet"
+                if seen > 0 { return UIText.Middle.watchedAgo(ago(Date(timeIntervalSince1970: TimeInterval(seen)), now: now)) }
+                return sqlite3_column_int(statement, 1) > 0 ? UIText.Middle.watched : UIText.Middle.notWatchedYet
             }
             return nil
         } ?? nil
@@ -200,7 +200,7 @@ enum LastUse {
 
     /// "3 days ago", "yesterday", "last month".
     static func ago(_ date: Date, now: Date) -> String {
-        guard now.timeIntervalSince(date) >= 60 else { return "just now" }
+        guard now.timeIntervalSince(date) >= 60 else { return UIText.Shared.justNow }
         return relative.localizedString(for: date, relativeTo: now)
     }
 }

@@ -61,20 +61,18 @@ struct LevelPlan {
 /// thousands of files, is made once rather than four times.
 @usableFromInline
 final class ChildLists {
-    /// A node's list: where it is in `buffer`, the chain's last folder, and the bytes of the node's (and the chain's) own
-    /// files. `descending` says the list is biggest first, so the first thing too small to draw means all the rest are.
+    /// A node's list: where it is in `buffer`, and the bytes of the node's own files. `descending` says the list is
+    /// biggest first, so the first thing too small to draw means all the rest are.
     @usableFromInline
     struct Visible {
         @usableFromInline var start: Int
         @usableFromInline var count: Int
-        @usableFromInline var tail: UInt32
         @usableFromInline var own: UInt64
         @usableFromInline var descending: Bool
 
-        @inlinable init(start: Int, count: Int, tail: UInt32, own: UInt64, descending: Bool) {
+        @inlinable init(start: Int, count: Int, own: UInt64, descending: Bool) {
             self.start = start
             self.count = count
-            self.tail = tail
             self.own = own
             self.descending = descending
         }
@@ -90,7 +88,7 @@ final class ChildLists {
         /// The level straight around the root, or a band: everything with a size, by rank (room and what can't be read
         /// last), then biggest first.
         case ranked(((UInt32) -> Int)?)
-        /// A ring: what's drawn inside a folder, with chains followed, by group first if the rings go by group.
+        /// A ring: what's drawn inside a folder, by group first if the rings go by group.
         case ring(byGroup: Bool)
     }
 
@@ -163,7 +161,7 @@ final class ChildLists {
                 if !tree.role(of: c).isSpace { buffer.append(c) }
                 c = tree.nextSibling(of: c)
             }
-            return Visible(start: start, count: buffer.count - start, tail: parent, own: 0, descending: false)
+            return Visible(start: start, count: buffer.count - start, own: 0, descending: false)
 
         case .ranked(let rank):
             _ = appendChildren(tree, of: parent)
@@ -183,44 +181,10 @@ final class ChildLists {
                 return sx != sy ? sx > sy : x.offset < y.offset
             }
             for (i, kid) in sorted.enumerated() { buffer[start + i] = kid.element }
-            return Visible(start: start, count: buffer.count - start, tail: parent, own: tree.ownSize(of: parent), descending: false)
+            return Visible(start: start, count: buffer.count - start, own: tree.ownSize(of: parent), descending: false)
 
         case .ring(let byGroup):
             var descending = appendChildren(tree, of: parent)
-            var own = tree.ownSize(of: parent)
-            var tail = parent
-            var flattened = false
-            // A folder that is nearly all one subfolder would only repeat its shape on the next ring. Those chains are
-            // drawn as one piece, so every ring shows something new.
-            if parent != 0 {
-                while !tree.isStillGrowing(tail) {
-                    var best = -1
-                    var bestSize: UInt64 = 0
-                    for i in start..<buffer.count {
-                        let size = total(buffer[i])
-                        if best < 0 || size > bestSize {
-                            best = i
-                            bestSize = size
-                        }
-                    }
-                    guard best >= 0 else { break }
-                    let top = buffer[best]
-                    guard tree.isFolder(top), tree.firstChild(of: top) != 0,
-                        Double(bestSize) >= Double(total(tail)) * RingLayout.chainShare
-                    else { break }
-                    buffer.remove(at: best)
-                    _ = appendChildren(tree, of: top)
-                    own &+= tree.ownSize(of: top)
-                    tail = top
-                    flattened = true
-                }
-            }
-            if flattened {
-                var kids = Array(buffer[start...])
-                kids.sort { total($0) > total($1) }
-                buffer.replaceSubrange(start..., with: kids)
-                descending = true
-            }
             // Kept biggest first even in another order: what's drawn is found from the front, and only that is put in the
             // order (`RingBuilder.place`). Cut by group, though, the groups come first.
             if byGroup, parent != 0 {
@@ -236,7 +200,7 @@ final class ChildLists {
                 for (i, kid) in sorted.enumerated() { buffer[start + i] = kid.element }
                 descending = false
             }
-            return Visible(start: start, count: buffer.count - start, tail: tail, own: own, descending: descending)
+            return Visible(start: start, count: buffer.count - start, own: tree.ownSize(of: parent), descending: descending)
         }
     }
 }
@@ -346,20 +310,6 @@ struct RingBuilder<Tree: SunburstTree> {
         let midArc = (r0 + r1) * 0.5 * RingLayout.typicalRadius
         let ownBytes = only == nil ? visible.own : rest
 
-        // What's drawn inside a chain is in the folder at its end, and keyed from there.
-        var kidsKey = parentKey
-        if parentNode != 0, visible.tail != parentNode, !measuring {
-            if parentPiece >= 0 { layout._pieces[Int(parentPiece)].tail = visible.tail }
-            var chain: [UInt32] = []
-            var link = visible.tail
-            while link != parentNode, link != 0 {
-                chain.append(link)
-                link = tree.parent(of: link)
-            }
-            for link in chain.reversed() { kidsKey = RingLayout.key(tree, link, in: kidsKey) }
-            if parentPiece >= 0 { for link in chain { layout.chainLinks.append((link, parentPiece)) } }
-        }
-
         let perByte = (a1 - a0) / Float(parentTotal)
         let isSplit: Bool
         if case .split = kind { isSplit = true } else { isSplit = false }
@@ -428,7 +378,7 @@ struct RingBuilder<Tree: SunburstTree> {
             let color = colorer(id)
             let role = tree.role(of: id)
             let shared = tree.isShared(id)
-            let key = RingLayout.key(tree, id, in: kidsKey)
+            let key = RingLayout.key(tree, id, in: parentKey)
             let seed = RingLayout.seed(key)
             // The node cut into stretches: one piece for each, side by side, with what's inside under them all.
             if case .ring = kind, let cuts = rings.cuts?(id), cuts.count > 1 {
@@ -441,7 +391,7 @@ struct RingBuilder<Tree: SunburstTree> {
                     let to = n == cuts.count - 1 ? angle + sweep : at + sweep * Float(stretch.size) / whole
                     layout._pieces.append(
                         Piece(
-                            node: id, tail: id, key: key ^ ((UInt64(stretch.key) &+ 1) << 48), a0: at, a1: to, r0: r0, r1: r1,
+                            node: id, key: key ^ ((UInt64(stretch.key) &+ 1) << 48), a0: at, a1: to, r0: r0, r1: r1,
                             ring: Int32(ring), parent: parentPiece, end: Int32(layout._pieces.count + 1), isSmaller: false,
                             smallerCount: 0, color: stretch.color ?? color, role: role, isShared: shared, seed: seed,
                             size: stretch.size, marked: stretch.isMarked ? 1 : 0, isStretch: true))
@@ -470,7 +420,7 @@ struct RingBuilder<Tree: SunburstTree> {
                     let at = Int32(layout._pieces.count)
                     layout._pieces.append(
                         Piece(
-                            node: id, tail: id, key: key ^ (UInt64(r + 1) << 56), a0: run.a0, a1: run.a1, r0: r0, r1: r1,
+                            node: id, key: key ^ (UInt64(r + 1) << 56), a0: run.a0, a1: run.a1, r0: r0, r1: r1,
                             ring: Int32(ring), parent: parentPiece, end: at + 1, isSmaller: false, smallerCount: 0,
                             color: rings.stretchColours == .contents ? run.color : color, role: role, isShared: shared,
                             seed: seed, size: run.bytes, marked: marked,
@@ -487,7 +437,7 @@ struct RingBuilder<Tree: SunburstTree> {
             }
             layout._pieces.append(
                 Piece(
-                    node: id, tail: id, key: key, a0: angle, a1: angle + sweep, r0: r0, r1: r1, ring: Int32(ring),
+                    node: id, key: key, a0: angle, a1: angle + sweep, r0: r0, r1: r1, ring: Int32(ring),
                     parent: parentPiece, end: index + 1, isSmaller: false, smallerCount: 0, color: color, role: role,
                     isShared: shared, seed: seed, size: bytes, marked: marker?(id) == true ? 1 : 0))
             if hasChildren {
@@ -513,7 +463,7 @@ struct RingBuilder<Tree: SunburstTree> {
                 let key = parentKey ^ 0x5555_5555_5555 ^ (only == nil ? 0 : 0x77 << 48)
                 layout._pieces.append(
                     Piece(
-                        node: parentNode, tail: parentNode, key: key, a0: angle, a1: a1, r0: r0, r1: r1, ring: Int32(ring),
+                        node: parentNode, key: key, a0: angle, a1: a1, r0: r0, r1: r1, ring: Int32(ring),
                         parent: parentPiece, end: index + 1, isSmaller: true, smallerCount: smallerCount, color: color,
                         role: .container, isShared: false, seed: RingLayout.seed(key), size: leftover,
                         marked: marker?(parentNode) == true ? 1 : 0))

@@ -30,16 +30,19 @@ struct CopiesPanel: View {
                     CopySetRow(model: model, group: set, scale: scale, titles: forms[index])
                 }
                 if sets.count > Self.most {
-                    MoreLine(text: "\((sets.count - Self.most).formatted()) more, smaller")
+                    MoreLine(text: UIText.Inspector.moreSmaller(sets.count - Self.most))
                         .padding(.horizontal, Kit.rowInset)
                         .padding(.bottom, Kit.Space.small)
                 }
                 if !once.isEmpty {
-                    Folded(model: model, id: "links", title: "Hardlinks and clones", groups: once, total: once.reduce(UInt64(0)) { $0 &+ $1.size })
-                        .padding(.top, Kit.Space.regular)
+                    Folded(
+                        model: model, id: "links", title: UIText.Inspector.Copies.hardlinksAndClones, groups: once,
+                        total: once.reduce(UInt64(0)) { $0 &+ $1.size }
+                    )
+                    .padding(.top, Kit.Space.regular)
                 }
                 if !aliases.isEmpty {
-                    Folded(model: model, id: "symlinks", title: "Symlinks", groups: aliases, total: nil)
+                    Folded(model: model, id: "symlinks", title: UIText.Inspector.Copies.symlinks, groups: aliases, total: nil)
                         .padding(.top, once.isEmpty ? Kit.Space.regular : Kit.Space.tight)
                 }
             }
@@ -47,6 +50,7 @@ struct CopiesPanel: View {
         }
         .scrollEdgeEffectStyle(.soft, for: .all)
         .scrollIndicators(.never)
+        .keepsItsPlace("copies", in: model)
     }
 
     @ViewBuilder
@@ -70,12 +74,12 @@ struct CopiesPanel: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Delete, hardlink, symlink")
+                .help(UIText.Inspector.Copies.helpButton)
                 .popover(isPresented: $model.copiesHelpShown, arrowEdge: .bottom) { CopiesHelp() }
             }
             if model.copiesReading {
                 ThinBar(fraction: Double(model.copiesGroupsDone) / Double(max(model.copiesGroupsTotal, 1)), tint: Kit.Text.secondary, height: 4)
-                Text("Comparing… \(formatBytes(model.copiesBytesRead)) read")
+                Text(UIText.Inspector.Copies.comparing(formatBytes(model.copiesBytesRead)))
                     .font(Kit.Font.detail.monospacedDigit())
                     .foregroundStyle(Kit.Text.tertiary)
             }
@@ -83,23 +87,18 @@ struct CopiesPanel: View {
     }
 
     private func sentence(_ sets: [CopyGroup]) -> String {
-        if !model.hasFullAccess { return "Needs Full Disk Access" }
-        if model.tree?.isPartial != false { return "Waiting for the scan" }
-        guard model.copies != nil else { return "Looking for duplicates…" }
+        if !model.hasFullAccess { return UIText.Shared.needsFullDiskAccess }
+        if model.tree?.isPartial != false { return UIText.Shared.waitingForScan }
+        guard model.copies != nil else { return UIText.Inspector.Copies.lookingForDuplicates }
         let back = sets.reduce(UInt64(0)) { $0 &+ $1.back }
-        if back == 0 { return model.copiesReading ? "Looking for duplicates…" : "No duplicates" }
-        return "\(formatBytes(back)) in duplicates"
+        if back == 0 { return model.copiesReading ? UIText.Inspector.Copies.lookingForDuplicates : UIText.Inspector.Copies.noDuplicates }
+        return UIText.Inspector.Copies.inDuplicates(formatBytes(back))
     }
 }
 
 /// What the three actions do, and what a clone is, a line each: behind the ? at the top of Copies.
 private struct CopiesHelp: View {
-    private let rows: [(term: String, means: String)] = [
-        ("Delete", "Moves the other copies to the Trash."),
-        ("Hardlink", "One file, several paths. Editing it anywhere changes it everywhere."),
-        ("Symlink", "The other paths point to the copy you keep. They break if it moves."),
-        ("Clone", "Separate files that share space until one of them changes."),
-    ]
+    private let rows = UIText.Inspector.Copies.helpRows
 
     var body: some View {
         VStack(alignment: .leading, spacing: Kit.rowInset) {
@@ -117,7 +116,7 @@ private struct CopiesHelp: View {
                     }
                 }
             }
-            Text("The space comes back when the Trash is emptied. Undo puts the copies back.")
+            Text(UIText.Inspector.Copies.helpFooter)
                 .font(Kit.Font.detail)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -136,7 +135,10 @@ private struct CopySetRow: View {
     let scale: UInt64
     /// Shorter ways to write its title, worked out among the list's.
     let titles: [String]
+    /// The pointer is on the set's row, head or copies.
     @State private var isHovered = false
+    /// The same, for its copies to ask as the pointer leaves one.
+    @State private var here = PointedAt()
 
     private var isOpen: Bool { model.copiesOpen.contains(group.id) }
 
@@ -149,12 +151,22 @@ private struct CopySetRow: View {
             if isOpen { inside(colour) }
         }
         .card(state.rowFill(colour, isLit: isLit || isOpen), hairline: false)
+        .onHover { inside in
+            isHovered = inside
+            here.isInside = inside
+            // Leaving puts out only this set's own light: going straight to the next set, its arrival can come first.
+            if inside { model.pointAtCopyGroup(group) } else { model.stopPointing(atCopyGroup: group) }
+        }
         .animation(.easeOut(duration: 0.14), value: isLit)
+    }
+
+    private func toggle() {
+        Motion.animate(.snappy(duration: 0.18)) { model.toggleDuplicate(group) }
     }
 
     private func head(_ state: TickState, _ colour: Color, _ isLit: Bool) -> some View {
         BoxHead(title: group.title, titles: titles) {
-            TickMark(state: state, color: colour, size: 20, isLit: isLit)
+            TickMark(state: state, color: colour, size: BoxInset.mark(large: true), isLit: isLit)
         } value: {
             BoxValue(text: formatBytes(group.back), isLarge: true)
         } line: {
@@ -170,21 +182,26 @@ private struct CopySetRow: View {
             bar(colour, state: state, isLit: isLit)
                 .padding(.top, 3)
         }
-        .padding(.horizontal, Kit.rowInset)
+        .padding(.horizontal, BoxInset.edge(large: true))
         .padding(.vertical, 7)
         .contentShape(Rectangle())
-        .onHover { inside in
-            isHovered = inside
-            model.pointAtCopyGroup(inside ? group : nil)
+        .onTapGesture { toggle() }
+        .help(UIText.Inspector.Copies.deleteDuplicatesHelp)
+        // A click on the head ticks the set: said so to VoiceOver, with what its arrow does.
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(state == .all ? .isSelected : [])
+        .accessibilityAction { toggle() }
+        .accessibilityActions {
+            Button(isOpen ? UIText.Inspector.Copies.hideCopies : UIText.Inspector.Copies.showCopies) {
+                if isOpen { model.copiesOpen.remove(group.id) } else { model.copiesOpen.insert(group.id) }
+            }
         }
-        .onTapGesture {
-            Motion.animate(.snappy(duration: 0.18)) { model.toggleDuplicate(group) }
-        }
-        .help("Delete the duplicates on the next Clean")
     }
 
     private var chevron: some View {
-        DisclosureButton(isOpen: isOpen, isLit: isHovered, help: ("Hide copies", "Show copies"), width: 20) {
+        DisclosureButton(isOpen: isOpen, isLit: isHovered, help: (UIText.Inspector.Copies.hideCopies, UIText.Inspector.Copies.showCopies), width: 20)
+        {
             if isOpen { model.copiesOpen.remove(group.id) } else { model.copiesOpen.insert(group.id) }
         }
     }
@@ -213,8 +230,11 @@ private struct CopySetRow: View {
             } ?? []
         return VStack(alignment: .leading, spacing: Kit.Space.hairline) {
             ForEach(Array(shown.enumerated()), id: \.element.node) { at, line in
-                CopyLine(model: model, group: group, node: line.node, stays: line.stays, colour: colour, place: at < places.count ? places[at] : "")
-                    .padding(.top, line.opensSet ? 6 : 0)
+                CopyLine(
+                    model: model, group: group, node: line.node, stays: line.stays, colour: colour, place: at < places.count ? places[at] : "",
+                    set: here
+                )
+                .padding(.top, line.opensSet ? 6 : 0)
             }
             // What happens to every copy not marked Keep.
             HStack(spacing: Kit.Space.medium) {
@@ -227,8 +247,8 @@ private struct CopySetRow: View {
             }
             .padding(.top, 7)
         }
-        // The copies line up under the set's name, past its tick.
-        .padding(.leading, Kit.rowInset + 20 + 10 - 8)
+        // The copies' marks line up under the set's name, past its tick, less a copy's own edge.
+        .padding(.leading, BoxInset.edge(large: true) + BoxInset.title(large: true) - Kit.Space.regular)
         .padding(.trailing, Kit.rowInset)
         .padding(.bottom, Kit.rowInset)
     }
@@ -239,25 +259,55 @@ private struct CopySetRow: View {
     }
 
     private static let help: [AppModel.CopyAction: String] = [
-        .delete: "Move the other copies to the Trash",
-        .hardlink: "Replace the other copies with hard links to the one you keep",
-        .symlink: "Replace the other copies with symlinks to the one you keep",
+        .delete: UIText.Inspector.Copies.deleteHelp,
+        .hardlink: UIText.Inspector.Copies.hardlinkHelp,
+        .symlink: UIText.Inspector.Copies.symlinkHelp,
     ]
 
     /// The extra copies, each to scale against the biggest row, as Free Up's bars show each thing in a box.
     private func bar(_ colour: Color, state: TickState, isLit: Bool) -> some View {
         let nodes = model.tree?.nodes
-        let sizes = group.extras.prefix(40).map { node in nodes.map { Double($0[Int(node)].bytes) } ?? 0 }
-        return GeometryReader { g in
-            HStack(spacing: 1.5) {
-                ForEach(Array(sizes.enumerated()), id: \.offset) { _, bytes in
-                    Capsule()
-                        .fill(colour.opacity(state == .none ? (isLit ? 0.85 : 0.6) : 1))
-                        .frame(width: max(g.size.width * bytes / Double(scale) - 1.5, 2))
-                }
+        let sizes = group.extras.map { node in nodes.map { $0[Int(node)].bytes } ?? 0 }
+        return CopiesBar(sizes: sizes, scale: scale, colour: colour.opacity(state == .none ? (isLit ? 0.85 : 0.6) : 1))
+    }
+}
+
+/// A set's extra copies as a bar, to scale against the biggest set: a piece for each copy big enough to see, with a gap
+/// between, and the ones too small to see gathered in one piece at the end, so the whole is as long as what they take. One
+/// shape, drawn as Free Up's box bars are.
+private struct CopiesBar: View {
+    let sizes: [UInt64]
+    let scale: UInt64
+    let colour: Color
+
+    private static let height: CGFloat = 5
+    private static let gap: CGFloat = 1.5
+
+    var body: some View {
+        Canvas { context, size in
+            let total = sizes.reduce(UInt64(0), &+)
+            let perByte = size.width / CGFloat(max(scale, 1))
+            // Under 0.6% of the biggest set, as a box's bar gathers its small things.
+            let least = UInt64(Double(scale) * 0.006)
+            var pieces = sizes.filter { $0 >= least }
+            let small = total &- pieces.reduce(UInt64(0), &+)
+            if small > 0 { pieces.append(small) }
+            var shape = Path()
+            var at: UInt64 = 0
+            for (i, bytes) in pieces.enumerated() {
+                let x0 = CGFloat(at) * perByte
+                at &+= bytes
+                let x1 = CGFloat(at) * perByte - (i < pieces.count - 1 ? Self.gap : 0)
+                let rect = CGRect(x: x0, y: (size.height - Self.height) / 2, width: max(x1 - x0, 1), height: Self.height)
+                shape.addRoundedRect(in: rect, cornerSize: CGSize(width: Self.height / 2, height: Self.height / 2))
             }
+            if at > 0, CGFloat(at) * perByte < 2 {
+                // Too small to see at all: a dot, so the set still has a bar.
+                shape = Path(roundedRect: CGRect(x: 0, y: 0, width: 2, height: Self.height), cornerRadius: 1)
+            }
+            context.fill(shape, with: .color(colour))
         }
-        .frame(height: 5)
+        .frame(height: Self.height)
     }
 }
 
@@ -272,6 +322,8 @@ private struct CopyLine: View {
     let colour: Color
     /// The folder it's in, or for a row of many files, the folder itself, said apart from the other lines' places.
     let place: String
+    /// Whether the pointer is still on the set's row, for when it leaves this line.
+    let set: PointedAt
     @State private var isHovered = false
 
     var body: some View {
@@ -299,10 +351,11 @@ private struct CopyLine: View {
                 .foregroundStyle(Kit.Text.tertiary)
             }
             Spacer(minLength: Kit.Space.small)
-            // The one that stays is marked; any other says it can be, under the pointer. The whole line is the choice.
-            if stays || isHovered {
-                PillLabel(text: "Keep", tint: stays ? colour : nil, prominence: .tinted)
-            }
+            // The one that stays is marked; any other says it can be, under the pointer. The whole line is the choice. Its
+            // room is kept on every line, so the line doesn't change as the pointer passes.
+            PillLabel(text: UIText.Inspector.Copies.keep, tint: stays ? colour : nil, prominence: .tinted)
+                .opacity(stays || isHovered ? 1 : 0)
+                .accessibilityHidden(!stays)
         }
         .padding(.horizontal, Kit.Space.regular)
         .padding(.vertical, 5)
@@ -310,14 +363,15 @@ private struct CopyLine: View {
         .contentShape(Rectangle())
         .onHover { inside in
             isHovered = inside
-            if inside { model.pointAtCopy(node, of: group) } else { model.pointAtCopyGroup(group) }
+            // Off this copy, the whole set lights again while the pointer's still on it, unless something else is lit by now.
+            if inside { model.pointAtCopy(node, of: group) } else { model.stopPointing(atCopy: node, of: group, stillOnSet: set.isInside) }
         }
         // The whole line is the choice, not just the words that appear on it.
         .onTapGesture { keep() }
         .help(wholePlace)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(stays ? [.isSelected] : [.isButton])
-        .accessibilityAction(named: "Keep") { keep() }
+        .accessibilityAction(named: UIText.Inspector.Copies.keep) { keep() }
     }
 
     private func keep() {
@@ -338,10 +392,10 @@ private struct CopyLine: View {
         if n.has(NodeFlag.directory) {
             let files = (group.keepers + group.extras).filter { tree.nodes[Int($0)].parent == node }
             let bytes = files.reduce(UInt64(0)) { $0 &+ tree.nodes[Int($1)].bytes }
-            return ("\(files.count) files", " · \(formatBytes(bytes))")
+            return (UIText.Inspector.Copies.folderFiles(files.count, formatBytes(bytes)), "")
         }
         let when = Date(timeIntervalSince1970: TimeInterval(n.modTime)).formatted(.dateTime.day().month(.abbreviated).year().locale(Titles.locale))
-        return (tree.name(node), " · \(when) · \(formatBytes(n.bytes))")
+        return (tree.name(node), UIText.Inspector.Copies.copyFacts(when, formatBytes(n.bytes)))
     }
 }
 
@@ -359,7 +413,10 @@ private struct FoldedRow: View {
     var body: some View {
         ListRow(
             title: group.title, titles: titles, detail: subtitle.isEmpty ? nil : subtitle, trailing: value, isLit: model.litCopyGroup.isLit(group.id),
-            markWidth: ListDot.size, onHover: { inside in model.pointAtCopyGroup(inside ? group : nil) }, onTap: open,
+            markWidth: ListDot.size,
+            onHover: { inside in
+                if inside { model.pointAtCopyGroup(group) } else { model.stopPointing(atCopyGroup: group) }
+            }, onTap: open,
             mark: { ListDot(colour: group.colour.swiftUI) })
     }
 }
@@ -395,16 +452,15 @@ private struct Folded: View {
     private func subtitle(_ g: CopyGroup) -> String {
         guard let tree = model.tree else { return "" }
         // Said apart, so two places that end the same way don't read as one.
-        let elsewhere =
-            CopiesMap.places(Array(g.others.prefix(2)), in: tree, short: true).joined(separator: ", ")
-            + (g.others.count > 2 ? " +\(g.others.count - 2)" : "")
+        let places = CopiesMap.places(Array(g.others.prefix(2)), in: tree, short: true)
+        let more = max(g.others.count - 2, 0)
         switch g.kind {
-        case .sameFile: return "Hardlink · \(elsewhere)"
-        case .sharedCopy: return "Clone · \(elsewhere)"
+        case .sameFile: return UIText.Inspector.Copies.hardlinked(places, more: more)
+        case .sharedCopy: return UIText.Inspector.Copies.cloned(places, more: more)
         case .alias, .broken:
             // Where the symlink is, and what it points to: a path, which says when it's missing or on a disk that isn't connected.
             let target = g.kind == .alias && g.home != 0 ? CopiesMap.place(g.home, in: tree) : (g.target ?? "")
-            return "\(CopiesMap.place(g.others[0], in: tree, short: true)) → \(target)"
+            return UIText.Inspector.Copies.points(CopiesMap.place(g.others[0], in: tree, short: true), to: target)
         case .duplicate: return ""
         }
     }

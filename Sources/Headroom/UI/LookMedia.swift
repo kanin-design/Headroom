@@ -30,10 +30,17 @@ enum LookMedia {
     private static func film(_ url: URL) async -> Found? {
         let asset = AVURLAsset(url: url)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
-            let loaded = try? await track.load(.naturalSize, .preferredTransform, .nominalFrameRate)
+            let loaded = try? await track.load(.formatDescriptions, .preferredTransform, .nominalFrameRate),
+            let format = loaded.0.first
         else { return nil }
-        let (size, transform, rate) = loaded
-        let shown = size.applying(transform)
+        let (_, transform, rate) = loaded
+        // Its pixels, and the shape it's shown in, which needn't be theirs: pixels needn't be square (1440 × 1080 pixels are
+        // shown 16:9), and a film shot upright is turned. Both are read from its format, which says each: the track's natural
+        // size is the shape, and was written as if it were the pixels.
+        let encoded = CMVideoFormatDescriptionGetDimensions(format)
+        let pixels = CGSize(width: CGFloat(encoded.width), height: CGFloat(encoded.height)).applying(transform)
+        let shown = CMVideoFormatDescriptionGetPresentationDimensions(format, usePixelAspectRatio: true, useCleanAperture: false)
+            .applying(transform)
         let width = abs(shown.width), height = abs(shown.height)
         guard width >= 1, height >= 1 else { return nil }
         var parts: [String] = []
@@ -41,9 +48,9 @@ enum LookMedia {
             let seconds = CMTimeGetSeconds(duration)
             if seconds.isFinite, seconds > 0 { parts.append(length(seconds)) }
         }
-        parts.append("\(Int(width.rounded())) × \(Int(height.rounded()))")
+        parts.append(UIText.Card.dimensions(Int(abs(pixels.width).rounded()), Int(abs(pixels.height).rounded())))
         if rate > 0 { parts.append(frames(rate)) }
-        return Found(aspect: width / height, text: parts.joined(separator: " · "))
+        return Found(aspect: width / height, text: parts.joined(separator: UIText.Shared.factsSeparator))
     }
 
     private static func picture(_ url: URL) -> Found? {
@@ -55,7 +62,7 @@ enum LookMedia {
         // Orientations 5 to 8 are turned a quarter, so the picture is shown the other way round.
         let turned = ((properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1) >= 5
         let (width, height) = turned ? (h, w) : (w, h)
-        return Found(aspect: width / height, text: "\(Int(width)) × \(Int(height))")
+        return Found(aspect: width / height, text: UIText.Card.dimensions(Int(width), Int(height)))
     }
 
     /// 0:42, 12:05 or 1:02:03.
@@ -68,6 +75,7 @@ enum LookMedia {
     /// 24 fps, or 29.97 fps.
     static func frames(_ rate: Float) -> String {
         let rounded = (rate * 100).rounded() / 100
-        return rounded == rounded.rounded() ? "\(Int(rounded)) fps" : String(format: "%.2f fps", rounded)
+        return rounded == rounded.rounded()
+            ? UIText.Card.framesPerSecond("\(Int(rounded))") : UIText.Card.framesPerSecond(String(format: "%.2f", rounded))
     }
 }

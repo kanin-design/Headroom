@@ -111,6 +111,32 @@ final class NamedThingTests: XCTestCase {
         XCTAssertNil(PointedAt.afterLeaving(NamedThing(11), pointed: NamedThing(11), enclosing: nil))
     }
 
+    /// What a row lit on the ring goes when the pointer leaves it, but not when the next row has lit the ring already:
+    /// moving straight from row to row, either can be told first.
+    func testLeavingARowPutsOutOnlyItsOwnLight() {
+        var light = PanelLight()
+        // The next row hears first, then the one before.
+        light.take([UInt32(20)])
+        XCTAssertFalse(light.release([UInt32(11)]), "the row before leaving late keeps the next row's light")
+        XCTAssertEqual(light.owner, AnyHashable([UInt32(20)]))
+        XCTAssertTrue(light.release([UInt32(20)]), "the next row leaving puts out its own")
+        XCTAssertNil(light.owner)
+
+        // The row before hears first, then the next.
+        light.take([UInt32(11)])
+        XCTAssertTrue(light.release([UInt32(11)]))
+        light.take([UInt32(20)])
+        XCTAssertEqual(light.owner, AnyHashable([UInt32(20)]))
+    }
+
+    /// Two rows that light the same piece, such as small files in one folder, are told apart by a key of their own.
+    func testRowsLightingTheSamePieceAreToldApart() {
+        var light = PanelLight()
+        light.take("b.txt")
+        XCTAssertFalse(light.release("a.txt"))
+        XCTAssertTrue(light.release("b.txt"))
+    }
+
     /// The names around the ring only need telling when the pointer comes onto the ring, leaves it, or reaches a piece
     /// that has a name: crossing pieces without one changes nothing for them.
     func testTheNamesAreOnlyToldWhatConcernsThem() {

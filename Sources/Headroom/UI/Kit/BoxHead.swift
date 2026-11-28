@@ -18,8 +18,9 @@ struct BoxHead<Mark: View, Value: View, Line: View, Accessory: View, Bar: View>:
     @ViewBuilder let bar: () -> Bar
 
     var body: some View {
-        HStack(alignment: .top, spacing: isLarge ? Kit.rowInset : Kit.Space.regular) {
+        HStack(alignment: .top, spacing: BoxInset.gap(large: isLarge)) {
             mark()
+                .frame(width: BoxInset.mark(large: isLarge))
                 .padding(.top, Kit.Space.hairline)
             VStack(alignment: .leading, spacing: Kit.Space.hairline) {
                 HStack(alignment: .firstTextBaseline, spacing: Kit.Space.regular) {
@@ -52,6 +53,19 @@ struct BoxHead<Mark: View, Value: View, Line: View, Accessory: View, Bar: View>:
         FittedText(forms: titles.count > 1 ? titles : [title], font: isLarge ? FittedText.headline : FittedText.title)
             .foregroundStyle(Kit.Text.primary)
     }
+}
+
+/// Where a box head's parts sit, by its size: what's written under a title, in its box or its row, is set in by these, so
+/// it lines up with the title whatever the size.
+enum BoxInset {
+    /// From a box's or a row's edge to its mark: a large one's as every card's, a small one's a step in.
+    static func edge(large: Bool) -> CGFloat { large ? Kit.rowInset : Kit.Space.regular }
+    /// The mark's slot: a large head's tick is 20 points, a small one's 16.
+    static func mark(large: Bool) -> CGFloat { large ? 20 : Kit.markSlot }
+    /// Between the mark and the title.
+    static func gap(large: Bool) -> CGFloat { large ? Kit.rowInset : Kit.Space.regular }
+    /// From the head's leading edge to its title.
+    static func title(large: Bool) -> CGFloat { mark(large: large) + gap(large: large) }
 }
 
 /// A box's size at the end of its title's line, as loud as its title: what's large is bold and white, what's small a step

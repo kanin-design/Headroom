@@ -22,7 +22,10 @@ struct FreeUpPanel: View {
                     }
                     if boxes.isEmpty { emptyState }
                     if !others.isEmpty {
-                        TuckedAway(model: model, title: "Other actions", promise: "Done outside Headroom", rows: others).padding(
+                        TuckedAway(
+                            model: model, title: UIText.Inspector.FreeUp.otherActions, promise: UIText.Inspector.FreeUp.doneOutsideHeadroom,
+                            rows: others
+                        ).padding(
                             .top, Kit.Space.regular)
                     }
                     keptLink
@@ -31,6 +34,7 @@ struct FreeUpPanel: View {
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
             .scrollIndicators(.never)
+            .keepsItsPlace("freeUp", in: model)
             .onChange(of: model.hotBox) { _, id in
                 if let id { Motion.animate(.snappy(duration: 0.2)) { proxy.scrollTo(id) } }
             }
@@ -40,17 +44,21 @@ struct FreeUpPanel: View {
     private var emptyState: some View {
         // With nothing read, there's no knowing what could go.
         EmptyNote(
-            title: !model.hasFullAccess ? "Needs Full Disk Access" : model.focus == 0 ? "No suggestions" : "No suggestions here",
-            detail: model.hasFullAccess ? "To select an item, point to it on the map and press Space." : nil)
+            title: !model.hasFullAccess
+                ? UIText.Shared.needsFullDiskAccess
+                : model.focus == 0 ? UIText.Inspector.FreeUp.noSuggestions : UIText.Inspector.FreeUp.noSuggestionsHere,
+            detail: model.hasFullAccess ? UIText.Inspector.FreeUp.pointAndPressSpace : nil)
     }
 
     @ViewBuilder
     private var keptLink: some View {
-        if !model.plan.kept.isEmpty {
-            Fold(title: "Kept", count: "\(model.plan.kept.count)") {
-                ForEach(model.plan.kept) { kept in
+        let kept = model.plan.kept
+        if !kept.isEmpty {
+            Fold(title: UIText.Inspector.FreeUp.kept, count: "\(kept.count)", isOpen: model.fold("kept")) {
+                ForEach(kept.prefix(KeptLine.most)) { kept in
                     KeptLine(title: kept.title) { model.stopKeeping(kept.id) }
                 }
+                if kept.count > KeptLine.most { KeptLine.more(kept.count - KeptLine.most) }
             }
             .padding(.top, Kit.Space.regular)
         }
@@ -72,7 +80,7 @@ private struct RecommendedButton: View {
                 HStack(spacing: 7) {
                     Image(systemName: "sparkles")
                         .font(Kit.Font.label)
-                    Text("Select recommended")
+                    Text(UIText.Inspector.FreeUp.selectRecommended)
                         .font(Kit.Font.strong)
                     Spacer(minLength: Kit.Space.small)
                     Text(formatBytes(rows.reduce(UInt64(0)) { $0 &+ $1.aTickFrees }))
@@ -82,7 +90,7 @@ private struct RecommendedButton: View {
             }
             .buttonStyle(.card(Kit.green))
             .onHover { inside in model.pointAtRecommended(inside) }
-            .help("Caches not in use, and junk")
+            .help(UIText.Inspector.FreeUp.recommendedHelp)
             .padding(.bottom, Kit.Space.medium)
         }
     }
@@ -97,8 +105,8 @@ private struct TuckedAway: View {
 
     var body: some View {
         Fold(
-            title: title, count: counted(rows.count, "item"),
-            trailing: formatBytes(rows.reduce(UInt64(0)) { $0 &+ $1.gain }), help: promise
+            title: title, count: UIText.Inspector.FreeUp.otherActionsCount(rows.count),
+            trailing: formatBytes(rows.reduce(UInt64(0)) { $0 &+ $1.gain }), help: promise, isOpen: model.fold("other")
         ) {
             let forms = ListNames.forms(rows.map(\.title))
             VStack(spacing: 0) {

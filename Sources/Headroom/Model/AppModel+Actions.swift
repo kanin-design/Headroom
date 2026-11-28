@@ -86,7 +86,7 @@ extension AppModel {
     }
 
     func realName(of node: UInt32) -> String {
-        if node == 0 { return volume?.shownName ?? "Disk" }
+        if node == 0 { return volume?.shownName ?? UIText.Shared.disk }
         guard !HiddenNames.isOn, let path = tree?.path(node) else { return displayName(node) }
         return ThingText.name(ofPath: PathMath.visible(path))
     }
@@ -106,40 +106,40 @@ extension AppModel {
             list.append(ThingAction(title: title, symbol: symbol, shortcut: shortcut, startsGroup: startsGroup, run: stillThisScan(tree, work)))
         }
 
-        add("Copy Name", "textformat", .copyName) { self.copyName(of: thing) }
+        add(UIText.Shared.copyName, "textformat", .copyName) { self.copyName(of: thing) }
         let paths = thing.nodes.compactMap(realPath(of:))
         guard !paths.isEmpty else { return list }
-        add(paths.count == 1 ? "Copy Path" : "Copy Paths", "doc.on.doc", .copyPath) { self.copyPath(of: thing) }
+        add(paths.count == 1 ? UIText.Shared.copyPath : UIText.ContextMenu.copyPaths, "doc.on.doc", .copyPath) { self.copyPath(of: thing) }
 
         guard let node = thing.single, let path = paths.first else {
-            add("Show in Finder", "folder", .revealThing, startsGroup: true) { self.reveal(thing) }
+            add(UIText.Shared.showInFinder, "folder", .revealThing, startsGroup: true) { self.reveal(thing) }
             if thing.toggle != nil { list.append(selectAction(for: thing, startsGroup: true, tree: tree)) }
             return list
         }
 
-        add("Open", "arrow.up.forward.app", .openThing, startsGroup: true) { self.open(thing) }
-        add("Show in Finder", "folder", .revealThing) { self.reveal(thing) }
-        add("Quick Look", "eye", .quickLook) { self.openLook(thing) }
+        add(UIText.Shared.open, "arrow.up.forward.app", .openThing, startsGroup: true) { self.open(thing) }
+        add(UIText.Shared.showInFinder, "folder", .revealThing) { self.reveal(thing) }
+        add(UIText.Shared.quickLook, "eye", .quickLook) { self.openLook(thing) }
         if node == 0 || tree.nodes[Int(node)].has(NodeFlag.directory) {
-            add("Open in Terminal", "terminal") { self.openInTerminal(path) }
+            add(UIText.ContextMenu.openInTerminal, "terminal") { self.openInTerminal(path) }
         }
         if node != 0 {
             let name = realName(of: node)
-            add("Find Others With This Name", "magnifyingglass") { self.findOthers(named: name) }
+            add(UIText.ContextMenu.findOthersWithThisName, "magnifyingglass") { self.findOthers(named: name) }
         }
         if node != 0, !tree.links.isEmpty {
             for place in storyForMenu(node, in: tree).placesWorthNaming(size: tree.totals[Int(node)]) {
-                add("Go to \(place.path)", "arrow.right") { self.goToPlace(place.node) }
+                add(UIText.ContextMenu.goTo(place.path), "arrow.right") { self.goToPlace(place.node) }
             }
         }
 
         let deleting = deleteActions(for: thing)
         if !deleting.isEmpty {
-            list.append(ThingAction(title: "Delete", symbol: "trash", startsGroup: true, submenu: deleting))
+            list.append(ThingAction(title: UIText.Shared.delete, symbol: "trash", startsGroup: true, submenu: deleting))
         }
         if node != 0, let raw = tree.path(node), Safety.canTrash(raw) {
             for disk in otherDisks(for: raw) {
-                add("Move to \(disk.name)", "externaldrive") { self.planMove(node: node, to: disk) }
+                add(UIText.Shared.moveTo(disk.name), "externaldrive") { self.planMove(node: node, to: disk) }
             }
         }
         return list
@@ -150,11 +150,11 @@ extension AppModel {
         guard let tree, let node = thing.single, node != 0, let raw = tree.path(node) else { return [] }
         guard Safety.canTrash(raw) else {
             let isFolder = tree.nodes[Int(node)].firstChild != 0
-            let why = isFolder ? "Protected folder: open it to choose items" : "Protected"
+            let why = isFolder ? UIText.ContextMenu.protectedFolder : UIText.ContextMenu.protected
             return [ThingAction(title: why, symbol: "lock", isNote: true)]
         }
         return [
-            ThingAction(title: "Move to Trash", symbol: "trash", run: stillThisScan(tree) { self.sendToTrash(thing) }),
+            ThingAction(title: UIText.Shared.moveToTrash, symbol: "trash", run: stillThisScan(tree) { self.sendToTrash(thing) }),
             ThingAction(title: freesText(node, in: tree), symbol: "info.circle", isNote: true),
             selectAction(for: thing, startsGroup: true, tree: tree),
         ]
@@ -164,19 +164,20 @@ extension AppModel {
         let isOn = mode == .backup ? backupPlanned() : plannedTest()
         let planned = thing.nodes.allSatisfy { isOn($0) }
         return ThingAction(
-            title: planned ? "Deselect" : "Select", symbol: planned ? "minus.circle" : "plus.circle", shortcut: .selectThing,
+            title: planned ? UIText.ContextMenu.deselect : UIText.ContextMenu.select, symbol: planned ? "minus.circle" : "plus.circle",
+            shortcut: .selectThing,
             startsGroup: startsGroup, run: stillThisScan(tree) { self.toggleSelection(of: thing) })
     }
 
     /// What you'd really get back, said before you choose.
     private func freesText(_ node: UInt32, in tree: DiskTree) -> String {
         let size = tree.totals[Int(node)]
-        guard !tree.links.isEmpty else { return "Frees \(formatBytes(size)) once the Trash is emptied" }
+        guard !tree.links.isEmpty else { return UIText.ContextMenu.freesOnceEmptied(formatBytes(size)) }
         let story = storyForMenu(node, in: tree)
         if Double(story.reclaim) < Double(size) * 0.9, let place = story.sharedPlace {
-            return "Frees \(formatBytes(story.reclaim)): hardlinked or cloned with \(place)"
+            return UIText.ContextMenu.freesSharedWith(formatBytes(story.reclaim), place)
         }
-        return "Frees \(formatBytes(story.reclaim)) once the Trash is emptied"
+        return UIText.ContextMenu.freesOnceEmptied(formatBytes(story.reclaim))
     }
 
     /// What a menu says about a thing's hard links and clones takes a pass over every link on the disk, and one menu asks
@@ -244,24 +245,24 @@ extension AppModel {
     func copyName(of thing: NamedThing) {
         let name = thing.single.map(realName(of:)) ?? thing.title ?? ""
         guard !name.isEmpty else { return }
-        copy(name, saying: "Copied: \(name)")
+        copy(name, saying: UIText.Messages.copied(name))
     }
 
     func copyPath(of thing: NamedThing) {
         let paths = thing.nodes.compactMap(realPath(of:)).map { HiddenNames.isOn ? DiskTree.friendly($0) : $0 }
         guard let first = paths.first else {
-            showTip("\(thing.title ?? thing.single.map(displayName) ?? "This") has no path.")
+            showTip(UIText.Messages.hasNoPath(thing.title ?? thing.single.map(displayName)))
             return
         }
-        copy(paths.joined(separator: "\n"), saying: paths.count == 1 ? "Copied: \(first)" : "Copied \(paths.count) paths")
+        copy(paths.joined(separator: "\n"), saying: paths.count == 1 ? UIText.Messages.copied(first) : UIText.Messages.copiedPaths(paths.count))
     }
 
     func copyList() {
         guard let list = listText() else {
-            showTip("Nothing to copy.")
+            showTip(UIText.Messages.nothingToCopy)
             return
         }
-        copy(list.text, saying: "Copied \(list.count) \(list.count == 1 ? "line" : "lines")")
+        copy(list.text, saying: UIText.Messages.copiedLines(list.count))
     }
 
     /// What the side panel is listing, as text.
@@ -271,24 +272,26 @@ extension AppModel {
         var title: String
         var rows: [(name: String, size: String)] = []
         if isSearching {
-            title = "\"\(searchText)\": \(searchResults.count.formatted()) found" + (searchFolderName.map { " in " + $0 } ?? "")
+            title = UIText.Menu.CopyList.searchTitle(searchText, found: searchResults.count.formatted(), in: searchFolderName)
             rows = searchResults.prefix(most).map { (tree.friendlyPath($0), formatBytes(tree.totals[Int($0)])) }
         } else {
             // What the panel shows: the mode's, or in Copies with Free Up, the duplicates.
             switch mode == .backup ? Lens.backup : (view == .copies ? Lens.copies : Lens.freeUp) {
             case .map, .changes, .freeUp:
-                title = "Free Up"
+                title = UIText.Shared.freeUp
                 rows = boxes.flatMap(\.rows).prefix(most).map { ($0.title, formatBytes($0.gain)) }
             case .backup:
-                title = "Backup" + (backup.destination.map { " to " + $0.title } ?? "")
+                title = UIText.Menu.CopyList.backupTitle(to: backup.destination?.title)
                 rows =
                     backup.items.prefix(most).map { (DiskTree.friendly($0.path), formatBytes($0.bytes)) }
-                    + movedNotes.prefix(most).map { ("Moved: " + DiskTree.friendly($0.originalPath) + " → " + $0.driveName, formatBytes($0.size)) }
+                    + movedNotes.prefix(most).map {
+                        (UIText.Menu.CopyList.movedLine(DiskTree.friendly($0.originalPath), $0.driveName), formatBytes($0.size))
+                    }
             case .copies:
-                title = focus == 0 ? "Copies" : "Copies in " + displayName(RingLayout.chainTail(tree: tree, focus))
+                title = focus == 0 ? UIText.Shared.copies : UIText.Menu.CopyList.copiesIn(displayName(focus))
                 // Every copy and name of each, where it is, so the list says everything the panel does.
                 rows = copyGroupsHere.prefix(most).flatMap { g -> [(name: String, size: String)] in
-                    let value = g.kind == .duplicate ? formatBytes(g.back) + " back" : g.kind.title.lowercased()
+                    let value = g.kind == .duplicate ? UIText.Menu.CopyList.back(formatBytes(g.back)) : g.kind.title.lowercased()
                     let places = g.nodes.map { "  " + tree.friendlyPath($0) }
                     return [(g.title, value)] + places.map { ($0, "") }
                 }
@@ -304,7 +307,7 @@ extension AppModel {
         guard let tree else { return }
         let n = tree.nodes[Int(node)]
         if n.has(NodeFlag.directory) && n.firstChild != 0 {
-            zoom(into: RingLayout.chainTail(tree: tree, node))
+            zoom(into: node)
         } else {
             if goingToItsFolder { zoom(into: n.parent) }
             selected = node
@@ -362,7 +365,7 @@ extension AppModel {
 
     func copyPath(of file: SmallFile) {
         guard let path = path(of: file).map({ HiddenNames.isOn ? DiskTree.friendly($0) : $0 }) else { return }
-        copy(path, saying: "Copied: \(path)")
+        copy(path, saying: UIText.Messages.copied(path))
     }
 
     private func openInTerminal(_ path: String) {
@@ -380,23 +383,29 @@ extension AppModel {
     static let remembersWindow = ScriptRunner.path == nil || CommandLine.arguments.contains("--remember-window")
     private static let inspectorShownKey = "inspectorShown", inspectorWidthKey = "inspectorWidth", viewKey = "view", modeKey = "mode"
 
-    /// How wide the inspector opens: as you last left it, or wide enough for Free Up.
-    static var savedInspectorWidth: CGFloat {
+    /// How wide the inspector opens: as you last left it, or wide enough for Free Up. Read once, at launch: it's where the
+    /// inspector starts, not where it is, and the window's body asks for it each time it's made.
+    static let savedInspectorWidth: CGFloat = {
         let saved = remembersWindow ? UserDefaults.standard.double(forKey: inspectorWidthKey) : 0
         return saved >= 340 && saved <= 520 ? saved : SidePanel.idealWidth
+    }()
+
+    /// The view, the mode and the inspector as you left them. They're read before the window is made, so it opens that way
+    /// and nothing in its toolbar changes while the window is being put in place: switched then, with the window's size and
+    /// place coming back, the toolbar lost the room between its two switches.
+    static var savedView: Lens { savedLenses.first { !$0.isAction } ?? .map }
+    static var savedMode: Lens { savedLenses.reversed().first { $0.isAction } ?? .freeUp }
+    static var savedPanelOpen: Bool { remembersWindow ? UserDefaults.standard.object(forKey: inspectorShownKey) as? Bool ?? true : true }
+
+    /// The saved view, then the saved mode. An older Headroom kept a mode under the view's key, and the mode's own key wins.
+    private static var savedLenses: [Lens] {
+        guard remembersWindow else { return [] }
+        return [viewKey, modeKey].compactMap { UserDefaults.standard.string(forKey: $0).flatMap(Lens.init(rawValue:)) }
     }
 
-    /// The view and the inspector as you left them. Both are read first, because going to the view saves the window as it
-    /// is at that moment.
+    /// What the mode you left sets up beyond itself, once the app has started: Backup reads the drives.
     func restoreWindow() {
-        guard Self.remembersWindow else { return }
-        let defaults = UserDefaults.standard
-        let saved = defaults.string(forKey: Self.viewKey).flatMap(Lens.init(rawValue:))
-        let savedMode = defaults.string(forKey: Self.modeKey).flatMap(Lens.init(rawValue:))
-        let shown = defaults.object(forKey: Self.inspectorShownKey) as? Bool
-        if let saved { setLens(saved) }
-        if let savedMode { setMode(savedMode) }
-        if let shown { panelOpen = shown }
+        if mode == .backup { refreshDrives() }
     }
 
     func rememberWindow() {
@@ -422,8 +431,21 @@ extension AppModel {
     /// The inspector slides in or out the same way whatever asks: its button, the menu, a search or a click on a file.
     func showPanel(_ open: Bool) {
         guard open != panelOpen else { return }
+        if open { makeRoomForPanel() }
         // With Reduce Motion it's just there, or gone.
         if Motion.isReduced { panelOpen = open } else { Motion.animate(.smooth(duration: 0.25)) { panelOpen = open } }
+    }
+
+    /// Opening the inspector in a window too narrow for it and the map widens the window first, as Apple's apps do, to the
+    /// right, or to the left where the screen ends. Not in full screen, where the window is as wide as it can be.
+    private func makeRoomForPanel() {
+        guard let window = mapView?.window, !window.styleMask.contains(.fullScreen) else { return }
+        let content = window.contentRect(forFrameRect: window.frame)
+        let needed = RootView.windowMinWidth(panelOpen: true)
+        guard content.width < needed else { return }
+        var frame = window.frameRect(forContentRect: NSRect(x: content.minX, y: content.minY, width: needed, height: content.height))
+        if let screen = window.screen?.visibleFrame, frame.maxX > screen.maxX { frame.origin.x = max(screen.minX, screen.maxX - frame.width) }
+        window.setFrame(frame, display: true)
     }
 
     private func findOthers(named name: String) {
@@ -435,8 +457,7 @@ extension AppModel {
 
     /// The other side of a hard link or a clone. Back comes back here.
     private func goToPlace(_ node: UInt32) {
-        guard let tree else { return }
-        zoom(into: RingLayout.chainTail(tree: tree, node))
+        zoom(into: node)
     }
 
     // MARK: Selecting
@@ -450,7 +471,7 @@ extension AppModel {
     /// What Send to Trash in the File menu means right now, where the pointer can't be on anything else.
     var trashTitle: String {
         let node = selected ?? focus
-        return node == 0 ? "Move to Trash" : "Move “\(realName(of: node))” to Trash"
+        return node == 0 ? UIText.Shared.moveToTrash : UIText.Menu.moveToTrashNamed(realName(of: node))
     }
 
     // MARK: Back and forward
@@ -567,7 +588,7 @@ extension AppModel {
         let before = isPlanned(node)
         Motion.animate(.snappy(duration: 0.2)) { togglePiece(node) }
         guard isPlanned(node) != before else { return }
-        showTip(before ? "Deselected: \(displayName(node))" : "Selected: \(displayName(node))")
+        showTip(before ? UIText.Messages.deselected(displayName(node)) : UIText.Messages.selected(displayName(node)))
     }
 
     /// Space: selects what's under the pointer, or deselects it, for the mode you're in. With the card open and the pointer
@@ -576,7 +597,7 @@ extension AppModel {
         let pieces = engine.layout.pieces
         let hovered = hover.flatMap { $0.pieceIndex < pieces.count && !pieces[$0.pieceIndex].isSmaller ? NamedThing($0.node) : nil }
         guard let thing = pointedThing ?? hovered ?? look.map({ NamedThing($0.node) }) else {
-            showTip("Point to an item first")
+            showTip(UIText.Messages.pointToAnItemFirst)
             return
         }
         toggleSelection(of: thing)

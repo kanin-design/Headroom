@@ -32,6 +32,9 @@ enum Kit {
         static let number = name.monospacedDigit()
         /// A big number that stands on its own: the card's size.
         static let figure = SwiftUI.Font.system(size: Size.figure, weight: .semibold, design: .rounded).monospacedDigit()
+        /// The play mark on a film in the card, as big as the 64-point glass button it's drawn on. A symbol, not text, so
+        /// none of the type's sizes.
+        static let playMark = SwiftUI.Font.system(size: 26, weight: .semibold)
 
         /// The sizes the roles are made of, for text measured with AppKit (`FittedText`).
         enum Size {

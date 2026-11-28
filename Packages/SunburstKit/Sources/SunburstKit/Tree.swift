@@ -14,7 +14,7 @@ public protocol SunburstTree {
     func size(of node: UInt32) -> UInt64
     /// What the node holds itself, outside its children: a folder's own files. Drawn with what's too small to draw alone.
     func ownSize(of node: UInt32) -> UInt64
-    /// A folder that's nearly all one subfolder is drawn as one piece with it. Only folders chain.
+    /// Whether the node is a folder: drawn as a container, unless `role(of:)` says otherwise.
     func isFolder(_ node: UInt32) -> Bool
     /// A number from its name that stays the same from one tree to the next, so a piece can glide from its old place to
     /// its new one when the tree changes.
@@ -29,8 +29,6 @@ public protocol SunburstTree {
     /// Which group the node is in, for rings drawn by group (`SunburstParts.Rings.Order.byGroup`), such as a place:
     /// on both disks, only on this one. Nil for none.
     func group(of node: UInt32) -> UInt8?
-    /// Still being read: what looks like nearly all of it may turn out to be a small part, so it doesn't chain yet.
-    func isStillGrowing(_ node: UInt32) -> Bool
     /// Whether the tree has a node with this number, so a number from outside, such as an agent's, can be checked before the
     /// tree is asked anything about it. By default it's looked for from the root down; a tree that numbers its nodes in a
     /// row can answer at once.
@@ -75,7 +73,6 @@ extension SunburstTree {
     public func role(of node: UInt32) -> SunburstRole { isFolder(node) ? .container : .item }
     public func isShared(_ node: UInt32) -> Bool { false }
     public func group(of node: UInt32) -> UInt8? { nil }
-    public func isStillGrowing(_ node: UInt32) -> Bool { false }
 
     public func isInside(_ node: UInt32, _ folder: UInt32) -> Bool {
         var at = node

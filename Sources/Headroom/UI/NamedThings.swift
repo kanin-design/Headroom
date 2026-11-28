@@ -78,13 +78,13 @@ private struct Named: ViewModifier {
     @State private var here = PointedAt()
 
     func body(content: Content) -> some View {
-        here.thing = thing
-        return
-            content
+        content
             .environment(\.enclosingThing, here)
             .contextMenu { ThingMenu(model: model, thing: thing) }
             .highPriorityGesture(TapGesture().modifiers(.command).onEnded { model.copyName(of: thing) })
             .onHover { inside in
+                // What's inside asks for this as the pointer leaves it, which is after the pointer came here.
+                here.thing = thing
                 here.isInside = inside
                 if inside {
                     model.pointedThing = thing
@@ -92,6 +92,8 @@ private struct Named: ViewModifier {
                     model.pointedThing = PointedAt.afterLeaving(thing, pointed: model.pointedThing, enclosing: enclosing)
                 }
             }
+            // And if what it is changes while the pointer's on it.
+            .onChange(of: thing.nodes) { here.thing = thing }
     }
 }
 

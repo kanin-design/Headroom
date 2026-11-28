@@ -3,15 +3,32 @@ import SwiftUI
 
 struct RootView: View {
     @State private var model = AppModel.shared
+    /// How much of the map's top the toolbar covers: the window's top inset, none with the toolbar hidden.
+    @State private var toolbarHeight: CGFloat = 0
     @Environment(\.openWindow) private var openWindow
+
+    /// The narrowest the map gets beside the inspector: the toolbar over it holds back and forward, the two switches in
+    /// its middle, Sort By and Scan Again; the row along its bottom, in Backup, two drive selectors and the path between.
+    static let mapMinWidth: CGFloat = 800
+    /// The narrowest the inspector gets.
+    static let inspectorMinWidth: CGFloat = 340
+    /// The narrowest the window gets: with the inspector closed, the map and, at the toolbar's end, the inspector's button
+    /// and search; with it open, the narrowest map beside the narrowest inspector, or the screen's width on a screen less
+    /// wide than that.
+    static func windowMinWidth(panelOpen: Bool) -> CGFloat {
+        panelOpen ? min(mapMinWidth + inspectorMinWidth, NSScreen.main?.visibleFrame.width ?? .infinity) : 860
+    }
 
     var body: some View {
         GeometryReader { geometry in
             // The inspector has a column of its own, so all of this is the map's.
-            let ring = RingGeometry.make(size: geometry.size)
+            let ring = RingGeometry.make(size: geometry.size, toolbar: toolbarHeight)
             ZStack(alignment: .topLeading) {
                 MapView(model: model)
                     .frame(width: geometry.size.width, height: geometry.size.height)
+                    // The ring has the keyboard from the start and shows that by what's lit, not with a ring of its own around
+                    // the whole map. Everything else shows its focus as usual, as with Full Keyboard Access.
+                    .focusEffectDisabled()
                 RingPlace(center: ring.center, radius: ring.radius, size: geometry.size, engine: model.engine, view: { model.mapView })
 
                 LabelsLayer(model: model, ring: ring)
@@ -30,9 +47,13 @@ struct RootView: View {
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
             .onChange(of: ring, initial: true) { _, new in model.setRing(new) }
         }
-        // The map goes on under the toolbar, which has no background of its own over it.
+        // The map goes on under the toolbar, which has no background of its own over it. Under the toolbar means below
+        // the window's top inset, which the map itself ignores, so it's read out here.
         .ignoresSafeArea(.container, edges: .top)
+        .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { _, top in toolbarHeight = top }
         .background(Palette.window)
+        // The inspector can't be dragged wider than leaves the map this much.
+        .frame(minWidth: Self.mapMinWidth)
         // The window is named for where you are, in the Window menu and Mission Control, but the name isn't shown: the
         // disk selector and the path bar say it.
         .navigationTitle(title)
@@ -44,34 +65,37 @@ struct RootView: View {
         .inspector(isPresented: Binding(get: { model.panelOpen }, set: { model.showPanel($0) })) {
             SidePanel(model: model)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { _, width in model.noteInspectorWidth(width) }
-                // Last, or SwiftUI doesn't see it and the inspector is its own default 270 points wide, neither more nor less.
-                .inspectorColumnWidth(min: 340, ideal: AppModel.savedInspectorWidth, max: 520)
+                // From 340 to 520 points wide, opening as wide as you left it. On the inspector's content, or SwiftUI doesn't
+                // see it and the inspector is its own default 270 points wide.
+                .inspectorColumnWidth(min: Self.inspectorMinWidth, ideal: AppModel.savedInspectorWidth, max: 520)
                 .toolbar {
                     // Just before the search field, whether the inspector is open or not, as in Apple's apps.
                     ToolbarItem(placement: .primaryAction) {
                         Button {
                             model.showPanel(!model.panelOpen)
                         } label: {
-                            Label(model.panelOpen ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing")
+                            Label(model.panelOpen ? UIText.Toolbar.hideInspector : UIText.Toolbar.showInspector, systemImage: "sidebar.trailing")
                         }
-                        .help(model.panelOpen ? "Hide Inspector" : "Show Inspector")
+                        .help(model.panelOpen ? UIText.Toolbar.hideInspector : UIText.Toolbar.showInspector)
                     }
                 }
         }
+        // The window's narrowest, the outermost width it's given, or macOS doesn't see it. With the inspector open neither
+        // the map nor the inspector is squeezed: opening it in a narrower window widens the window (`showPanel`).
+        .frame(minWidth: Self.windowMinWidth(panelOpen: model.panelOpen))
         // With Reduce Motion, nothing springs past where it's going, and everything is quick.
         .transaction { transaction in
             if transaction.animation != nil, Motion.isReduced { transaction.animation = .easeInOut(duration: 0.2) }
         }
         .preferredColorScheme(.dark)
-        .focusEffectDisabled()
         .alert(
-            "\(model.busyToSend?.title ?? "This") is in use",
+            UIText.Messages.inUse(model.busyToSend?.title),
             isPresented: Binding(get: { model.busyToSend != nil }, set: { if !$0 { model.busyToSend = nil } }), presenting: model.busyToSend
         ) { busy in
-            Button("Move to Trash Anyway", role: .destructive) { model.sendAnyway(busy) }
-            Button("Cancel", role: .cancel) {}
+            Button(UIText.Messages.moveToTrashAnyway, role: .destructive) { model.sendAnyway(busy) }
+            Button(UIText.Messages.inUseCancel, role: .cancel) {}
         } message: { busy in
-            Text(busy.why + " Undo works until the Trash is emptied.")
+            Text(UIText.Messages.inUseMessage(busy.why))
         }
         .onAppear { model.start() }
         // A new version found at launch brings its window forward, and so does a launch without Full Disk Access.
@@ -90,7 +114,7 @@ struct RootView: View {
 
     /// Where you are, as a Finder window says it: the folder you're in, the path bar's last step, or the disk itself.
     private var title: String {
-        model.pathSteps.last?.name ?? model.volume?.shownName ?? "Headroom"
+        model.pathSteps.last?.name ?? model.volume?.shownName ?? UIText.Shared.appName
     }
 }
 
@@ -104,7 +128,7 @@ private struct SearchField: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .searchable(text: $model.searchText, isPresented: $model.searchActive, placement: .toolbar, prompt: "Search")
+            .searchable(text: $model.searchText, isPresented: $model.searchActive, placement: .toolbar, prompt: UIText.Toolbar.search)
             .onChange(of: model.searchText) { _, text in
                 model.runSearch(typed: true)
                 // What's found is listed in the inspector.
@@ -124,44 +148,46 @@ private struct SearchField: ViewModifier {
 /// other end and squeezes the inspector, and a small app built the same way stops at launch.
 private struct MainToolbar: ToolbarContent {
     let model: AppModel
+    /// The room between the two switches, in points.
+    static let switchGap: CGFloat = 16
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             Button {
                 model.goBack()
             } label: {
-                Label("Back", systemImage: "chevron.left")
+                Label(UIText.Shared.back, systemImage: "chevron.left")
             }
             .disabled(!model.canGoBack)
-            .help("Back")
+            .help(UIText.Shared.back)
             Button {
                 model.goForward()
             } label: {
-                Label("Forward", systemImage: "chevron.right")
+                Label(UIText.Shared.forward, systemImage: "chevron.right")
             }
             .disabled(!model.canGoForward)
-            .help("Forward")
+            .help(UIText.Shared.forward)
         }
-        // Two pickers with room between: the view, and the mode. One fixed spacer is the system's gap between groups, about 10
-        // points, and the two capsules nearly touch; two make it about 18, and they read as two.
+        // Two pickers with room between: the view, and the mode. They're one item, so the room between them is the app's own:
+        // the toolbar spaces separate items as it sees fit, and a window that opened at its saved size packed them 6 points
+        // tighter, so they nearly touched. The toolbar draws no glass round the pair; each has its own, as round an item.
         ToolbarItem(placement: .principal) {
-            LensPicker(model: model, lenses: Lens.views, name: "View")
+            HStack(spacing: Self.switchGap) {
+                LensPicker(model: model, lenses: Lens.views, name: UIText.Toolbar.viewSwitch)
+                LensPicker(model: model, lenses: Lens.actions, name: UIText.Toolbar.modeSwitch)
+            }
         }
-        ToolbarSpacer(.fixed, placement: .principal)
-        ToolbarSpacer(.fixed, placement: .principal)
-        ToolbarItem(placement: .principal) {
-            LensPicker(model: model, lenses: Lens.actions, name: "Mode")
-        }
+        .sharedBackgroundVisibility(.hidden)
         // How a folder's contents are ordered, as the Finder's toolbar offers it, beside Scan Again.
         ToolbarItemGroup(placement: .primaryAction) {
             SortMenu(model: model)
             Button {
                 model.scan(hurry: true)
             } label: {
-                Label("Scan Again", systemImage: "arrow.clockwise")
+                Label(UIText.Shared.scanAgain, systemImage: "arrow.clockwise")
             }
             .disabled(model.scanIsHurrying)
-            .help("Rescan everything at full speed")
+            .help(UIText.Toolbar.scanAgainHelp)
         }
     }
 }
@@ -172,14 +198,14 @@ struct SortMenu: View {
 
     var body: some View {
         Menu {
-            Picker("Sort By", selection: Binding(get: { model.sortBy }, set: { model.sortBy = $0 })) {
+            Picker(UIText.Shared.sortBy, selection: Binding(get: { model.sortBy }, set: { model.sortBy = $0 })) {
                 ForEach(SortBy.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.inline)
         } label: {
-            Label("Sort By", systemImage: "arrow.up.arrow.down")
+            Label(UIText.Shared.sortBy, systemImage: "arrow.up.arrow.down")
         }
-        .help("Sort by name or size")
+        .help(UIText.Toolbar.sortByHelp)
     }
 }
 
@@ -189,15 +215,17 @@ private struct LensPicker: View {
     let model: AppModel
     let lenses: [Lens]
     let name: String
+    private static let backedUp = UIText.Shared.backedUp
 
     var body: some View {
         let isMode = lenses.first?.isAction == true
-        // In Backup, Copies is Backed Up: what's on the drive and what isn't.
+        // In Backup, Copies is Backed Up: what's on the drive and what isn't. The View switch stays the same size in both
+        // modes, so switching mode never moves the Mode switch beside it.
         let backedUp = { (lens: Lens) in lens == .copies && model.mode == .backup }
         Segmented(
             name: name, options: lenses, selection: isMode ? model.mode : model.view,
-            title: { backedUp($0) ? "Backed Up" : $0.title }, help: { backedUp($0) ? "Backed up or not" : $0.help },
-            size: nil,
+            title: { backedUp($0) ? Self.backedUp : $0.title }, help: { backedUp($0) ? UIText.Toolbar.backedUpHelp : $0.help },
+            size: nil, allTitles: isMode ? [] : lenses.map(\.title) + [Self.backedUp], glass: true,
             select: { lens in Motion.animate(Motion.switching) { isMode ? model.setMode(lens) : model.setView(lens) } })
     }
 }
@@ -209,6 +237,15 @@ private struct BottomArea: View {
     let ring: RingGeometry
 
     var body: some View {
+        // The glass down here (the drive selectors, a message, a tip, the Full Disk Access card, who's connected) is drawn
+        // together, as Apple asks for glass on several views: what slides in over the drive row doesn't lay glass on glass.
+        // Spacing 0: pieces of glass join only where they meet, so at rest each is its own shape, as before.
+        GlassEffectContainer(spacing: 0) {
+            content
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 10) {
             AgentsConnected()
             if let message = model.message {
@@ -223,7 +260,7 @@ private struct BottomArea: View {
                         .lineLimit(2)
                         .truncationMode(.middle)
                     if model.tipOffersUndo {
-                        Button("Undo") { model.undoCommand() }
+                        Button(UIText.Shared.undo) { model.undoCommand() }
                             .buttonStyle(.textLink(Kit.green, font: Kit.Font.strong))
                             .pointerStyle(.link)
                     }
@@ -279,20 +316,20 @@ private struct AccessCard: View {
             Image(systemName: "lock.fill")
                 .font(Kit.Font.headline)
                 .foregroundStyle(Kit.Text.secondary)
-            Text("Needs Full Disk Access")
+            Text(UIText.Shared.needsFullDiskAccess)
                 .font(Kit.Font.headline)
                 .foregroundStyle(Kit.Text.primary)
-            Button("Allow…") { openWindow(id: "access") }
+            Button(UIText.Messages.allowAccess) { openWindow(id: "access") }
                 .buttonStyle(.glassProminent)
                 .controlSize(.small)
-                .help("Show how to allow access")
+                .help(UIText.Messages.allowAccessHelp)
             Button {
                 model.accessCardDismissed = true
             } label: {
                 Image(systemName: "xmark")
             }
             .buttonStyle(.symbol)
-            .help("Not now")
+            .help(UIText.Messages.accessNotNowHelp)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)

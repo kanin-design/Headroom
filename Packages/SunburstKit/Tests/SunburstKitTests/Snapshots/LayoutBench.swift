@@ -78,11 +78,6 @@ final class LayoutBench: XCTestCase {
         _ = time("photos library, 6 tapered") {
             pieces = RingLayout.build(tree: tree, focus: lib, parts: six, colorer: FixtureTree.colour).pieces.count
         }
-        _ = time("chain tails, every node") {
-            var sum: UInt64 = 0
-            for n in stride(from: UInt32(0), to: UInt32(Self.big.nodes.count), by: 97) { sum &+= UInt64(RingLayout.chainTail(tree: tree, n)) }
-            if sum == 42 { print("") }
-        }
         // What a chart does on top of making the picture: names, and lighting what goes with what's pointed at.
         let chart = SunburstChart(tree: tree, name: { Self.big.nodes[Int($0)].name }, parts: six, engine: SunburstEngine(reducesMotion: { true }))
         chart.place(center: CGPoint(x: 600, y: 450), radius: 400, size: CGSize(width: 1400, height: 900))

@@ -23,19 +23,29 @@ struct NextStepBar: View {
         .animation(.snappy(duration: 0.22), value: model.plan.count)
     }
 
-    private func bar<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: Kit.Space.regular, content: content)
-            .modifier(BarChrome())
+    /// The big button, and the row under it. The row keeps its room when it's empty, so the bar is as tall whatever it
+    /// holds and the list above it never moves.
+    private func bar<Main: View, Second: View>(@ViewBuilder _ main: () -> Main, @ViewBuilder second: () -> Second) -> some View {
+        VStack(alignment: .leading, spacing: Kit.Space.regular) {
+            main()
+            BarSecondRow(content: second)
+        }
+        .modifier(BarChrome())
+    }
+
+    private func bar<Main: View>(@ViewBuilder _ main: () -> Main) -> some View {
+        bar(main) { EmptyView() }
     }
 
     /// Nothing ticked yet, so nothing to do. What you just unticked can come back from here.
     private var nothing: some View {
         bar {
-            Button("Nothing selected") {}
+            Button(UIText.Shared.nothingSelected) {}
                 .disabled(true)
                 .buttonStyle(GoButton())
+        } second: {
             if !model.clearedItems.isEmpty {
-                Button("Restore selection") { Motion.animate(.snappy(duration: 0.2)) { model.restoreCleared() } }
+                Button(UIText.BottomBar.restoreSelection) { Motion.animate(.snappy(duration: 0.2)) { model.restoreCleared() } }
                     .buttonStyle(.textLink)
                     .frame(maxWidth: .infinity)
             }
@@ -50,14 +60,14 @@ struct NextStepBar: View {
         let onlyTrash = model.plan.items.allSatisfy(\.isEmptyTrash)
         let label =
             partial
-            ? "Waiting for the scan"
+            ? UIText.Shared.waitingForScan
             : ready.isEmpty
-                ? "Needs attention"
+                ? UIText.Shared.needsAttention
                 : onlyTrash
-                    ? "Empty Trash: \(formatBytes(cleanBytes(ready)))"
+                    ? UIText.BottomBar.emptyTrash(formatBytes(cleanBytes(ready)))
                     : ready.count == count
-                        ? "Clean \(formatBytes(model.planNumbers.total))"
-                        : "Clean \(ready.count) of \(count): \(formatBytes(cleanBytes(ready)))"
+                        ? UIText.BottomBar.clean(formatBytes(model.planNumbers.total))
+                        : UIText.BottomBar.clean(ready.count, of: count, formatBytes(cleanBytes(ready)))
         return bar {
             Button {
                 model.cleanNow()
@@ -67,11 +77,12 @@ struct NextStepBar: View {
             }
             .disabled(partial || ready.isEmpty || model.isCleaning)
             .buttonStyle(GoButton())
-            .help(onlyTrash ? "" : "Moves everything to the Trash. Undo puts it back.")
+            .help(onlyTrash ? "" : UIText.BottomBar.cleanHelp)
             .animation(.snappy(duration: 0.25), value: model.planNumbers.total)
+        } second: {
             HStack(spacing: Kit.Space.medium) {
                 Spacer(minLength: 0)
-                Button("Deselect all") { Motion.animate(.snappy(duration: 0.2)) { model.clearPlan() } }
+                Button(UIText.Shared.deselectAll) { Motion.animate(.snappy(duration: 0.2)) { model.clearPlan() } }
                     .buttonStyle(.textLink)
             }
         }
@@ -84,7 +95,7 @@ struct NextStepBar: View {
     /// While it cleans: Stop, as Backup has while it moves.
     private var cleaning: some View {
         bar {
-            Button("Stop") { model.stopCleaning() }
+            Button(UIText.Shared.stop) { model.stopCleaning() }
                 .buttonStyle(SoftButton())
                 .frame(maxWidth: .infinity)
         }
@@ -101,33 +112,54 @@ struct NextStepBar: View {
                     Button {
                         model.emptyNow()
                     } label: {
-                        Text(after.includesOldTrash ? "Empty Trash" : "Delete permanently")
+                        Text(after.includesOldTrash ? UIText.BottomBar.emptyTrash : UIText.BottomBar.deletePermanently)
                     }
                     .buttonStyle(GoButton())
-                    Button(after.things.isEmpty ? "Cancel" : "Undo") { model.undoClean() }
+                    Button(after.things.isEmpty ? UIText.BottomBar.cancel : UIText.Shared.undo) { model.undoClean() }
                         .buttonStyle(SoftButton())
                         .fixedSize()
                 }
+            } second: {
                 HStack(spacing: Kit.Space.medium) {
                     if !model.plan.isEmpty {
-                        Text("\(model.plan.count) still selected")
+                        Text(UIText.BottomBar.stillSelected(model.plan.count))
                             .font(Kit.Font.detail)
                             .foregroundStyle(Kit.Text.tertiary)
                     }
                     Spacer(minLength: 0)
-                    Button("Not now") { Motion.animate(.snappy(duration: 0.2)) { model.leaveInTrash() } }
+                    Button(UIText.BottomBar.notNow) { Motion.animate(.snappy(duration: 0.2)) { model.leaveInTrash() } }
                         .buttonStyle(.textLink)
-                        .help("Leave it in the Trash")
+                        .help(UIText.BottomBar.leaveInTrashHelp)
                 }
             }
         case .emptying:
             bar {
-                Button(after.includesOldTrash ? "Empty Trash" : "Delete permanently") {}
+                Button(after.includesOldTrash ? UIText.BottomBar.emptyTrash : UIText.BottomBar.deletePermanently) {}
                     .buttonStyle(GoButton())
                     .disabled(true)
             }
         case .done:
             if !model.plan.isEmpty { planned } else { nothing }
         }
+    }
+}
+
+/// The row under the bar's big button: a text link and what goes with it, or, when there's nothing to say, its room. The bar
+/// is then as tall in every state, so the list above it doesn't move as the row comes and goes.
+struct BarSecondRow<Content: View>: View {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            // As tall as a text link, whether one is there or not.
+            Button(UIText.Shared.deselectAll) {}
+                .buttonStyle(.textLink)
+                .hidden()
+                .accessibilityHidden(true)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

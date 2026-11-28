@@ -123,8 +123,7 @@ extension AppModel {
             copyGroupsHere = []
             return
         }
-        let root = focus == 0 ? 0 : RingLayout.chainTail(tree: tree, focus)
-        copyGroupsHere = copies.groups(under: root, in: tree)
+        copyGroupsHere = copies.groups(under: focus, in: tree)
     }
 
     /// The sets worked out again from what the last search found, with nothing read: after something went to the Trash or came
@@ -151,8 +150,7 @@ extension AppModel {
     /// How many of a set's copies are outside the folder in view, where the ring can't show them.
     func copiesOutside(_ group: CopyGroup) -> Int {
         guard let tree, focus != 0 else { return 0 }
-        let root = RingLayout.chainTail(tree: tree, focus)
-        return group.nodes.filter { $0 != 0 && !tree.isInside($0, root) }.count
+        return group.nodes.filter { $0 != 0 && !tree.isInside($0, focus) }.count
     }
 
     /// The set of copies a piece on the ring holds, in Copies while freeing up: its row in the inspector lights with it.
@@ -177,6 +175,20 @@ extension AppModel {
         hotCopyGroup = group.id
         pointedCopyGroup = group.id
         chart.relabel(after: 0.05)
+    }
+
+    /// The pointer left a set's row: unless another set, or one copy, is pointed at by now. Going straight from one row to
+    /// the next, the next one's arrival can come first.
+    func stopPointing(atCopyGroup group: CopyGroup) {
+        guard pointedCopyGroup == group.id, pointedCopy == 0 else { return }
+        pointAtCopyGroup(nil)
+    }
+
+    /// The pointer left one copy in an open set: the whole set lights again while the pointer is still on the set's row, and
+    /// nothing does once it's off it, unless another copy or another set is pointed at by now.
+    func stopPointing(atCopy node: UInt32, of group: CopyGroup, stillOnSet: Bool) {
+        guard pointedCopy == node, pointedCopyGroup == group.id else { return }
+        pointAtCopyGroup(stillOnSet ? group : nil)
     }
 
     /// Points at one copy in an open set: it stands out, and the other copies of the same file light with it, so you can see
@@ -251,7 +263,7 @@ extension AppModel {
             guard Safety.canTrash(e.path), let keeper = group.keeper(of: e.node) else { continue }
             plan.add(
                 PlanItem(
-                    id: PlanItem.id(pickedByHand: e.path), title: tree.name(e.node), note: "Duplicate of \(tree.friendlyPath(keeper))",
+                    id: PlanItem.id(pickedByHand: e.path), title: tree.name(e.node), note: UIText.Shared.duplicateOf(tree.friendlyPath(keeper)),
                     tierRaw: Tier.yourCall.rawValue,
                     paths: [e.path], byHand: true, lastKnownBytes: tree.totals[Int(e.node)], diskID: Cleaner.diskID(of: e.path)))
         }

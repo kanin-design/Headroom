@@ -19,11 +19,11 @@ struct CopyGroup: Identifiable {
 
         var title: String {
             switch self {
-            case .duplicate: "Duplicates"
-            case .sameFile: "Hardlinks"
-            case .sharedCopy: "Clones"
-            case .alias: "Symlinks"
-            case .broken: "Broken symlinks"
+            case .duplicate: UIText.Inspector.Copies.duplicates
+            case .sameFile: UIText.Inspector.Copies.hardlinks
+            case .sharedCopy: UIText.Inspector.Copies.clones
+            case .alias: UIText.Inspector.Copies.symlinks
+            case .broken: UIText.Inspector.Copies.brokenSymlinks
             }
         }
 
@@ -176,10 +176,12 @@ struct CopiesMap {
                 var homes: [UInt32: Int] = [:]
                 for k in keepers { homes[nodes[Int(k)].parent, default: 0] += 1 }
                 let byCount = homes.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map(\.key)
-                let into = key.count == 1 ? tree.name(key[0]) : "\(key.count) folders"
                 map.groups.append(
                     CopyGroup(
-                        id: "dups:\((keepers + extras).min() ?? 0)", kind: .duplicate, title: "\(sets.count) duplicates in \(into)",
+                        id: "dups:\((keepers + extras).min() ?? 0)", kind: .duplicate,
+                        title: key.count == 1
+                            ? UIText.Inspector.Copies.duplicatesIn(sets.count, tree.name(key[0]))
+                            : UIText.Inspector.Copies.duplicatesInFolders(sets.count, key.count),
                         size: size, back: back, home: byCount[0], others: key, isFiles: true, keepers: keepers, extras: extras,
                         extrasPer: ordered.map(\.extras.count), homes: byCount))
             } else {
@@ -229,7 +231,7 @@ struct CopiesMap {
                 }
                 map.groups.append(
                     CopyGroup(
-                        id: "links:\(all[0].key)", kind: kind, title: "\(all.count) files in \(tree.name(places[1]))",
+                        id: "links:\(all[0].key)", kind: kind, title: UIText.Inspector.Copies.filesIn(all.count, tree.name(places[1])),
                         size: all.reduce(UInt64(0)) { $0 &+ $1.bytes }, home: places[1], others: folders, isFiles: true,
                         keepers: all.map(\.home), extras: all.flatMap(\.others)))
             } else {
@@ -247,8 +249,8 @@ struct CopiesMap {
             let place: String
             switch alias.state {
             case .otherDisk: place = DiskTree.friendly(alias.target)
-            case .diskMissing: place = DiskTree.friendly(alias.target) + " (not connected)"
-            case .broken: place = DiskTree.friendly(alias.target) + " (missing)"
+            case .diskMissing: place = UIText.Inspector.Copies.targetNotConnected(DiskTree.friendly(alias.target))
+            case .broken: place = UIText.Inspector.Copies.targetMissing(DiskTree.friendly(alias.target))
             case .here: place = alias.node.map(tree.friendlyPath) ?? DiskTree.friendly(alias.target)
             }
             let title =
@@ -470,12 +472,12 @@ struct CopiesMap {
         guard e > 0 || h > 0 else { return nil }
         let isFile = !tree.nodes[Int(node)].has(NodeFlag.directory)
         if isFile {
-            if let keeper = keeperOf[node] { return "Duplicate of \(tree.friendlyPath(keeper))" }
-            if let count = duplicatesOf[node] { return "Keep · \(count) \(count == 1 ? "duplicate" : "duplicates")" }
-            return "Hardlinked or cloned"
+            if let keeper = keeperOf[node] { return UIText.Shared.duplicateOf(tree.friendlyPath(keeper)) }
+            if let count = duplicatesOf[node] { return UIText.Middle.keepDuplicates(count) }
+            return UIText.Middle.hardlinkedOrCloned
         }
-        if e > 0 { return "\(formatBytes(e)) in duplicates" }
-        return "\(formatBytes(h)) hardlinked or cloned"
+        if e > 0 { return UIText.Middle.sizeInDuplicates(formatBytes(e)) }
+        return UIText.Middle.sizeHardlinkedOrCloned(formatBytes(h))
     }
 
     /// The groups that touch what's in view.
@@ -547,19 +549,18 @@ struct CopiesMap {
     static func summary(of group: CopyGroup, in tree: DiskTree) -> String {
         if group.files > 1 {
             let homes = group.homes.isEmpty ? [group.home] : group.homes
-            return "Originals in " + places(Array(homes.prefix(2)), in: tree, short: true).joined(separator: ", ")
-                + (homes.count > 2 ? " +\(homes.count - 2)" : "")
+            return UIText.Inspector.Copies.originalsIn(places(Array(homes.prefix(2)), in: tree, short: true), more: max(homes.count - 2, 0))
         }
         let n = tree.nodes
         let folder = n[Int(group.home)].parent
         let count = group.extras.count + 1
         if group.extras.allSatisfy({ n[Int($0)].parent == folder }) {
-            return "\(count) copies in \(place(folder, in: tree, short: true))"
+            return UIText.Inspector.Copies.copiesIn(count, place(folder, in: tree, short: true))
         }
         var others: [UInt32] = []
         for e in group.extras where !others.contains(n[Int(e)].parent) && n[Int(e)].parent != folder { others.append(n[Int(e)].parent) }
         let said = places([folder] + others, in: tree, short: true)
-        return "\(count) copies · \(said[0]), \(said[1])" + (others.count > 1 ? " +\(others.count - 1)" : "")
+        return UIText.Inspector.Copies.copiesAt(count, said[0], said[1], more: max(others.count - 1, 0))
     }
 }
 

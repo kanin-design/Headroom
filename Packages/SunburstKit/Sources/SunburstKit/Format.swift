@@ -6,7 +6,7 @@ public enum SunburstFormat {
     /// "3.20 GB".
     public static func bytes(_ bytes: UInt64) -> String {
         let (value, unit) = splitBytes(bytes)
-        return "\(value) \(unit)"
+        return SunburstText.Sizes.size(value, unit)
     }
 
     /// "3.20" and "GB", for showing the unit apart.
@@ -28,5 +28,5 @@ public enum SunburstFormat {
         return (text, units[index])
     }
 
-    private static let units = ["B", "KB", "MB", "GB", "TB", "PB"]
+    private static let units = SunburstText.Sizes.units
 }

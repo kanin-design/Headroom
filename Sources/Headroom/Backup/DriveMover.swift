@@ -25,17 +25,17 @@ enum DriveMover {
 
         var text: String {
             switch self {
-            case .notThere: "Not found."
-            case .notAFile: "Only files can be moved."
-            case .differentFileThere(let path): "A different file is already at \(DiskTree.friendly(path))."
-            case .alreadyThere(let path): "Something is already at \(DiskTree.friendly(path))."
-            case .driveMissing(let name): "\(name) isn't connected."
-            case .tooBig(let name): "\(name) can't hold files over 4 GB."
-            case .noRoom(let needed, let free): "Needs \(formatBytes(needed)). The drive has \(formatBytes(free)) free."
-            case .mismatch: "The copy didn't match, so it was removed."
-            case .changedWhileCopying: "Changed while copying."
-            case .stopped: "Stopped."
-            case .notAllowed: "Protected."
+            case .notThere: UIText.Inspector.Backup.notFound
+            case .notAFile: UIText.Inspector.Backup.onlyFilesCanBeMoved
+            case .differentFileThere(let path): UIText.Inspector.Backup.differentFileAt(DiskTree.friendly(path))
+            case .alreadyThere(let path): UIText.Inspector.Backup.somethingAt(DiskTree.friendly(path))
+            case .driveMissing(let name): UIText.Inspector.Backup.driveNotConnected(name)
+            case .tooBig(let name): UIText.Inspector.Backup.cantHold(name)
+            case .noRoom(let needed, let free): UIText.Inspector.Backup.needsRoom(formatBytes(needed), free: formatBytes(free))
+            case .mismatch: UIText.Inspector.Backup.theCopyDidntMatch
+            case .changedWhileCopying: UIText.Inspector.Backup.changedWhileCopying
+            case .stopped: UIText.Inspector.Backup.stoppedWhileMoving
+            case .notAllowed: UIText.Inspector.Backup.protected
             case .io(let why): why
             }
         }
@@ -178,7 +178,7 @@ enum DriveMover {
                 if wrote < 0 {
                     if errno == EINTR { continue }
                     // A drive that went away, or filled up.
-                    throw Failure.io(errno == ENOSPC ? "The drive is full." : String(cString: strerror(errno)))
+                    throw Failure.io(errno == ENOSPC ? UIText.Inspector.Backup.theDriveIsFull : String(cString: strerror(errno)))
                 }
                 written += wrote
             }
@@ -219,7 +219,7 @@ enum DriveMover {
         let part = folder + "/." + (path as NSString).lastPathComponent + ".hrpart"
         unlink(part)
         guard FileManager.default.createFile(atPath: part, contents: Data(text.utf8)) else {
-            throw Failure.io("Couldn't write \(DiskTree.friendly(path)).")
+            throw Failure.io(UIText.Inspector.Backup.couldntWrite(DiskTree.friendly(path)))
         }
         do { try name(part, as: path) } catch {
             unlink(part)
@@ -262,10 +262,10 @@ enum DriveMover {
 
         var text: String {
             switch self {
-            case .fine: "Verified"
-            case .missing: "Missing from the drive"
-            case .changed: "Changed on the drive"
-            case .driveMissing: "Drive not connected"
+            case .fine: UIText.Inspector.Backup.verified
+            case .missing: UIText.Inspector.Backup.missingFromTheDrive
+            case .changed: UIText.Inspector.Backup.changedOnTheDrive
+            case .driveMissing: UIText.Inspector.Backup.driveUnplugged
             }
         }
     }

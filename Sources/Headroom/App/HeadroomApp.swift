@@ -81,10 +81,10 @@ private struct SortCommand: View {
     let model = AppModel.shared
 
     var body: some View {
-        Menu("Sort By") {
-            Toggle("Name", isOn: Binding(get: { model.sortBy == .name }, set: { _ in model.sortBy = .name }))
+        Menu(UIText.Shared.sortBy) {
+            Toggle(UIText.Shared.sortByName, isOn: Binding(get: { model.sortBy == .name }, set: { _ in model.sortBy = .name }))
                 .keyboardShortcut("1", modifiers: [.control, .option, .command])
-            Toggle("Size", isOn: Binding(get: { model.sortBy == .size }, set: { _ in model.sortBy = .size }))
+            Toggle(UIText.Shared.sortBySize, isOn: Binding(get: { model.sortBy == .size }, set: { _ in model.sortBy = .size }))
                 .keyboardShortcut("7", modifiers: [.control, .option, .command])
         }
     }
@@ -94,7 +94,7 @@ private struct RingsCommand: View {
     let model = AppModel.shared
 
     var body: some View {
-        Menu("Rings") {
+        Menu(UIText.Menu.rings) {
             ForEach(1...RingSizes.most, id: \.self) { count in
                 Toggle("\(count)", isOn: Binding(get: { model.ringsDrawn == count }, set: { _ in model.ringSizes.depth = count }))
                     .disabled(count > model.ringReach)
@@ -108,9 +108,9 @@ private struct RingsCommand: View {
 
     private static func title(_ style: RingStyle) -> String {
         switch style {
-        case .standard: "Standard Widths"
-        case .tapered: "Tapered Widths"
-        case .adaptive: "Adaptive Widths"
+        case .standard: UIText.Menu.standardWidths
+        case .tapered: UIText.Menu.taperedWidths
+        case .adaptive: UIText.Menu.adaptiveWidths
         }
     }
 }
@@ -120,7 +120,7 @@ private struct PaletteCommand: View {
     let model = AppModel.shared
 
     var body: some View {
-        Menu("Palette") {
+        Menu(UIText.Menu.palette) {
             ForEach(SunburstPalette.all) { palette in
                 Toggle(palette.name, isOn: Binding(get: { model.palette == palette }, set: { _ in model.palette = palette }))
             }
@@ -133,7 +133,7 @@ private struct GlowCommand: View {
     let model = AppModel.shared
 
     var body: some View {
-        Toggle("Glow", isOn: Binding(get: { model.showsGlow }, set: { model.showsGlow = $0 }))
+        Toggle(UIText.Menu.glow, isOn: Binding(get: { model.showsGlow }, set: { model.showsGlow = $0 }))
     }
 }
 
@@ -142,8 +142,8 @@ private struct SmallFilesCommand: View {
     let model = AppModel.shared
 
     var body: some View {
-        Toggle("Search Small Files", isOn: Binding(get: { model.searchesSmallFiles }, set: { model.setSearchesSmallFiles($0) }))
-            .help("Also find files under 1 MiB, which aren't on the map")
+        Toggle(UIText.Menu.searchSmallFiles, isOn: Binding(get: { model.searchesSmallFiles }, set: { model.setSearchesSmallFiles($0) }))
+            .help(UIText.Menu.searchSmallFilesHelp)
     }
 }
 
@@ -152,18 +152,28 @@ private struct EnclosingFolderCommand: View {
     let model = AppModel.shared
 
     var body: some View {
-        Button("Enclosing Folder") { model.goToEnclosingFolder() }
+        Button(UIText.Menu.enclosingFolder) { model.goToEnclosingFolder() }
             .keyboardShortcut(.upArrow, modifiers: .command)
             .disabled(model.focus == 0 && model.selected == nil)
     }
 }
 
 /// Files moved to a drive, drawn where they were from the notes they left. They're shown in Backup.
+/// View › Compact Folders: a folder that is nearly all one subfolder drawn as one piece with it, or every folder on its
+/// own.
+private struct CompactFoldersCommand: View {
+    let model = AppModel.shared
+
+    var body: some View {
+        Toggle(UIText.Menu.compactFolders, isOn: Binding(get: { model.compactFolders }, set: { model.compactFolders = $0 }))
+    }
+}
+
 private struct ShowMovedFilesCommand: View {
     let model = AppModel.shared
 
     var body: some View {
-        Toggle("Show Moved Files", isOn: Binding(get: { model.showGhosts }, set: { model.setShowGhosts($0) }))
+        Toggle(UIText.Menu.showMovedFiles, isOn: Binding(get: { model.showGhosts }, set: { model.setShowGhosts($0) }))
             .keyboardShortcut("m", modifiers: [.command, .shift])
             .disabled(model.movedNotes.isEmpty && !model.showGhosts)
     }
@@ -202,9 +212,10 @@ struct HeadroomApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        Window("Headroom", id: "main") {
+        Window(UIText.Shared.appName, id: "main") {
+            // The narrowest is RootView's, which depends on the inspector.
             RootView()
-                .frame(minWidth: 860, minHeight: 620)
+                .frame(minHeight: 620)
                 // A scripted check stays behind whatever you're doing, and its clicks have to count anyway.
                 .allowsWindowActivationEvents(ScriptRunner.path != nil ? true : nil)
         }
@@ -216,71 +227,72 @@ struct HeadroomApp: App {
         .restorationBehavior(AppModel.remembersWindow ? .automatic : .disabled)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                OpenWindowCommand(title: "About Headroom", id: "about")
-                OpenWindowCommand(title: "Check for Updates…", id: "update") { Updater.shared.checkNow() }
-                OpenWindowCommand(title: "Agents…", id: "agents")
+                OpenWindowCommand(title: UIText.Shared.aboutHeadroom, id: "about")
+                OpenWindowCommand(title: UIText.Shared.checkForUpdates, id: "update") { Updater.shared.checkNow() }
+                OpenWindowCommand(title: UIText.Menu.agents, id: "agents")
             }
             CommandGroup(replacing: .newItem) {
-                Button("Scan Again") { AppModel.shared.scan(hurry: true) }
+                Button(UIText.Shared.scanAgain) { AppModel.shared.scan(hurry: true) }
                     .keyboardShortcut("r", modifiers: .command)
                 Divider()
-                Button("Open") { AppModel.shared.open(AppModel.shared.actionTarget) }
+                Button(UIText.Shared.open) { AppModel.shared.open(AppModel.shared.actionTarget) }
                     .keyboardShortcut(.openThing)
-                Button("Show in Finder") { AppModel.shared.reveal(AppModel.shared.actionTarget) }
+                Button(UIText.Shared.showInFinder) { AppModel.shared.reveal(AppModel.shared.actionTarget) }
                     .keyboardShortcut(.revealThing)
-                Button("Quick Look") { AppModel.shared.toggleLook() }
+                Button(UIText.Shared.quickLook) { AppModel.shared.toggleLook() }
                     .keyboardShortcut(.quickLook)
                 Divider()
-                Menu("Delete") {
+                Menu(UIText.Shared.delete) {
                     SendToTrashCommand()
                     Divider()
-                    Button("Select or Deselect in Free Up") { AppModel.shared.selectCommand() }
+                    Button(UIText.Menu.selectOrDeselect) { AppModel.shared.selectCommand() }
                         .keyboardShortcut(.selectThing)
                 }
             }
             CommandGroup(replacing: .undoRedo) {
-                Button("Undo") { AppModel.shared.undoCommand() }
+                Button(UIText.Shared.undo) { AppModel.shared.undoCommand() }
                     .keyboardShortcut("z")
-                Button("Redo") { NSApp.sendAction(Selector(("redo:")), to: nil, from: nil) }
+                Button(UIText.Menu.redo) { NSApp.sendAction(Selector(("redo:")), to: nil, from: nil) }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
             }
             // These are the usual ones, with the name and the path where a file manager has them. ⌘C still copies selected text.
             CommandGroup(replacing: .pasteboard) {
-                Button("Cut") { NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil) }
+                Button(UIText.Menu.cut) { NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil) }
                     .keyboardShortcut("x")
-                Button("Copy Name") { AppModel.shared.copyCommand() }
+                Button(UIText.Shared.copyName) { AppModel.shared.copyCommand() }
                     .keyboardShortcut(.copyName)
-                Button("Copy Path") { AppModel.shared.copyPath(of: AppModel.shared.actionTarget) }
+                Button(UIText.Shared.copyPath) { AppModel.shared.copyPath(of: AppModel.shared.actionTarget) }
                     .keyboardShortcut(.copyPath)
-                Button("Copy List") { AppModel.shared.copyList() }
+                Button(UIText.Menu.copyList) { AppModel.shared.copyList() }
                     .keyboardShortcut(.copyList)
-                Button("Paste") { NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil) }
+                Button(UIText.Menu.paste) { NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil) }
                     .keyboardShortcut("v")
-                Button("Select All") { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) }
+                Button(UIText.Menu.selectAll) { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) }
                     .keyboardShortcut("a")
             }
             CommandGroup(after: .toolbar) {
-                Button("Map") { AppModel.shared.setLens(.map) }
+                Button(UIText.Shared.map) { AppModel.shared.setLens(.map) }
                     .keyboardShortcut("1", modifiers: .command)
-                Button("Changes") { AppModel.shared.setLens(.changes) }
+                Button(UIText.Shared.changes) { AppModel.shared.setLens(.changes) }
                     .keyboardShortcut("2", modifiers: .command)
-                Button(AppModel.shared.mode == .backup ? "Backed Up" : "Copies") { AppModel.shared.setLens(.copies) }
+                Button(AppModel.shared.mode == .backup ? UIText.Shared.backedUp : UIText.Shared.copies) { AppModel.shared.setLens(.copies) }
                     .keyboardShortcut("3", modifiers: .command)
                 Divider()
-                Button("Free Up") { AppModel.shared.setLens(.freeUp) }
+                Button(UIText.Shared.freeUp) { AppModel.shared.setLens(.freeUp) }
                     .keyboardShortcut("4", modifiers: .command)
-                Button("Backup") { AppModel.shared.setLens(.backup) }
+                Button(UIText.Shared.backup) { AppModel.shared.setLens(.backup) }
                     .keyboardShortcut("5", modifiers: .command)
                 ShowMovedFilesCommand()
                 Divider()
-                Button("Back") { AppModel.shared.goBack() }
+                Button(UIText.Shared.back) { AppModel.shared.goBack() }
                     .keyboardShortcut("[", modifiers: .command)
-                Button("Forward") { AppModel.shared.goForward() }
+                Button(UIText.Shared.forward) { AppModel.shared.goForward() }
                     .keyboardShortcut("]", modifiers: .command)
                 EnclosingFolderCommand()
-                Button("Back to the Whole Disk") { AppModel.shared.go(to: 0) }
+                Button(UIText.Menu.backToWholeDisk) { AppModel.shared.go(to: 0) }
                     .keyboardShortcut(.upArrow, modifiers: [.command, .shift])
                 SortCommand()
+                CompactFoldersCommand()
                 RingsCommand()
                 PaletteCommand()
                 GlowCommand()
@@ -288,7 +300,7 @@ struct HeadroomApp: App {
             }
             // Help is the README, where everything is explained. There's no sidebar to toggle.
             CommandGroup(replacing: .help) {
-                Button("Headroom Help") { NSWorkspace.shared.open(Updater.readme) }
+                Button(UIText.Menu.headroomHelp) { NSWorkspace.shared.open(Updater.readme) }
                     .keyboardShortcut("?", modifiers: .command)
             }
             CommandGroup(replacing: .sidebar) {}
@@ -297,7 +309,7 @@ struct HeadroomApp: App {
             // Show or Hide Toolbar, as in any Mac app.
             ToolbarCommands()
             CommandGroup(after: .textEditing) {
-                Button("Find") {
+                Button(UIText.Menu.find) {
                     AppModel.shared.searchActive = true
                     AppModel.shared.showPanel(true)
                 }
@@ -306,7 +318,7 @@ struct HeadroomApp: App {
             }
         }
 
-        Window("About Headroom", id: "about") {
+        Window(UIText.Shared.aboutHeadroom, id: "about") {
             AboutView()
                 .windowMinimizeBehavior(.disabled)
                 .windowResizeBehavior(.disabled)
@@ -314,14 +326,14 @@ struct HeadroomApp: App {
         }
         .smallWindow()
 
-        Window("Agents", id: "agents") {
+        Window(UIText.Windows.agents, id: "agents") {
             AgentsView()
                 .windowMinimizeBehavior(.disabled)
                 .windowFullScreenBehavior(.disabled)
         }
         .smallWindow()
 
-        Window("Full Disk Access", id: "access") {
+        Window(UIText.Windows.fullDiskAccess, id: "access") {
             AccessGuideView()
                 .windowMinimizeBehavior(.disabled)
                 .windowResizeBehavior(.disabled)
@@ -329,7 +341,7 @@ struct HeadroomApp: App {
         }
         .smallWindow()
 
-        Window("Update Headroom", id: "update") {
+        Window(UIText.Windows.update, id: "update") {
             UpdateView()
                 .windowMinimizeBehavior(.disabled)
                 .windowResizeBehavior(.disabled)

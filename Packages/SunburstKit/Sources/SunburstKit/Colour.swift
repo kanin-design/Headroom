@@ -40,14 +40,7 @@ public struct Lab: Sendable {
     }
 
     /// The same colour for SwiftUI, so that panels and the ring match exactly.
-    public var swiftUI: Color {
-        func encode(_ v: Float) -> Double {
-            let x = min(max(v, 0), 1)
-            return Double(x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1 / 2.4) - 0.055)
-        }
-        let c = linearP3
-        return Color(.displayP3, red: encode(c.x), green: encode(c.y), blue: encode(c.z))
-    }
+    public var swiftUI: Color { Color(linearP3: linearP3) }
 
     /// The colour `t` of the way from `x` to `y`.
     public static func mix(_ x: Lab, _ y: Lab, _ t: Float) -> Lab {
@@ -56,6 +49,18 @@ public struct Lab: Sendable {
 
     /// Slate: what anything without a colour of its own is drawn in.
     static let slate = Lab(lch: 0.38, 0.014, 255)
+}
+
+extension Color {
+    /// A colour given in linear Display P3, as the ring's are, for SwiftUI: encoded as the ring's are drawn, so a panel's
+    /// dot and the ring match exactly.
+    public init(linearP3 c: SIMD3<Float>) {
+        func encode(_ v: Float) -> Double {
+            let x = min(max(v, 0), 1)
+            return Double(x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1 / 2.4) - 0.055)
+        }
+        self.init(.displayP3, red: encode(c.x), green: encode(c.y), blue: encode(c.z))
+    }
 }
 
 extension Lab {
@@ -348,14 +353,14 @@ public struct SunburstPalette: Sendable, Hashable, Identifiable {
     }
 
     /// Each branch its own hue from the whole wheel, a golden angle from the one before: the default.
-    public static let spectrum = SunburstPalette(id: "spectrum", name: "Spectrum", kind: .dynamic(from: 0, through: 360))
+    public static let spectrum = SunburstPalette(id: "spectrum", name: SunburstText.Palettes.spectrum, kind: .dynamic(from: 0, through: 360))
     /// Teal through blue and violet to magenta.
-    public static let cool = SunburstPalette(id: "cool", name: "Cool", kind: .dynamic(from: 165, through: 330))
+    public static let cool = SunburstPalette(id: "cool", name: SunburstText.Palettes.cool, kind: .dynamic(from: 165, through: 330))
     /// Rose through red and orange to amber.
-    public static let warm = SunburstPalette(id: "warm", name: "Warm", kind: .dynamic(from: 345, through: 455))
+    public static let warm = SunburstPalette(id: "warm", name: SunburstText.Palettes.warm, kind: .dynamic(from: 345, through: 455))
     /// Okabe and Ito's colours, told apart with any colour vision.
     public static let colourBlindSafe = fixed(
-        id: "okabe-ito", name: "Colour-Blind Safe",
+        id: "okabe-ito", name: SunburstText.Palettes.colourBlindSafe,
         [
             Lab(lch: 0.753, 0.158, 76.8),  // orange
             Lab(lch: 0.735, 0.117, 236.2),  // sky blue
@@ -367,14 +372,14 @@ public struct SunburstPalette: Sendable, Hashable, Identifiable {
         ])
     /// Soft, light colours.
     public static let pastel = fixed(
-        id: "pastel", name: "Pastel",
+        id: "pastel", name: SunburstText.Palettes.pastel,
         [
             Lab(lch: 0.80, 0.085, 20), Lab(lch: 0.82, 0.075, 200), Lab(lch: 0.86, 0.080, 95), Lab(lch: 0.78, 0.085, 300),
             Lab(lch: 0.84, 0.075, 150), Lab(lch: 0.82, 0.080, 60), Lab(lch: 0.78, 0.080, 250),
         ])
     /// One blue, told apart by lightness.
     public static let mono = fixed(
-        id: "mono", name: "Mono",
+        id: "mono", name: SunburstText.Palettes.mono,
         [
             Lab(lch: 0.64, 0.12, 258), Lab(lch: 0.78, 0.09, 252), Lab(lch: 0.54, 0.13, 262), Lab(lch: 0.71, 0.11, 255),
             Lab(lch: 0.85, 0.07, 248), Lab(lch: 0.58, 0.12, 260),

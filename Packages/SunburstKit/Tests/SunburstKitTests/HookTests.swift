@@ -191,6 +191,29 @@ struct HookTests {
         #expect(chart.hovered == nil)
     }
 
+    @Test("A name at the side that goes from under the pointer puts its piece's light out; one placed again keeps it")
+    func nameGoes() throws {
+        struct AtSide: SunburstNamer {
+            let node: UInt32?
+            func inside(_ piece: Piece) -> (title: String, value: String)? { nil }
+            func sides(_ layout: RingLayout, order: [Int], named: inout LabelPlacer.Placed) -> [LabelPlacer.Pick] {
+                guard let node, let at = layout.piece(of: node) else { return [] }
+                return [LabelPlacer.Pick(index: at, title: "Music", value: "150 MB", score: 1)]
+            }
+        }
+        let (chart, tree) = chart()
+        let music = tree.node("Music")
+        chart.namer = AtSide(node: music)
+        let name = try #require(chart.labels.first { $0.isAtSide })
+        chart.pointerOnLabel(piece: name.pieceIndex)
+        #expect(chart.hovered == music)
+        chart.namer = AtSide(node: music)
+        #expect(chart.hovered == music, "the same name, placed again: the pointer is still on it")
+        chart.namer = AtSide(node: nil)
+        #expect(chart.labels.isEmpty)
+        #expect(chart.hovered == nil, "its view never says the pointer left")
+    }
+
     @Test("Something over the ring takes the pointer: what the ring lit goes, what the app lit stays")
     func covered() throws {
         let (chart, tree) = chart()

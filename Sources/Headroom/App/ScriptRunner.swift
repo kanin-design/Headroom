@@ -100,7 +100,12 @@ import SwiftUI
 ///                              away from wherever your real pointer is resting
 ///     jiggle 6                 for this many seconds, the window's right edge moves 3 points out and back every 8 ms, as
 ///                              in a live resize, a zoom or a window manager, while the steps after it go on
-///     collide 860 620          switch the view as the switcher does, and give the window this size in the same instant
+///     collide 860 620 [mode]   switch the view (or with mode, the mode) as the switcher does, and give the window this
+///                              size in the same instant
+///     toolbar label            the toolbar's items, its two switches and the room between them, the search field, and
+///                              where the ring is under the toolbar. `toolbar tree` adds the views each switch sits in;
+///                              `toolbar hide` and `toolbar show` hide or show the toolbar first; `toolbar pick Changes`
+///                              chooses that segment as a click does
 ///     timescale 0.1            slow every animation down
 ///     mouse x y                move the real pointer path, in window points
 ///     click x y
@@ -110,6 +115,10 @@ import SwiftUI
 ///     cardpress x y [clicks]   a click on the card's window, at points from its top left
 ///     carddrag x y dx dy       a press on the card's window that drags the pointer this far
 ///     cardframe x y w h        as if the card's window had been dragged and sized there
+///     carddrawn file.png       the card's window as the app draws it, with no screen: glass comes out flat
+///     cardhit x y              what a click on the card would land on; on a film's picture only, it clicks there and says
+///                              whether the film plays
+///     closemain, reopenmain    close the main window while another is open, and open it again
 ///     keydown 49 [cmd opt ...] a key as the app gets it, by key code. 49 is space, and keydown 123 cmd is ⌘←
 ///     type text                each letter as a key to whatever has the keyboard in the window, such as the search field
 ///                              after ⌘F. Nothing after it: says what has the keyboard
@@ -245,12 +254,14 @@ enum ScriptRunner {
         "readypair": .measuring, "palette": .measuring,
         "glow": .measuring, "exporttree": .measuring, "middle": .measuring, "stretches": .measuring, "state": .measuring, "pointon": .measuring,
         "clickon": .measuring, "clickplace": .measuring, "mapkey": .measuring, "menufor": .measuring, "leaks": .measuring, "format": .measuring,
-        "panel": .window, "scrolls": .window, "voiceover": .window, "size": .window, "jiggle": .window, "collide": .window,
+        "panel": .window, "scrolls": .window, "panelscroll": .window, "voiceover": .window, "size": .window, "jiggle": .window, "collide": .window,
         "timescale": .window, "shotwindow": .window, "shot": .window, "drawn": .window, "film": .window, "ringfilm": .window, "mouse": .window,
         "click": .window, "activate": .window, "float": .window, "hide": .window, "unhide": .window, "minimize": .window, "restore": .window,
         "lose": .window, "redraw": .window, "stopwhenhidden": .window, "windowid": .window, "frame": .window,
         "press": .window, "about": .window,
-        "look": .card, "cardpress": .card, "carddrag": .card, "cardframe": .card, "card": .card,
+        "toolbar": .window,
+        "look": .card, "cardpress": .card, "carddrag": .card, "cardframe": .card, "card": .card, "carddrawn": .card, "cardhit": .card,
+        "closemain": .card, "reopenmain": .card,
         "checkupdates": .updates, "installupdate": .updates, "signedlikethis": .updates, "updatestate": .updates,
         "agents": .agents, "agentanswer": .agents, "agentremove": .agents, "agentswindow": .agents,
         "drives": .backup, "litdump": .backup, "locations": .backup, "backupfolder": .backup, "backupdrive": .backup, "backupselect": .backup,
@@ -726,8 +737,8 @@ enum ScriptRunner {
                 ? .changes : argument == "freeUp" ? .freeUp : argument == "copies" ? .copies : argument == "backup" ? .backup : .map
             Motion.animate(Motion.switching) { model.setLens(lens) }
         case "focus":
-            if let node = resolve(argument, model), let tree = model.tree {
-                model.zoom(into: RingLayout.chainTail(tree: tree, node))
+            if let node = resolve(argument, model), model.tree != nil {
+                model.zoom(into: node)
             } else {
                 print("no such folder: \(argument)")
             }
@@ -1288,7 +1299,8 @@ enum ScriptRunner {
                 print("no such thing: \(argument)")
             }
         case "open":
-            model.openBoxes.insert(argument)
+            // open quick, open Caches: opens a box in the inspector, by its id or its title.
+            model.openBoxes.insert(model.boxes.first { $0.title == argument }?.id ?? argument)
         case "review":
             // Looks at what's selected now.
             model.runChecks()
@@ -1518,7 +1530,7 @@ enum ScriptRunner {
                 model.chart.point(at: middle); model.chart.point(at: nil)
             }
             time("zoom in and back", rounds: 3) {
-                model.zoom(into: RingLayout.chainTail(tree: tree, biggest)); model.go(to: 0)
+                model.zoom(into: biggest); model.go(to: 0)
             }
             time("the list for this picture") { model.refreshShownRows() }
             time("Map to Free Up and back", rounds: 3) {
@@ -1698,9 +1710,9 @@ enum ScriptRunner {
                 let over = i + 1 < pieces.count && pieces[i + 1].parent == Int32(i) ? tree.name(pieces[i + 1].node) : "nothing"
                 print(
                     String(
-                        format: "stretch %d of %@: %.0f°-%.0f°, at %.1f %.1f, %@, colour %.2f %.2f %.2f, tail %@, first over it %@", i, argument,
+                        format: "stretch %d of %@: %.0f°-%.0f°, at %.1f %.1f, %@, colour %.2f %.2f %.2f, first over it %@", i, argument,
                         Double(p.a0) * 180 / .pi, Double(p.a1) * 180 / .pi, at.x, at.y, formatBytes(p.size), p.color.x, p.color.y,
-                        p.color.z, tree.name(p.tail), over))
+                        p.color.z, over))
             }
         case "middle":
             // What the middle of the ring says now, and what's under the pointer.
@@ -1752,8 +1764,13 @@ enum ScriptRunner {
             // What happens when macOS says memory is short, without making it short: what was made ahead is let go.
             model.letGoOfReadyPair()
         case "labels":
-            // Each name on the ring, where it is, and the ways its piece's name can be written.
+            // Each name on the ring, where it is, and the ways its piece's name can be written. First how many, whether they're
+            // shown or waiting for the ring, and how many are inside pieces.
             let layout = model.engine.layout
+            let inside = model.chart.labels.filter { "\($0.place)".hasPrefix("inside") || "\($0.place)".hasPrefix("along") }.count
+            print(
+                "labels \(argument): \(model.chart.labels.count) names, \(inside) inside, \(model.chart.labelsVisible ? "shown" : "hidden"), "
+                    + "view \(model.view.rawValue), names for \(model.labelLens.rawValue)")
             for label in model.chart.labels {
                 let full = label.pieceIndex < layout.pieces.count ? model.displayName(layout.pieces[label.pieceIndex].node) : "?"
                 print("label \(label.place) \(label.title) | forms \(model.chart.nameForms(ofPiece: label.pieceIndex, full: full))")
@@ -1827,6 +1844,23 @@ enum ScriptRunner {
                 view.subviews.forEach(walk)
             }
             walk(root)
+        case "panelscroll":
+            // panelscroll 400: the inspector's list scrolled that far down from its top, as a scroll there would.
+            guard let w = mainWindow, let root = w.contentView?.superview, let y = Double(argument) else { return }
+            var lists: [NSScrollView] = []
+            func find(_ view: NSView) {
+                if let scroll = view as? NSScrollView, !scroll.isHiddenOrHasHiddenAncestor, scroll.frame.width > 40 { lists.append(scroll) }
+                view.subviews.forEach(find)
+            }
+            find(root)
+            guard let list = lists.max(by: { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }) else {
+                print("panelscroll: no list"); return
+            }
+            let most = max((list.documentView?.frame.height ?? 0) - list.contentView.bounds.height, -list.contentInsets.top)
+            list.contentView.scroll(to: NSPoint(x: 0, y: min(y - list.contentInsets.top, most)))
+            list.reflectScrolledClipView(list.contentView)
+            try? await Task.sleep(for: .milliseconds(200))
+            print(String(format: "panelscroll: scrolled to %.0f", list.contentView.bounds.minY))
         case "voiceover":
             guard let view = model.mapView else { return }
             func heard() -> String {
@@ -1883,14 +1917,22 @@ enum ScriptRunner {
             }
             RunLoop.main.add(timer, forMode: .common)
         case "collide":
-            // collide 860 620 asks for that size; without numbers, a little smaller than now.
+            // collide 860 620 asks for that size; without numbers, a little smaller than now. With `mode` it switches the mode
+            // (Free Up, Backup) instead of the view, which also opens the inspector and changes the bottom row.
             guard let w = mainWindow else { return }
-            let numbers = argument.split(separator: " ").compactMap { Double($0) }
+            let words = argument.split(separator: " ")
+            let numbers = words.compactMap { Double($0) }
             var frame = w.frame
             let asked =
                 numbers.count == 2 ? CGSize(width: numbers[0], height: numbers[1]) : CGSize(width: frame.width - 40, height: frame.height - 30)
             guard let size = windowSize(asked.width, asked.height, of: w, for: "collide \(argument)") else { return }
-            Motion.animate(Motion.switching) { model.setView(model.view == .map ? .changes : .map) }
+            Motion.animate(Motion.switching) {
+                if words.contains("mode") {
+                    model.setMode(model.mode == .freeUp ? .backup : .freeUp)
+                } else {
+                    model.setView(model.view == .map ? .changes : .map)
+                }
+            }
             frame.origin.y += frame.height - size.height
             frame.size = size
             w.setFrame(frame, display: true)
@@ -2040,6 +2082,8 @@ enum ScriptRunner {
         case "stopwhenhidden":
             // As in real use, where nothing is drawn while the window can't be seen.
             MapHostView.drawsWhenHidden = false
+        case "toolbar":
+            toolbarReport(argument, model)
         case "windowid":
             // The window's number and frame, for a recorder outside the app.
             if let w = mainWindow {
@@ -2166,9 +2210,75 @@ enum ScriptRunner {
                 print(
                     "  \(place); media \(details.media ?? "none"), aspect \(details.aspect.map { String(format: "%.3f", $0) } ?? "none"), use \(details.lastUse ?? "none"), frees \(details.frees.map(formatBytes) ?? "?"); selected \(model.selected.map { model.realName(of: $0) } ?? "nothing"), planned \(model.isPlanned(look.node)), playing \(model.lookIsPlaying), main window key \(model.mapView?.window?.isKeyWindow == true)"
                 )
+                // How often its window has changed shape, where the screen's room is, and how the room is shared out.
+                if let w = LookPanel.shared.window, let screen = w.screen ?? NSScreen.main {
+                    let room = screen.visibleFrame, content = model.lookContentFrame
+                    let map = model.mapView?.window
+                    print(
+                        "  the map's window \(map.map { "\($0.windowNumber)\($0.isMiniaturized ? ", minimized" : "")" } ?? "none"), the main window \(mainWindow.map { String($0.windowNumber) } ?? "none")"
+                    )
+                    print(
+                        "  fits \(LookPanel.shared.fits); screen's room \(Int(room.minY)) to \(Int(room.maxY)), window \(Int(w.frame.minY)) to \(Int(w.frame.maxY))\(w.frame.minY < room.minY ? " BELOW THE SCREEN'S ROOM" : ""); card's own parts \(Int(model.lookChrome)), the rest \(Int(content.width))x\(Int(content.height))"
+                    )
+                }
             } else {
                 print("card \(argument): closed")
             }
+        case "carddrawn":
+            // carddrawn /path/to/picture.png: the card's window as the app itself draws it, as `drawn` draws the main one: no
+            // screen needed, and glass comes out flat. A film's picture is drawn by the GPU, so it isn't there.
+            guard let w = LookPanel.shared.window, w.isVisible else { print("carddrawn: no card"); return }
+            print(drawLayers(of: w, to: argument) ? "carddrawn \(argument)" : "couldn't draw \(argument)")
+        case "cardhit":
+            // cardhit x y: what a click at points from the card's top left would land on. Only on a film's picture is it then
+            // clicked, there and nowhere else, so this can't press anything else on the card; it says whether the film plays.
+            guard let w = LookPanel.shared.window, w.isVisible else { print("cardhit: no card"); return }
+            let numbers = argument.split(separator: " ").compactMap { Double($0) }
+            guard numbers.count == 2, numbers.allSatisfy({ $0.isFinite && abs($0) < 1e6 }) else { print("cardhit \(argument): needs x y"); return }
+            let at = flipped(numbers[0], numbers[1], in: w)
+            let target = w.contentView?.hitTest(at)
+            let kind = target.map { String(describing: type(of: $0)) } ?? "nothing"
+            print("cardhit at \(Int(numbers[0])),\(Int(numbers[1])) lands on \(kind)")
+            guard kind.contains("FilmClick") else { return }
+            let before = model.lookIsPlaying
+            let events = [NSEvent.EventType.leftMouseDown, .leftMouseUp].compactMap { mouseEvent($0, at: at, in: w, clicks: 1, pressure: 1) }
+            for event in events { w.sendEvent(event) }
+            try? await Task.sleep(for: .milliseconds(700))
+            print("cardhit: playing \(before) before the click given to the window, \(model.lookIsPlaying) after")
+            // A copy behind other windows may not get a made-up click through its window: given to the view it lands on.
+            if model.lookIsPlaying == before, let target, events.count == 2 {
+                target.mouseDown(with: events[0])
+                target.mouseUp(with: events[1])
+                try? await Task.sleep(for: .milliseconds(700))
+                print("cardhit: playing \(before) before the click given to \(kind), \(model.lookIsPlaying) after")
+            }
+        case "closemain":
+            // Closes the main window, as its close button does, for a check that opens it again (`menuitem Window Headroom`)
+            // and watches the card follow the new one. Another window has to be open, or closing the last one quits.
+            guard let w = mainWindow else { print("closemain: no main window"); return }
+            let others = NSApp.windows.filter { $0 !== w && $0.isVisible && !($0 is NSPanel) }.map(\.title)
+            guard !others.isEmpty else { print("closemain: no other window is open, so closing it would quit"); return }
+            w.close()
+            try? await Task.sleep(for: .milliseconds(400))
+            print("closemain: closed; open now \(NSApp.windows.filter(\.isVisible).map(\.title))")
+        case "reopenmain":
+            // As a click on the Dock icon does: the app gets the reopen Apple event, here from itself. If that brings no main
+            // window back, as with another window open, it's asked for a new one as AppKit asks after a reopen with none.
+            let event = NSAppleEventDescriptor(
+                eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication),
+                targetDescriptor: NSAppleEventDescriptor(processIdentifier: ProcessInfo.processInfo.processIdentifier),
+                returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+            do { _ = try event.sendEvent(options: [.noReply], timeout: 2) } catch { print("reopenmain: the reopen event failed: \(error)") }
+            try? await Task.sleep(for: .milliseconds(1500))
+            var how = "the reopen event"
+            if mainWindow == nil {
+                how = "a new window"
+                _ = NSApp.delegate?.applicationOpenUntitledFile?(NSApp)
+                try? await Task.sleep(for: .milliseconds(1500))
+            }
+            print(
+                "reopenmain: \(mainWindow == nil ? "no main window" : "a main window by \(how)"); open now \(NSApp.windows.filter(\.isVisible).map(\.title))"
+            )
         default:
             break
         }
@@ -2317,6 +2427,166 @@ enum ScriptRunner {
 
     private static var mainWindow: NSWindow? {
         NSApp.windows.first { $0.isVisible && $0.contentView != nil && $0.frame.width > 400 && !($0 is NSPanel) }
+    }
+
+    /// `toolbar [label]`: the toolbar as the window lays it out, in points from the window's left. Each item, and whether
+    /// it's in the overflow menu; the two switches with their segments, the room between them and how far the pair sits off
+    /// the map's middle; the search field; and the ring under the toolbar. `toolbar tree` also prints the views each
+    /// switch sits in.
+    private static func toolbarReport(_ argument: String, _ model: AppModel) {
+        guard let w = mainWindow, let frameView = w.contentView?.superview else { print("toolbar \(argument): no window"); return }
+        // `toolbar hide` and `toolbar show`, as View › Hide Toolbar would, where the menu offers it.
+        if argument == "hide" || argument == "show" { w.toolbar?.isVisible = argument == "show" }
+        // `toolbar pick Changes`: that segment of a switch chosen as a click chooses it, and the switch told so.
+        if argument.hasPrefix("pick ") {
+            let name = String(argument.dropFirst(5))
+            var done = false
+            func pick(_ view: NSView) {
+                if !done, let control = view as? NSSegmentedControl, !control.isHiddenOrHasHiddenAncestor,
+                    let index = (0..<control.segmentCount).first(where: { control.label(forSegment: $0) == name })
+                {
+                    control.selectedSegment = index
+                    done = control.sendAction(control.action, to: control.target)
+                }
+                view.subviews.forEach(pick)
+            }
+            pick(frameView)
+            print("toolbar \(argument): \(done ? "picked" : "no segment called \(name)")")
+            return
+        }
+        let items = w.toolbar?.items ?? []
+        let shown = Set((w.toolbar?.visibleItems ?? []).map(\.itemIdentifier))
+        let least = w.frameRect(forContentRect: NSRect(origin: .zero, size: w.contentMinSize)).size
+        print(
+            String(
+                format: "toolbar %@: window %.0f × %.0f, narrowest %.0f × %.0f; toolbar %@, %d items, %d in the overflow menu",
+                argument as NSString, w.frame.width, w.frame.height, max(least.width, w.minSize.width), max(least.height, w.minSize.height),
+                w.toolbar?.isVisible == true ? "shown" : "hidden", items.count, items.filter { !shown.contains($0.itemIdentifier) }.count))
+        func span(_ r: NSRect) -> String { String(format: "%.0f to %.0f", r.minX, r.maxX) }
+        for item in items {
+            let name = item.label.isEmpty ? item.itemIdentifier.rawValue : item.label
+            let place = item.view.map { span($0.convert($0.bounds, to: nil)) } ?? ""
+            print("  item \(name.suffix(48)) \(shown.contains(item.itemIdentifier) ? place : "in the overflow menu")")
+        }
+        // What's in the title bar: above the window's content area. A control SwiftUI keeps out of sight is left out.
+        let titleBarFloor = w.contentLayoutRect.maxY - 1
+        var switches: [(control: NSSegmentedControl, frame: NSRect)] = []
+        var searchFields: [NSRect] = []
+        func walk(_ view: NSView) {
+            guard !view.isHiddenOrHasHiddenAncestor, view.alphaValue > 0.01 else { return }
+            let frame = view.convert(view.bounds, to: nil)
+            if frame.minY >= titleBarFloor, frame.width > 0 {
+                if let control = view as? NSSegmentedControl { switches.append((control, frame)) }
+                if view is NSSearchField { searchFields.append(frame) }
+            }
+            view.subviews.forEach(walk)
+        }
+        walk(frameView)
+        switches.sort { $0.frame.minX < $1.frame.minX }
+        for (control, frame) in switches {
+            let segments = (0..<control.segmentCount).map {
+                String(format: "%@ %.0f", (control.label(forSegment: $0) ?? "?") as NSString, control.width(forSegment: $0))
+            }
+            print(
+                String(
+                    format: "  switch %@, %.0f × %.0f, size %d, style %d, font %.1f, selected %d: %@", span(frame) as NSString, frame.width,
+                    frame.height, Int(control.controlSize.rawValue), control.segmentStyle.rawValue, control.font?.pointSize ?? 0,
+                    control.selectedSegment, segments.joined(separator: " | ") as NSString))
+            if argument.contains("tree") {
+                var view: NSView? = control.superview
+                while let at = view, at !== frameView {
+                    print("    in \(type(of: at)) \(span(at.convert(at.bounds, to: nil)))")
+                    view = at.superview
+                }
+            }
+        }
+        for (a, b) in zip(switches, switches.dropFirst()) {
+            print(String(format: "  room between switches %.0f", b.frame.minX - a.frame.maxX))
+        }
+        if let first = switches.first, let last = switches.last {
+            print(String(format: "  switches' middle %.0f off the map's", (first.frame.minX + last.frame.maxX) / 2 - model.ring.center.x))
+        }
+        // The search field hangs off an empty view of its own (`SearchField` in RootView): this says it's still there. In a
+        // narrow window macOS folds it into a button until it's clicked.
+        let search = items.first { $0 is NSSearchToolbarItem }
+        print(
+            search == nil
+                ? "  no search item"
+                : searchFields.isEmpty ? "  search: folded into a button" : "  search field " + searchFields.map(span).joined(separator: ", "))
+        let ring = model.ring
+        print(
+            String(
+                format: "  ring: middle %.0f, %.0f, radius %.0f, map %.0f wide, room from %.0f down; inspector %@", ring.center.x, ring.center.y,
+                ring.radius, ring.mapWidth, ring.top,
+                model.panelOpen ? String(format: "%.0f wide", (w.contentView?.bounds.width ?? 0) - ring.mapWidth) : "closed"))
+    }
+
+    /// A window as the app draws it, into a PNG, with no screen, over the window's own dark colour. What the system draws
+    /// for glass and blur comes out flat or not at all in a picture made this way, and the card is drawn inside its glass:
+    /// so each layer of glass is passed over and only what it holds is drawn, each part where it is in the window. True
+    /// when the picture is written.
+    private static func drawLayers(of w: NSWindow, to path: String) -> Bool {
+        guard let root = w.contentView?.superview, let rootLayer = root.layer, let space = CGColorSpace(name: CGColorSpace.displayP3) else {
+            return false
+        }
+        let scale = w.backingScaleFactor
+        let width = Int(root.bounds.width * scale), height = Int(root.bounds.height * scale)
+        guard
+            let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return false }
+        context.setFillColor(NSColor(Palette.window).cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.scaleBy(x: scale, y: scale)
+        func isGlass(_ layer: CALayer) -> Bool {
+            let kind = String(describing: type(of: layer))
+            return ["Backdrop", "Chameleon", "Portal", "SDF"].contains(where: kind.contains)
+        }
+        func holdsGlass(_ layer: CALayer) -> Bool { (layer.sublayers ?? []).contains { isGlass($0) || holdsGlass($0) } }
+        // A layer drawn on its own, where it is in the window.
+        func place(_ layer: CALayer) {
+            let o = rootLayer.convert(CGPoint.zero, from: layer), x = rootLayer.convert(CGPoint(x: 1, y: 0), from: layer)
+            let y = rootLayer.convert(CGPoint(x: 0, y: 1), from: layer)
+            context.saveGState()
+            context.concatenate(CGAffineTransform(a: x.x - o.x, b: x.y - o.y, c: y.x - o.x, d: y.y - o.y, tx: o.x, ty: o.y))
+            layer.render(in: context)
+            context.restoreGState()
+        }
+        var passed = 0
+        func draw(_ layer: CALayer) {
+            guard !layer.isHidden, layer.opacity > 0.01 else { return }
+            if isGlass(layer) {
+                passed += 1
+                for sub in layer.sublayers ?? [] { draw(sub) }
+            } else if !holdsGlass(layer) {
+                place(layer)
+            } else {
+                // Its own drawing, without what it holds, then each of those in turn.
+                let held = layer.sublayers ?? []
+                let shown = held.filter { !$0.isHidden }
+                for sub in shown { sub.isHidden = true }
+                place(layer)
+                for sub in shown { sub.isHidden = false }
+                for sub in held { draw(sub) }
+            }
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // The window's root is drawn as the whole picture is, in the context's own space.
+        let held = rootLayer.sublayers ?? []
+        let shown = held.filter { !$0.isHidden }
+        for sub in shown { sub.isHidden = true }
+        rootLayer.render(in: context)
+        for sub in shown { sub.isHidden = false }
+        for sub in held { draw(sub) }
+        CATransaction.commit()
+        print("  passed over \(passed) layers of glass")
+        guard let image = context.makeImage(),
+            let out = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil)
+        else { return false }
+        CGImageDestinationAddImage(out, image, nil)
+        return CGImageDestinationFinalize(out)
     }
 
     // MARK: What the steps share

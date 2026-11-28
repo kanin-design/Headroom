@@ -58,7 +58,7 @@ struct RingSnapshotTests {
         var out = "case \(name) focus=\(layout.focus) rings=\(layout.rings) reach=\(layout.reach) "
         out += "outer=\(layout.outerSmaller.map(String.init) ?? "-") free=\(layout.roomPiece.map(String.init) ?? "-")\n"
         for (i, p) in layout.pieces.enumerated() {
-            out += "P \(i) \(p.node) \(p.tail) \(String(p.key, radix: 16)) \(Self.bits(p.a0)) \(Self.bits(p.a1)) \(Self.bits(p.r0)) "
+            out += "P \(i) \(p.node) \(String(p.key, radix: 16)) \(Self.bits(p.a0)) \(Self.bits(p.a1)) \(Self.bits(p.r0)) "
             out += "\(Self.bits(p.r1)) \(p.ring) \(p.parent) \(p.end) \(p.isSmaller ? 1 : 0) \(p.smallerCount) "
             out += "\(Self.bits(p.color.x)),\(Self.bits(p.color.y)),\(Self.bits(p.color.z)) s\(Self.look(p)) \(p.size) "
             out += "\(Self.bits(p.marked)) \(Self.bits(p.deeper))\n"

@@ -153,7 +153,7 @@ and what it is; how it's drawn is set by the chart's parts.
 | `firstChild(of:)`, `nextSibling(of:)`, `parent(of:)` | The tree's structure |
 | `size(of:)` | The node's total size, which sets its angle |
 | `ownSize(of:)` | The node's size outside its children, drawn together with items too small to show |
-| `isFolder(_:)` | Whether the node is a folder. Only folders chain: a folder that is almost entirely one subfolder is drawn as one segment with it |
+| `isFolder(_:)` | Whether the node is a folder |
 | `nameKey(of:)` | A number from the name that stays the same across trees, so segments animate to their new place |
 
 Optional, with defaults:
@@ -163,7 +163,6 @@ Optional, with defaults:
 | `role(of:)` | `.container` for a folder, `.item` otherwise | The node's `SunburstRole`, which sets its look: `.container`, `.item`, `.room` (unused space, such as free space: an empty segment at the root), `.unreadable` (hatched) or `.gone` (an outline where it was) |
 | `isShared(_:)` | false | Whether the node is shared, such as a file being seeded: a bright dashed outer edge on top of its role |
 | `group(of:)` | nil | The node's group, such as a location, for rings ordered by group (`Rings.order = .byGroup`) |
-| `isStillGrowing(_:)` | false | Whether the node is still being measured. It doesn't chain until it's done |
 | `hasNode(_:)` | searches from the root | Whether a node number exists; checked before a number from an agent is used. Return at once if your nodes are numbered consecutively |
 | `isInside(_:_:)` | walks up from the node | Whether a node is a given folder or inside it. Return at once if your nodes are numbered depth first |
 | `branches(_:)` | a set that walks up from each node | A set of nodes to highlight (`SunburstNodeSet`), queried once per segment. A tree numbered depth first can answer from ranges |
