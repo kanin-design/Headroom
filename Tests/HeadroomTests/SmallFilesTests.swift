@@ -89,7 +89,7 @@ final class SmallFilesTests: XCTestCase {
         XCTAssertEqual(Int(catalogue.files), expected.count)
         XCTAssertLessThan(expected.count, SmallFiles.shown, "few enough to list them all")
         // Every name has a dot in it.
-        let found = try search(".", catalogue, tree)
+        let found = try search("\".\"", catalogue, tree)
         XCTAssertEqual(found.count, expected.count)
         XCTAssertEqual(listed(found, tree), expected)
         XCTAssertEqual(try search("big.bin", catalogue, tree).count, 0, "a file of 1 MB or more is on the map instead")
@@ -114,9 +114,9 @@ final class SmallFilesTests: XCTestCase {
         XCTAssertEqual(Search.run("folder-3", in: tree, within: folder), [])
         XCTAssertEqual(Search.run("folder-3", in: tree).count, 1)
         // Small files: in the folder and in the folders inside it.
-        let found = try XCTUnwrap(catalogue.search(".", in: tree, within: folder, stop: StopFlag()))
+        let found = try XCTUnwrap(catalogue.search("\".\"", in: tree, within: folder, stop: StopFlag()))
         XCTAssertEqual(Set(listed(found, tree).keys), [root + "/folder-3/small-3.txt", root + "/folder-3/inner/deeper/Notes-3.md"])
-        let inner = try XCTUnwrap(catalogue.search(".", in: tree, within: deeper, stop: StopFlag()))
+        let inner = try XCTUnwrap(catalogue.search("\".\"", in: tree, within: deeper, stop: StopFlag()))
         XCTAssertEqual(inner.top.map(\.name), ["Notes-3.md"])
         XCTAssertEqual(inner.top.first?.folderPath, tree.path(deeper).map(PathMath.visible))
         XCTAssertEqual(inner.top.first?.onScreen, deeper)
@@ -159,11 +159,19 @@ final class SmallFilesTests: XCTestCase {
         let onDisk = smallOnDisk()
         let texts = [
             "a", "B", ".", "_", "0", "é", "ø", "-", "ab", "Ba", "a.", "._", "aa", "bb", "a_b", "abab", "aba.b", "øa", "aaaa", "b0",
-            "small", "notes-1", "md",
+            "small", "notes-1", "md", "\".\"", "\"._\"", ".b", ".a .b", "a b", "mixed a", "mixed b .a", "1 a", "plain ø", "ø .txt",
+            "\"a b\" 0", "1 2 a", "0 0 0", "mixed 0", "mixed 0 1",
         ]
+        // The folders above a file, by name, as the map has them: the folder read is one name, its whole path.
+        func folders(above path: String) -> [String] {
+            let inside = (path as NSString).deletingLastPathComponent.dropFirst(root.count).split(separator: "/").map(String.init)
+            return [root] + inside
+        }
         for text in texts {
-            let wanted = text.lowercased()
-            let expected = onDisk.filter { ($0.key as NSString).lastPathComponent.lowercased().contains(wanted) }
+            let query = SearchQuery(text)
+            let expected = onDisk.filter {
+                SearchOracle.finds(query, name: ($0.key as NSString).lastPathComponent, above: folders(above: $0.key)) && !query.isEmpty
+            }
             let found = try search(text, catalogue, tree)
             XCTAssertEqual(found.count, expected.count, text)
             let shown = listed(found, tree)
@@ -199,6 +207,35 @@ final class SmallFilesTests: XCTestCase {
         let pack = try XCTUnwrap(catalogue.search("pack", in: tree, stop: StopFlag()))
         tree.remove(folder)
         XCTAssertEqual(try XCTUnwrap(catalogue.search("package", in: tree, after: pack, stop: StopFlag())).count, 0)
+    }
+
+    /// Several words and endings: each name with the folders above it, and typing on, come out as searching everything.
+    func testSeveralWordsLookInTheFoldersAboveTooAndTypeOn() throws {
+        for at in 0..<6 {
+            try write("Breaking Bad/Season \(at)/S0\(at)E01 - Pilot.srt", bytes: 4096 * (at + 1))
+            try write("Breaking Bad/Season \(at)/Breaking.Bad.S0\(at)E02.nfo", bytes: 4096)
+        }
+        try write("Other/E01 notes.txt", bytes: 4096)
+        let (tree, catalogue) = try fullRead()
+        XCTAssertEqual(Set(try search("breaking e01", catalogue, tree).top.map(\.name)), Set((0..<6).map { "S0\($0)E01 - Pilot.srt" }))
+        XCTAssertEqual(try search("breaking", catalogue, tree).count, 6, "a word in a folder's name alone doesn't list what's in it")
+        // Every word in the folders: the name has to hold one of them, and each is counted once.
+        XCTAssertEqual(try search("season breaking", catalogue, tree).count, 6)
+        XCTAssertEqual(try search(".srt .nfo", catalogue, tree).count, 12)
+        XCTAssertEqual(try search(".srt pilot season", catalogue, tree).count, 6)
+        var earlier: SmallFileResults?
+        let typed = [
+            "bre", "breaking", "breaking e", "breaking e0", "breaking e01", "breaking e01 s0", "breaking e01 s03", ".s", ".srt", ".srt b", ".srt bad",
+        ]
+        for text in typed {
+            let narrowed = try XCTUnwrap(catalogue.search(text, in: tree, after: earlier, stop: StopFlag()))
+            let full = try search(text, catalogue, tree)
+            XCTAssertEqual(narrowed.count, full.count, text)
+            XCTAssertEqual(narrowed.top.map(\.name), full.top.map(\.name), text)
+            earlier = narrowed
+        }
+        // Listed files carry their date, for Sort By Date Modified.
+        XCTAssertTrue(try search(".srt", catalogue, tree).top.allSatisfy { $0.modified > 0 })
     }
 
     func testTypingOnNarrowsTheMapsSearch() throws {
@@ -241,7 +278,7 @@ final class SmallFilesTests: XCTestCase {
         let (tree, catalogue) = try fullRead()
         let folder = try XCTUnwrap(tree.find(path: root + "/folder-3"))
         tree.remove(folder)
-        let found = try search(".", catalogue, tree)
+        let found = try search("\".\"", catalogue, tree)
         XCTAssertEqual(found.count, smallOnDisk().count - 2)
         XCTAssertFalse(listed(found, tree).keys.contains { $0.hasPrefix(root + "/folder-3/") })
     }
@@ -331,13 +368,13 @@ final class SmallFilesTests: XCTestCase {
         let after = (try? fm.attributesOfItem(atPath: names)[.size] as? Int) ?? 0
         XCTAssertGreaterThan(after, before, "the folders read again were added to the names")
         XCTAssertLessThan(after, 2 * before, "and the rest kept theirs")
-        let refreshed = listed(try search(".", catalogue, tree), tree)
+        let refreshed = listed(try search("\".\"", catalogue, tree), tree)
         XCTAssertEqual(refreshed, smallOnDisk())
         XCTAssertEqual(Int(catalogue.files), refreshed.count, "the folders it kept are counted too")
         XCTAssertEqual(refreshed[root + "/folder-7/inner/deeper/Notes-7.md"], 100 * 1024)
         XCTAssertNotNil(refreshed[root + "/folder-4-renamed/small-4.txt"])
         let (read, full) = try fullRead()
-        XCTAssertEqual(listed(try search(".", full, read), read), refreshed)
+        XCTAssertEqual(listed(try search("\".\"", full, read), read), refreshed)
     }
 
     func testARefreshThatStartsNewNamesCopiesTheBlocksItKeeps() throws {
@@ -345,11 +382,11 @@ final class SmallFilesTests: XCTestCase {
             try write("folder-2/another.txt", bytes: 8192)
             try FileManager.default.removeItem(atPath: root + "/folder-5/small-5.txt")
         }
-        let refreshed = listed(try search(".", catalogue, tree), tree)
+        let refreshed = listed(try search("\".\"", catalogue, tree), tree)
         XCTAssertEqual(refreshed, smallOnDisk())
         XCTAssertEqual(Int(catalogue.files), refreshed.count)
         let (read, full) = try fullRead()
-        XCTAssertEqual(listed(try search(".", full, read), read), refreshed)
+        XCTAssertEqual(listed(try search("\".\"", full, read), read), refreshed)
     }
 
     func testAFolderReadAgainWithNothingNewKeepsItsBlock() throws {
@@ -366,6 +403,6 @@ final class SmallFilesTests: XCTestCase {
         // folder-1's new block: its two names and their sizes, and nothing for the linked folder.
         XCTAssertEqual(after - before, (8 + 2 * 2 + "small-1.txt".utf8.count + 1 + "new.txt".utf8.count + 1 + 7) & ~7)
         XCTAssertEqual(try search("two.txt", catalogue, tree).count, 1)
-        XCTAssertEqual(listed(try search(".", catalogue, tree), tree), smallOnDisk())
+        XCTAssertEqual(listed(try search("\".\"", catalogue, tree), tree), smallOnDisk())
     }
 }

@@ -1,14 +1,18 @@
 import Foundation
 
-/// How what's in a folder is ordered, on the ring and in the inspector's lists of it: biggest first, or by name as the
-/// Finder sorts them, so a season's episodes go round in order.
+/// How what's in a folder is ordered, on the ring and in the inspector's lists of it: biggest first, newest first, or by
+/// name as the Finder sorts them, so a season's episodes go round in order. The cases are in the Finder's order.
 enum SortBy: String, CaseIterable, Sendable {
     case name
+    /// Newest first. A folder goes by the newest date of anything inside it, at any depth (`DiskTree.newest`), where the
+    /// Finder gives a folder's own date, which changes only when something directly inside is added or removed.
+    case date
     case size
 
     var title: String {
         switch self {
         case .name: UIText.Shared.sortByName
+        case .date: UIText.Shared.sortByDate
         case .size: UIText.Shared.sortBySize
         }
     }
@@ -75,8 +79,18 @@ extension DiskTree {
         return order != 0 ? order < 0 : a < b
     }
 
-    /// Nodes in this order: as they come, biggest first, or by name.
+    /// Whether `a` comes before `b` newest first, by the newest date of anything in it. The same date goes by name.
+    func comesFirst(byDate a: UInt32, _ b: UInt32) -> Bool {
+        let x = newest[Int(a)], y = newest[Int(b)]
+        return x != y ? x > y : comesFirst(byName: a, b)
+    }
+
+    /// Nodes in this order: as they come, biggest first; newest first; or by name.
     func ordered(_ nodes: [UInt32], by order: SortBy) -> [UInt32] {
-        order == .name ? nodes.sorted { comesFirst(byName: $0, $1) } : nodes
+        switch order {
+        case .name: nodes.sorted { comesFirst(byName: $0, $1) }
+        case .date: nodes.sorted { comesFirst(byDate: $0, $1) }
+        case .size: nodes
+        }
     }
 }

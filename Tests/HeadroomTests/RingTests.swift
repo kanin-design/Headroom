@@ -210,7 +210,8 @@ final class RingTests: XCTestCase {
                     "/Volumes/Fake/only/chain/of/folders/x.bin", "/Volumes/Fake/only/chain/of/folders/y.bin",
                 ]
             if reversed { paths.reverse() }
-            for path in paths { d.file(path, UInt64(abs(path.hashValue % 50) + 20) * gb) }
+            // Sizes from the path's bytes: `hashValue` is seeded anew each run, and some runs drew the chain too small to show.
+            for path in paths { d.file(path, UInt64(path.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) % 1_000_003 } % 50 + 20) * gb) }
             d.finish()
             return d
         }

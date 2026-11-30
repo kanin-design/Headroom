@@ -68,6 +68,7 @@ extension AppModel {
 
     /// What you're pointing at, otherwise what's selected, otherwise the folder you're in.
     var actionTarget: NamedThing {
+        if let keyedFind { return keyedFind }
         if let pointedThing { return pointedThing }
         if let look { return NamedThing(look.node) }
         let pieces = engine.layout.pieces
@@ -351,7 +352,7 @@ extension AppModel {
     // MARK: Small files
 
     /// A small file isn't on the map, so it goes by where it is: its folder's path and its name.
-    func path(of file: SmallFile) -> String? { file.folderPath.isEmpty ? nil : (file.folderPath == "/" ? "/" : file.folderPath + "/") + file.name }
+    func path(of file: SmallFile) -> String? { file.path }
 
     func open(_ file: SmallFile) {
         guard let path = path(of: file) else { return }
@@ -448,10 +449,12 @@ extension AppModel {
         window.setFrame(frame, display: true)
     }
 
+    /// In quotes, so a name with spaces is found whole, not as words found anywhere in the path (`SearchQuery`). A name
+    /// with a quote of its own goes as it is.
     private func findOthers(named name: String) {
         searchActive = true
         showPanel(true)
-        searchText = name
+        searchText = name.contains(where: { "\"“”„".contains($0) }) ? name : "\"" + name + "\""
         runSearch()
     }
 

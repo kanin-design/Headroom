@@ -84,6 +84,8 @@ private struct SortCommand: View {
         Menu(UIText.Shared.sortBy) {
             Toggle(UIText.Shared.sortByName, isOn: Binding(get: { model.sortBy == .name }, set: { _ in model.sortBy = .name }))
                 .keyboardShortcut("1", modifiers: [.control, .option, .command])
+            Toggle(UIText.Shared.sortByDate, isOn: Binding(get: { model.sortBy == .date }, set: { _ in model.sortBy = .date }))
+                .keyboardShortcut("5", modifiers: [.control, .option, .command])
             Toggle(UIText.Shared.sortBySize, isOn: Binding(get: { model.sortBy == .size }, set: { _ in model.sortBy = .size }))
                 .keyboardShortcut("7", modifiers: [.control, .option, .command])
         }

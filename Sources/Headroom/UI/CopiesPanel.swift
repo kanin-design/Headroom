@@ -64,18 +64,9 @@ struct CopiesPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 @Bindable var model = model
-                // macOS's own help button: a ? in a circle, the system's way to say "what does this mean".
-                Button {
-                    model.copiesHelpShown.toggle()
-                } label: {
-                    Image(systemName: "questionmark.circle")
-                        .font(Kit.Font.headline.weight(.regular))
-                        .foregroundStyle(model.copiesHelpShown ? Kit.Text.primary : Kit.Text.tertiary)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(UIText.Inspector.Copies.helpButton)
-                .popover(isPresented: $model.copiesHelpShown, arrowEdge: .bottom) { CopiesHelp() }
+                HelpButton(
+                    isShown: $model.copiesHelpShown, help: UIText.Inspector.Copies.helpButton, rows: UIText.Inspector.Copies.helpRows,
+                    footer: UIText.Inspector.Copies.helpFooter)
             }
             if model.copiesReading {
                 ThinBar(fraction: Double(model.copiesGroupsDone) / Double(max(model.copiesGroupsTotal, 1)), tint: Kit.Text.secondary, height: 4)
@@ -93,36 +84,6 @@ struct CopiesPanel: View {
         let back = sets.reduce(UInt64(0)) { $0 &+ $1.back }
         if back == 0 { return model.copiesReading ? UIText.Inspector.Copies.lookingForDuplicates : UIText.Inspector.Copies.noDuplicates }
         return UIText.Inspector.Copies.inDuplicates(formatBytes(back))
-    }
-}
-
-/// What the three actions do, and what a clone is, a line each: behind the ? at the top of Copies.
-private struct CopiesHelp: View {
-    private let rows = UIText.Inspector.Copies.helpRows
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Kit.rowInset) {
-            VStack(alignment: .leading, spacing: 7) {
-                ForEach(rows, id: \.term) { row in
-                    HStack(alignment: .firstTextBaseline, spacing: Kit.Space.large) {
-                        Text(row.term)
-                            .font(Kit.Font.strong)
-                            .frame(width: 62, alignment: .leading)
-                        Text(row.means)
-                            .font(Kit.Font.body)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-            Text(UIText.Inspector.Copies.helpFooter)
-                .font(Kit.Font.detail)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(Kit.Space.section)
-        .frame(width: 330)
     }
 }
 

@@ -637,14 +637,19 @@ information you can click, in plain text, and looks the same at rest and while p
 
 ### Sort By
 
-What's in each folder goes round the ring biggest first, or by name. The choice is a button beside Scan Again with a menu
-of the two, as the Finder's toolbar has one, and **View › Sort By** with the Finder's keys (⌃⌥⌘1 Name, ⌃⌥⌘7 Size). It's
-kept for next time.
+What's in each folder goes round the ring biggest first, newest first, or by name. The choice is a button beside Scan
+Again with a menu of the three, as the Finder's toolbar has one, and **View › Sort By** with the Finder's keys and in its
+order (⌃⌥⌘1 Name, ⌃⌥⌘5 Date Modified, ⌃⌥⌘7 Size). It's kept for next time.
 
 - **By name** is the Finder's order: capitals or not, and numbers by their value, so `Episode 2` comes before
   `Episode 10`.
+- **By date modified** is newest first, and the same date goes by name. A folder goes by the newest date of anything
+  inside it, at any depth, which the map already keeps; the Finder's folder date changes only when something directly
+  inside is added or removed.
 - **What follows it**: the ring, from 12 o'clock clockwise, and the lists of what's on it: the card's list of a folder,
-  its arrow keys, and a search's finds. A list that shows only the biggest (a search's first 120) shows those, in the order.
+  its arrow keys, and a search's finds. A search lists the first 120 of what it found in the order chosen: the newest,
+  the first by name, or the biggest. Small Files has no dates in its catalogue, so it lists its 120 biggest, in the
+  order, with their dates read when they're listed.
 - **What doesn't**: the band around the disk (Your files, Apps, System, Hidden, Free), and the lists that rank what to do
   (Free Up, Backup, Copies).
 - **Fast either way.** Only what's big enough to be drawn is put in order; everything else goes into "smaller items"
@@ -653,6 +658,57 @@ kept for next time.
 | Date | Decision | Why |
 |---|---|---|
 | 2026-11-24 | Sort By Name or Size, beside Scan Again | The owner: "For a lot of use cases sort by name is much better as for example episodes would be sorted in the disk too" and "I would put it next to the refresh button. For now size, name is enough, we want to keep it super fast" |
+| 2026-11-29 | Date Modified, newest first, a folder by the newest thing in it | For finding something by when it arrived: the owner, "The goal is for me to very quickly be able to find and for example play the right file". Agreed in the search plan ("Okay all of these are sensible", then "Go ahead") |
+| 2026-11-29 | A search lists the first 120 in the order chosen, by name too; before, the biggest 120 put in order | By date, the biggest 120 would hide last week's small video. Claude's proposal in the search plan, agreed with it |
+
+### Search
+
+⌘F and type. What's found is listed in the inspector and lit on the ring, and it's for finding a thing and opening it, so
+a few keys get from 1,500 files to the one you want, playing.
+
+- **Words, in any order.** Every word has to be in the name or in the name of a folder above it, and the name itself has
+  to hold one of them: `bad s02` finds `Breaking.Bad.S02E03.mkv`, and `breaking e03` finds `S02E03 - Title.mkv` in
+  `Breaking Bad/Season 2`. Without the second half, `movies` would list everything inside every Movies folder. Only real
+  folders count, not the map's own groups (Your files, Apps). One word is found in names alone, as always.
+- **`.mp4`** is how a name ends: not `clip.mp4.part`, and `.js` isn't `.json`. Several mean any of them, `.mp4 .mkv`.
+  A dot alone is ignored while it's typed.
+- **Quotes** keep a piece whole, spaces and all: `"breaking bad"`. Find Others Named puts the name in quotes, so it stays
+  exact. `".mp4"` in quotes is plain text.
+- **The title** says how many and how much they take: `1,500 found · 380 GB`, a folder and what's found inside it
+  counted once.
+- **The list**: the first 120 in the order chosen (*Sort By*). A row's folder is only written where it changes from the
+  row above, so a season's episodes read as one group. Sorted by date, each row starts its line with its date. A folder
+  has an open dot and a file a solid one. A ? beside the title lists the rules and keys, a line each.
+- **A click** on a file shows where it is: the ring goes to its folder, and the list stays as it was, so you can click
+  through what was found. A click on a folder goes in, and the search with it. The list follows the folder in view when
+  you go there yourself: the ring, the path bar, Back and Forward. A double-click on a file opens it.
+- **Keys**, while the search field has them: ↓ ↑ move the lit row through the finds and Small Files; Return opens it in
+  its app, or goes into a folder; Esc closes the card. The lit row starts at the first and is always marked, a step
+  brighter than a row under the pointer. ⌘Y, ⌘O, ⌥⌘R, ⌘C and ⌥⌘C act on it, until the pointer moves onto another row.
+  Space stays a space, for typing words.
+- **Holding ⌘** opens the card (Quick Look) on the row the pointer moves onto, or that ⌘↓ ⌘↑ step to, and letting go
+  closes it; ⌘Y keeps it open. ⌘ alone with the pointer still opens nothing, so pointing at a row and pressing ⌘C
+  doesn't flash the card. Small Files rows have no card: they aren't on the map.
+- **The card beside the row.** Showing a row of the list, the card sits beside it, on the map's side of the list
+  (12 points from it), its name level with the row's. While you step or point through the rows it stays still, and
+  moves only as far as the lit row has gone past its top or its foot. ⌘Y on a row the pointer is on lights that row
+  too. Dragged, it stays where you put it until it closes. Opened from the ring, it's where you left it, as before:
+  where it sat beside the list isn't kept.
+- **Drag a row out** onto a player, Mail or the Finder. Onto a Finder folder it moves on the same disk and copies to
+  another, as from the Finder; what Headroom wouldn't put in the Trash only copies; it can't go onto the Trash. After a
+  move the disk is read again when you come back.
+- **Fast.** One word on the map takes 1 to 4 ms and among a million small files 1 to 7 ms, as before; two or three
+  words 1 to 11 ms on the map and 2 to 30 ms in the small files (271,000 items and a million small files on this Mac).
+- **Never**: a new pane or view for search, posters, or columns. The owner: "it should be very light weight and not
+  heavy".
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-11-29 | Words in the name or folders above, `.mp4` endings, quotes, keys, double-click, Date Modified, drag out | The owner: "The goal is for me to very quickly be able to find and for example play the right file. Thats a use case. Now I just get for example 1500 files", and "it should be very light weight and not heavy". The plan, with its use cases, was agreed: "Go ahead" |
+| 2026-11-29 | Quick Look while ⌘ is held, over a row or with ⌘↓ ⌘↑, no delay | The owner: "as long as cmd is held, and hover or arrows (thing hovered in list) we show our quick look....? I think a delay is not needed". Opening on ⌘ alone was left out so ⌘C on a pointed row doesn't flash the card: Claude's proposal |
+| 2026-11-29 | A click on a file keeps the list; the folder line only where it changes; open dots for folders; the total in the title; a ? with the rules | The owner: "think about how the file list itself can look better without bloat". Claude's proposals in the plan, agreed with it |
+| 2026-11-29 | Proposal: Space isn't Quick Look in the search field, where it types the space between words; ⌘Y is | Found while planning the keys |
+| 2026-11-29 | The card beside the row it shows, still while the row is beside it | The owner: "The "preview" window should pop up next to the hover or selected item no? At least not far away? Think". It opened where it was last left, often across the map. Level names, staying still until the row passes an edge, and not keeping the list's place for the ring: Claude's |
 
 ### The window's title
 

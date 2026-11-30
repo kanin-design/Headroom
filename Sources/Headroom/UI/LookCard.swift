@@ -219,7 +219,7 @@ private struct LookFolder: View {
                                     onHover: { inside in pointing.hover(row, inside: inside, in: model) },
                                     onTap: { model.showInLook(row) }
                                 ) {
-                                    ListDot(colour: colour)
+                                    ListDot(colour: colour, isOpen: tree.nodes[Int(row)].has(NodeFlag.directory))
                                 }
                                 .named(NamedThing(row), in: model)
                                 .id(row)

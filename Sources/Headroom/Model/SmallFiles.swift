@@ -80,6 +80,11 @@ struct SmallFile: Hashable, Sendable {
     let kind: Kind
     /// The folder on the ring: the same one, unless both disks are drawn, which number their halves anew.
     var onScreen: UInt32
+    /// When it was last changed, in seconds, read when it's listed. 0 when it couldn't be read.
+    var modified: UInt32 = 0
+
+    /// Where it is: its folder's path and its name.
+    var path: String? { folderPath.isEmpty ? nil : (folderPath == "/" ? "/" : folderPath + "/") + name }
 }
 
 /// Why the small files aren't listed.
@@ -98,16 +103,88 @@ struct SmallFileResults: Sendable {
     fileprivate var kept: KeptMatches?
 }
 
-/// A search's matches, and what they were found for: text that holds this text can only be in these names.
+/// A search's matches, and what they were found for: a search that narrows it can only find these.
 private struct KeptMatches: Sendable {
-    let text: String
+    let query: SearchQuery
     let scope: UInt32
     let catalogue: UInt64
     let hits: [Hit]
 
-    /// Whether a search for this text, here, can look only among them.
-    func cover(_ wanted: String, scope: UInt32, catalogue: UInt64) -> Bool {
-        scope == self.scope && catalogue == self.catalogue && Search.narrows(wanted, from: text)
+    /// Whether a search for this, here, can look only among them.
+    func cover(_ wanted: SearchQuery, scope: UInt32, catalogue: UInt64) -> Bool {
+        scope == self.scope && catalogue == self.catalogue && wanted.narrows(from: query)
+    }
+}
+
+/// What a name found in a folder's block has to pass besides holding the text looked for. Generic, so the search for one
+/// word, which has nothing more to check, is compiled with no check at all.
+private protocol NameCheck {
+    static var checksNames: Bool { get }
+    func passes(_ p: UnsafePointer<UInt8>, _ length: Int) -> Bool
+}
+
+/// One word: holding it is all.
+private struct NoCheck: NameCheck {
+    static let checksNames = false
+    @inline(__always) func passes(_ p: UnsafePointer<UInt8>, _ length: Int) -> Bool { true }
+}
+
+/// A search for more than one word, or an ending, laid out once for reading blocks: what each pass looks for, the endings
+/// first and then the words, as bytes with what to add to a name's byte so capitals match (`SearchBytes` has the same
+/// order). A folder's block reads them with nothing copied or counted: with arrays handed to each of 200,000 blocks, from
+/// four threads at once, it took ten times the search.
+private final class QueryPasses: @unchecked Sendable {
+    let bytes: SearchBytes
+    let count: Int
+    let needles: UnsafeMutableBufferPointer<UnsafeBufferPointer<UInt8>>
+    let folds: UnsafeMutableBufferPointer<UnsafeBufferPointer<UInt8>>
+    /// Each pass's text, for text with letters beyond A to Z, which is read as text. Empty for the rest.
+    let wide: [String]
+
+    init(_ query: SearchQuery) {
+        bytes = SearchBytes(query)
+        let texts = query.pieces
+        count = texts.count
+        wide = texts.map { $0.utf8.allSatisfy { $0 < 0x80 } ? "" : $0 }
+        needles = .allocate(capacity: max(count, 1))
+        folds = .allocate(capacity: max(count, 1))
+        for (k, text) in texts.enumerated() {
+            let (needle, fold) = SmallFileCatalogue.needle(text)
+            let n = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: max(needle.count, 1))
+            let f = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: max(fold.count, 1))
+            _ = n.initialize(from: needle)
+            _ = f.initialize(from: fold)
+            needles[k] = UnsafeBufferPointer(start: n.baseAddress, count: needle.count)
+            folds[k] = UnsafeBufferPointer(start: f.baseAddress, count: fold.count)
+        }
+    }
+
+    deinit {
+        for k in 0..<count {
+            UnsafeMutablePointer(mutating: needles[k].baseAddress)?.deallocate()
+            UnsafeMutablePointer(mutating: folds[k].baseAddress)?.deallocate()
+        }
+        needles.deallocate()
+        folds.deallocate()
+    }
+}
+
+/// The rest of a search for more than one word, or an ending (`SearchBytes.holds`), in a folder whose path holds `above`.
+/// A name an earlier pass over the same block found isn't counted again: it held what that pass looked for.
+private struct QueryCheck: NameCheck {
+    static let checksNames = true
+    unowned(unsafe) let bytes: SearchBytes
+    let above: UInt16
+    let first: Int
+    let pass: Int
+    @inline(__always) func passes(_ p: UnsafePointer<UInt8>, _ length: Int) -> Bool {
+        guard bytes.holds(p, length, above: above) else { return false }
+        var k = first
+        while k < pass {
+            if bytes.isIn(k, p, length) { return false }
+            k += 1
+        }
+        return true
     }
 }
 
@@ -213,29 +290,61 @@ final class SmallFileCatalogue: @unchecked Sendable {
         index.base.load(fromByteOffset: SmallFiles.indexHeader + id * 4, as: UInt32.self)
     }
 
-    /// Names holding the text, biggest first. Capitals don't matter, for any alphabet, as on the map. With a folder, only
-    /// what's in it and in the folders inside it. Nil when stopped.
-    /// With what an earlier search found, text that holds its text looks only among its matches, when it kept them.
+    /// Names the text finds, biggest first: as on the map (`SearchQuery`), with the folder a file is in and those above it
+    /// as its folders. With a folder, only what's in it and in the folders inside it. Nil when stopped.
+    /// With what an earlier search found, a search that narrows it looks only among its matches, when it kept them.
     func search(
         _ query: String, in tree: DiskTree, within folder: UInt32 = 0, after earlier: SmallFileResults? = nil, stop: StopFlag
     ) -> SmallFileResults? {
-        let wanted = query.precomposedStringWithCanonicalMapping.lowercased()
-        let needle = Array(wanted.utf8).filter { $0 != 0 }
-        guard !needle.isEmpty else { return SmallFileResults() }
-        // A small letter matches both cases of itself with 0x20 added to the name's byte; anything else must be equal.
-        let fold = needle.map { $0 &- 0x61 < 26 ? UInt8(0x20) : 0 }
+        search(SearchQuery(query), in: tree, within: folder, after: earlier, stop: stop)
+    }
+
+    func search(
+        _ query: SearchQuery, in tree: DiskTree, within folder: UInt32 = 0, after earlier: SmallFileResults? = nil, stop: StopFlag
+    ) -> SmallFileResults? {
+        guard !query.isEmpty else { return SmallFileResults() }
         let n = min(count, tree.count)
         let scope = Int(folder) < n ? folder : 0
-        if let kept = earlier?.kept, kept.cover(wanted, scope: scope, catalogue: identity) {
-            return narrow(kept.hits, to: wanted, needle, fold, scope: scope, in: tree, stop: stop)
+        if let kept = earlier?.kept, kept.cover(query, scope: scope, catalogue: identity) {
+            return narrow(kept.hits, to: query, scope: scope, in: tree, stop: stop)
         }
         let slices = SmallFiles.slices
         let found = UnsafeMutableBufferPointer<Slice>.allocate(capacity: slices)
         found.initialize(repeating: Slice())
         defer { found.deinitialize().deallocate() }
         let nodes = tree.nodes
-        needle.withUnsafeBufferPointer { needle in
-            fold.withUnsafeBufferPointer { fold in
+        if query.isOneWord {
+            let wanted = query.words[0]
+            let (needle, fold) = Self.needle(wanted)
+            needle.withUnsafeBufferPointer { needle in
+                fold.withUnsafeBufferPointer { fold in
+                    DispatchQueue.concurrentPerform(iterations: slices) { s in
+                        var slice = Slice()
+                        for id in (n * s / slices)..<(n * (s + 1) / slices) {
+                            if id & 1023 == 0, stop.isSet { return }
+                            let at = Int(entry(id)) * 8
+                            if at == 0 || at + 8 > Int(namesLength) { continue }
+                            if scope != 0, !tree.isInside(UInt32(id), scope) { continue }
+                            search(
+                                names.base + at, in: UInt32(id), nodes: nodes, needle: needle, fold: fold, wanted: wanted, check: NoCheck(),
+                                into: &slice)
+                        }
+                        found[s] = slice
+                    }
+                }
+            }
+        } else {
+            // Each folder's block is read for one piece its path doesn't already hold, and each name found there is checked
+            // for the rest. With an ending, that's the ending. Otherwise it's the longest word the folders don't have, or,
+            // when they have every word, each word in turn, as the name has to hold one of them itself.
+            let table = QueryPasses(query)
+            let held = Search.folderWords(table.bytes, in: tree, count: n)
+            let all = query.allWords, endings = query.endings.count, count = table.count
+            // A word of a letter or two is in nearly every name, so reading a block for it finds them all and checks each
+            // one: with one, the folders holding every word are read a name at a time instead (`searchEach`). Longer
+            // words are rare enough that reading for each is faster: 8 ms against 16 for two words every folder of a home holds.
+            let eachName = query.words.contains { $0.utf8.count <= 2 }
+            held.withUnsafeBufferPointer { held in
                 DispatchQueue.concurrentPerform(iterations: slices) { s in
                     var slice = Slice()
                     for id in (n * s / slices)..<(n * (s + 1) / slices) {
@@ -243,7 +352,22 @@ final class SmallFileCatalogue: @unchecked Sendable {
                         let at = Int(entry(id)) * 8
                         if at == 0 || at + 8 > Int(namesLength) { continue }
                         if scope != 0, !tree.isInside(UInt32(id), scope) { continue }
-                        search(names.base + at, in: UInt32(id), nodes: nodes, needle: needle, fold: fold, wanted: wanted, into: &slice)
+                        let above = held[id]
+                        let need = all & ~above
+                        // Words are longest first, so the lowest bit not held is the longest word the folders don't have.
+                        if endings == 0, need == 0, count > 1, eachName {
+                            // The folders hold every word, so any name holding one is a find.
+                            searchEach(names.base + at, in: UInt32(id), nodes: nodes, bytes: table.bytes, above: above, into: &slice)
+                            continue
+                        }
+                        let first = endings > 0 ? 0 : need != 0 ? endings + need.trailingZeroBitCount : endings
+                        let last = endings > 0 ? endings : need != 0 ? first + 1 : count
+                        for pass in first..<last {
+                            search(
+                                names.base + at, in: UInt32(id), nodes: nodes, needle: table.needles[pass], fold: table.folds[pass],
+                                wanted: table.wide[pass], check: QueryCheck(bytes: table.bytes, above: above, first: first, pass: pass),
+                                into: &slice)
+                        }
                     }
                     found[s] = slice
                 }
@@ -259,18 +383,27 @@ final class SmallFileCatalogue: @unchecked Sendable {
         results.top = listed(best, in: tree)
         if results.count <= SmallFiles.kept {
             let hits = found.flatMap(\.kept)
-            results.kept = KeptMatches(text: wanted, scope: scope, catalogue: identity, hits: hits)
+            results.kept = KeptMatches(query: query, scope: scope, catalogue: identity, hits: hits)
         }
         return results
     }
 
-    /// Only among an earlier search's matches: each name looked at again for the longer text, and what's been trashed
-    /// since left out.
-    private func narrow(
-        _ earlier: [Hit], to wanted: String, _ needle: [UInt8], _ fold: [UInt8], scope: UInt32, in tree: DiskTree, stop: StopFlag
-    ) -> SmallFileResults? {
+    /// A word as bytes to look for, and for each byte what to add to a name's byte so capitals match: a small letter
+    /// matches both cases of itself with 0x20 added; anything else must be equal.
+    fileprivate static func needle(_ wanted: String) -> (needle: [UInt8], fold: [UInt8]) {
+        let needle = Array(wanted.utf8).filter { $0 != 0 }
+        return (needle, needle.map { $0 &- 0x61 < 26 ? UInt8(0x20) : 0 })
+    }
+
+    /// Only among an earlier search's matches: each name looked at again for what's searched for now, and what's been
+    /// trashed since left out.
+    private func narrow(_ earlier: [Hit], to query: SearchQuery, scope: UInt32, in tree: DiskTree, stop: StopFlag) -> SmallFileResults? {
         let nodes = tree.nodes
+        let wanted = query.words.first ?? ""
+        let (needle, fold) = Self.needle(wanted)
         let plain = needle.allSatisfy { $0 < 0x80 }
+        let bytes = SearchBytes(query)
+        var above = FolderWords(bytes, in: tree)
         var results = SmallFileResults()
         var best = Top(SmallFiles.shown)
         var hits: [Hit] = []
@@ -279,17 +412,19 @@ final class SmallFileCatalogue: @unchecked Sendable {
             guard nodes[Int(hit.folder)].flags & NodeFlag.gone == 0 else { continue }
             let (p, length) = name(around: hit)
             let holds =
-                plain
-                ? Self.holds(needle, fold, in: p, length: length)
-                : String(decoding: UnsafeBufferPointer(start: p, count: length), as: UTF8.self).precomposedStringWithCanonicalMapping
-                    .lowercased().contains(wanted)
+                !query.isOneWord
+                ? bytes.holds(p, length, above: above.of(hit.folder))
+                : plain
+                    ? Self.holds(needle, fold, in: p, length: length)
+                    : String(decoding: UnsafeBufferPointer(start: p, count: length), as: UTF8.self).precomposedStringWithCanonicalMapping
+                        .lowercased().contains(wanted)
             guard holds else { continue }
             results.count += 1
             best.offer(hit)
             hits.append(hit)
         }
         results.top = listed(best, in: tree)
-        results.kept = KeptMatches(text: wanted, scope: scope, catalogue: identity, hits: hits)
+        results.kept = KeptMatches(query: query, scope: scope, catalogue: identity, hits: hits)
         return results
     }
 
@@ -305,14 +440,19 @@ final class SmallFileCatalogue: @unchecked Sendable {
         return false
     }
 
-    /// The biggest found, as files to list.
+    /// The biggest found, as files to list. The catalogue has no dates, so each listed file's is read from the disk: a
+    /// hundred or so, well under the time it took to find them.
     private func listed(_ best: Top, in tree: DiskTree) -> [SmallFile] {
         best.items.sorted(by: Hit.isBefore).map { hit in
             let (p, length) = name(around: hit)
             let name = String(decoding: UnsafeBufferPointer(start: p, count: length), as: UTF8.self)
             let kind = Kind(rawValue: ExtensionTable.shared.kind(name: p, length: length)) ?? .other
             let path = tree.path(hit.folder).map(PathMath.visible) ?? ""
-            return SmallFile(folder: hit.folder, folderPath: path, name: name, bytes: UInt64(hit.kb) << 10, kind: kind, onScreen: hit.folder)
+            var file = SmallFile(
+                folder: hit.folder, folderPath: path, name: name, bytes: UInt64(hit.kb) << 10, kind: kind, onScreen: hit.folder)
+            var facts = stat()
+            if let full = file.path, lstat(full, &facts) == 0 { file.modified = UInt32(clamping: facts.st_mtimespec.tv_sec) }
+            return file
         }
     }
 
@@ -368,12 +508,40 @@ final class SmallFileCatalogue: @unchecked Sendable {
         }
     }
 
-    /// One folder's block. Plain ASCII text is found by its first and last byte, sixteen places at a time, then checked in
-    /// full; text with any other letter needs each name as text, as on the map (`Search`).
+    /// One folder's block, a name at a time: each one a search for several words holds is a find.
     @inline(__always)
-    private func search(
+    private func searchEach(
+        _ block: UnsafeRawPointer, in folder: UInt32, nodes: UnsafeMutablePointer<Node>, bytes: SearchBytes, above: UInt16,
+        into slice: inout Slice
+    ) {
+        let count = Int(block.load(as: UInt32.self)), nameBytes = Int(block.load(fromByteOffset: 4, as: UInt32.self))
+        let sizes = block + 8
+        let start = block + 8 + 2 * count
+        let p = start.assumingMemoryBound(to: UInt8.self)
+        let offset = start - names.base
+        guard nameBytes > 0, offset + nameBytes <= Int(namesLength), nodes[Int(folder)].flags & NodeFlag.gone == 0 else { return }
+        var at = 0, i = 0
+        while at < nameBytes, i < count {
+            var to = at
+            while to < nameBytes && p[to] != 0 { to += 1 }
+            if bytes.holds(p + at, to - at, above: above) {
+                slice.count += 1
+                let hit = Hit(kb: sizes.loadUnaligned(fromByteOffset: 2 * i, as: UInt16.self), folder: folder, at: UInt64(offset + at))
+                slice.top.offer(hit)
+                if slice.kept.count < SmallFiles.kept { slice.kept.append(hit) }
+            }
+            at = to + 1
+            i += 1
+        }
+    }
+
+    /// One folder's block. Plain ASCII text is found by its first and last byte, sixteen places at a time, then checked in
+    /// full; text with any other letter needs each name as text, as on the map (`Search`). Each name found has to pass
+    /// `check` too.
+    @inline(__always)
+    private func search<Check: NameCheck>(
         _ block: UnsafeRawPointer, in folder: UInt32, nodes: UnsafeMutablePointer<Node>, needle: UnsafeBufferPointer<UInt8>,
-        fold: UnsafeBufferPointer<UInt8>, wanted: String, into slice: inout Slice
+        fold: UnsafeBufferPointer<UInt8>, wanted: String, check: Check, into slice: inout Slice
     ) {
         let count = Int(block.load(as: UInt32.self)), nameBytes = Int(block.load(fromByteOffset: 4, as: UInt32.self))
         let sizes = block + 8
@@ -385,6 +553,13 @@ final class SmallFileCatalogue: @unchecked Sendable {
         func record(_ i: Int, _ q: Int) {
             // Trashed since it was read: not on the disk to be found.
             guard i < count, nodes[Int(folder)].flags & NodeFlag.gone == 0 else { return }
+            if Check.checksNames {
+                // The whole name: back to the zero before it, and on to the zero after it.
+                var from = q, to = q
+                while from > 0 && p[from - 1] != 0 { from -= 1 }
+                while to < nameBytes && p[to] != 0 { to += 1 }
+                guard check.passes(p + from, to - from) else { return }
+            }
             slice.count += 1
             let hit = Hit(kb: sizes.loadUnaligned(fromByteOffset: 2 * i, as: UInt16.self), folder: folder, at: UInt64(offset + q))
             slice.top.offer(hit)

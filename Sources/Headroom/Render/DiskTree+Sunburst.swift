@@ -43,12 +43,15 @@ extension DiskTree {
     /// A folder cut by place is drawn as one stretch for each place. Coloured by place (`byPlace`), each stretch shows its
     /// place's colour; otherwise each is in the folder's own colour, as the folder it is.
     ///
-    /// What's in a folder goes round biggest first, or by name (`SortBy`). The band around the disk keeps its order.
+    /// What's in a folder goes round biggest first, newest first, or by name (`SortBy`). The band around the disk keeps its
+    /// order.
     func parts(_ sizes: RingSizes, byPlace: Bool = false, by sort: SortBy = .size) -> SunburstParts {
         var before: (@Sendable (UInt32, UInt32) -> Bool)?
-        if sort == .name {
-            let tree = self
-            before = { a, b in tree.comesFirst(byName: a, b) }
+        let tree = self
+        switch sort {
+        case .name: before = { a, b in tree.comesFirst(byName: a, b) }
+        case .date: before = { a, b in tree.comesFirst(byDate: a, b) }
+        case .size: break
         }
         if twoSides {
             return SunburstParts(

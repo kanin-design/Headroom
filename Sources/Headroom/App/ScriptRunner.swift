@@ -91,6 +91,10 @@ import SwiftUI
 ///     search text
 ///     found                    what the search found on the map and among the small files, once that's done, and how long
 ///                              the small files took
+///     finds                    the search's list as shown: title, first rows and their lines, the lit row, the card
+///     findclick 3 [2]          a click on that row of the search's list, or the second click of a double-click
+///     findhover 2 [cmd]        the pointer moving onto that row, with ⌘ held or not
+///     flags cmd|none           the modifier keys held change to these
 ///     smallfiles on|off        Edit › Search Small Files. Nothing after it: whether the map has its catalogue, and how big
 ///                              that is
 ///     panel on|off             show or hide the inspector, as its button does
@@ -240,7 +244,8 @@ enum ScriptRunner {
         "back": .map, "forward": .map,
         "rings": .map, "changeinfo": .map, "ringbench": .map, "piece": .map, "pointer": .map, "labelpoint": .map,
         "labelleave": .map, "panelhover": .map, "ringpoint": .map, "ringat": .map, "ringclick": .map, "labelclick": .map, "window": .map,
-        "search": .map, "found": .map, "smallfiles": .map, "sort": .map, "volume": .map, "sizes": .map,
+        "search": .map, "found": .map, "smallfiles": .map, "sort": .map, "volume": .map, "sizes": .map, "finds": .map,
+        "findclick": .map, "findhover": .map, "flags": .map,
         "titlemenu": .menus, "menu": .menus, "action": .menus, "clipboard": .menus, "menubar": .menus, "key": .menus,
         "menuitem": .menus, "copyroute": .menus, "keydown": .menus, "type": .menus, "keys": .menus,
         "tick": .plan, "plan": .plan, "recommended": .plan, "boxes": .plan, "box": .plan, "point": .plan, "pointat": .plan,
@@ -985,6 +990,82 @@ enum ScriptRunner {
             for file in found.top.prefix(5) {
                 print("  \(file.name) · \(DiskTree.friendly(file.folderPath)) · \(formatBytes(file.bytes))")
             }
+        case "finds":
+            // The search's list as shown: its title, the first rows with the line under each, the lit row, and the card.
+            // Typing starts the search a moment later, off the main thread: wait for it to start, then to end.
+            try? await Task.sleep(for: .milliseconds(200))
+            let started = CFAbsoluteTimeGetCurrent()
+            while model.isSearchRunning, CFAbsoluteTimeGetCurrent() - started < 5 { try? await Task.sleep(for: .milliseconds(20)) }
+            guard let tree = model.tree else { break }
+            let rows = model.searchRows
+            print("finds for \"\(model.searchText)\", keyboard with \(mainWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? "none")")
+            print(
+                "finds: \(model.searchResults.count) found · \(formatBytes(model.searchBytes))"
+                    + (model.searchFolderName.map { " in \($0)" } ?? "") + ", \(rows.count) rows, sorted by \(model.sortBy.rawValue)")
+            var lastFolder: String?
+            for (i, row) in rows.prefix(8).enumerated() {
+                let name: String, folder: String, date: UInt32
+                switch row {
+                case .map(let node):
+                    name = tree.name(node)
+                    folder = tree.path(tree.nodes[Int(node)].parent) ?? ""
+                    date = tree.newest[Int(node)]
+                case .small(let file):
+                    name = file.name
+                    folder = file.folderPath
+                    date = file.modified
+                }
+                let line = folder == lastFolder ? "(same folder)" : DiskTree.friendly(folder)
+                lastFolder = folder
+                let lit = row == model.searchCursor ? "▶" : " "
+                print("  \(lit) \(i) \(name) · \(line)\(model.sortBy == .date ? " · \(date)" : "")")
+            }
+            let lit = model.searchCursor.flatMap { rows.firstIndex(of: $0) }.map(String.init) ?? "none"
+            let card = (model.look.map { tree.name($0.node) } ?? "closed") + (model.peeking ? " (held open by ⌘)" : "")
+            print("  lit: \(lit), card: \(card), keys act on: \(model.actionTarget.nodes.map { tree.name($0) })")
+            // Where the card is against the lit row and the list, on the screen, top edges counted down from the screen's top.
+            if let w = LookPanel.shared.window, w.isVisible, let screen = w.screen ?? NSScreen.main {
+                let top = screen.frame.maxY, card = w.frame
+                var line = "  card window: \(Int(card.width))x\(Int(card.height)), top \(Int(top - card.maxY)) to \(Int(top - card.minY))"
+                line += LookPanel.shared.besideFind ? ", beside the list" : ", where it was left"
+                if let row = model.searchCursor, let place = model.screenPlace(of: row) {
+                    line += "; lit row top \(Int(top - place.row.maxY)) to \(Int(top - place.row.minY))"
+                    line += ", list's left edge \(Int(place.list.minX)), card's right edge \(Int(card.maxX))"
+                }
+                print(line)
+            }
+        case "findclick":
+            // findclick 3 is a click on the fourth row of the search's list; findclick 3 2 the second click of a double-click.
+            let numbers = argument.split(separator: " ").compactMap { Int($0) }
+            let rows = model.searchRows
+            guard let at = numbers.first, rows.indices.contains(at) else {
+                print("findclick \(argument): no such row")
+                break
+            }
+            model.clickFind(rows[at], clicks: numbers.count > 1 ? numbers[1] : 1)
+            try? await Task.sleep(for: .milliseconds(300))
+        case "findhover":
+            // findhover 2 cmd: the pointer moves onto that row, with ⌘ held or not. The real pointer doesn't move.
+            let words = argument.split(separator: " ")
+            let rows = model.searchRows
+            guard let first = words.first, let at = Int(first), rows.indices.contains(at) else {
+                print("findhover \(argument): no such row")
+                break
+            }
+            model.cursorPointer = nil
+            model.pointerMoved(onFind: rows[at], command: words.contains("cmd"))
+            try? await Task.sleep(for: .milliseconds(300))
+        case "flags":
+            // flags cmd, flags none: the modifier keys held change, as the app hears it.
+            guard let w = mainWindow else { break }
+            let flags: NSEvent.ModifierFlags = argument.contains("cmd") ? .command : []
+            if let event = NSEvent.keyEvent(
+                with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: w.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55)
+            {
+                NSApp.sendEvent(event)
+            }
+            try? await Task.sleep(for: .milliseconds(300))
         case "sort":
             // sort name, sort size: as View › Sort By does.
             if let order = SortBy(rawValue: argument) { model.sortBy = order }

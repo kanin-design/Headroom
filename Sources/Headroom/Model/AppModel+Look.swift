@@ -117,28 +117,43 @@ extension AppModel {
     // MARK: Opening and closing
 
     func toggleLook() {
-        if look != nil { closeLook() } else { openLook(actionTarget) }
+        // Opened by holding ⌘ over the list: it stays open now, as if ⌘Y had opened it.
+        if peeking {
+            peeking = false
+            return
+        }
+        guard look == nil else {
+            closeLook()
+            return
+        }
+        // From the search field, the keyboard stays there, so the arrows go on through what was found, the card following.
+        if let node = actionTarget.single { openLook(node, keepingKeyboard: typingInSearch) }
     }
 
     func openLook(_ thing: NamedThing) {
         if let node = thing.single { openLook(node) }
     }
 
-    func openLook(_ node: UInt32, onLeft keptSide: Bool? = nil) {
+    /// `keepingKeyboard` when it's opened from the search's list, which goes on taking the keys.
+    func openLook(_ node: UInt32, onLeft keptSide: Bool? = nil, keepingKeyboard: Bool = false) {
         guard tree != nil else { return }
         // On the far side of the ring from the piece it's about.
         var onLeft = true
         if node != focus, let at = engine.layout.piece(of: node) { onLeft = sin(engine.layout.pieces[at].midAngle) >= 0 }
         lookCursor = nil
+        // Opened on a row of what was found that the pointer is on: the row lights, as holding ⌘ over it lights it, and the
+        // card sits beside it.
+        if isSearching, pointerOnFind == .map(node), searchCursor != .map(node) { searchCursor = .map(node) }
         Motion.animate(.spring(response: 0.32, dampingFraction: 0.86)) { look = Look(node: node, onLeft: keptSide ?? onLeft) }
         LookPanel.shared.show(for: self)
-        mapView?.window?.makeFirstResponder(mapView)
+        if !keepingKeyboard { mapView?.window?.makeFirstResponder(mapView) }
         watchLookEvents()
         chart.hold(look?.node)
     }
 
     func closeLook() {
         guard look != nil else { return }
+        peeking = false
         lookCursor = nil
         LookPanel.shared.hide()
         Motion.animate(.spring(response: 0.28, dampingFraction: 0.9)) { look = nil }

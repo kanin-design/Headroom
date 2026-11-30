@@ -145,8 +145,11 @@ final class AppModel {
             refreshShownRows()
             refreshChangeRows()
             visitChanged()
-            // A search lists what's in the folder in view.
-            if isSearching { runSearch() }
+            // A search lists what's in the folder in view, unless the ring went there to show a file it found.
+            if isSearching, !showingFind {
+                searchKeptTo = nil
+                runSearch()
+            }
         }
     }
     /// What the card Shift-Space opens is showing, when it's open.
@@ -190,6 +193,8 @@ final class AppModel {
             guard sortBy != oldValue else { return }
             if Self.remembersWindow { UserDefaults.standard.set(sortBy.rawValue, forKey: Self.sortKey) }
             relayout(.settle)
+            // A search lists the first of what it found in this order.
+            if isSearching { runSearch() }
         }
     }
     private static let sortKey = "sortBy"
@@ -436,6 +441,31 @@ final class AppModel {
         }
     }
     var searchResults: [UInt32] = []
+    /// The first of what the search found on the map, in the order chosen (`Search.first`): what the inspector lists.
+    var searchListed: [UInt32] = []
+    /// How much what the search found on the map takes, a folder and what's found inside it counted once.
+    var searchBytes: UInt64 = 0
+    /// The folder the search keeps to while you look at what it found: a click on a file found takes the ring to its
+    /// folder, and the list stays as it was. Nil: the folder in view.
+    @ObservationIgnored var searchKeptTo: UInt32?
+    /// Set while the ring goes to a file the search found, so the search doesn't follow it there.
+    @ObservationIgnored var showingFind = false
+    /// The row of what was found that Return and the keys act on, lit in the list.
+    var searchCursor: SearchRow?
+    /// Where the pointer was when ↓ or ↑ last moved the lit row. Until it moves, the keys act on the lit row and not on the
+    /// row that scrolled under it.
+    @ObservationIgnored var cursorPointer: CGPoint?
+    /// The card is open because ⌘ is held over the list, and closes when ⌘ is let go.
+    @ObservationIgnored var peeking = false
+    /// The row the last click chose, for a double-click on it.
+    @ObservationIgnored var clickedFind: SearchRow?
+    /// The row of what was found the pointer is on, if it's on one.
+    @ObservationIgnored var pointerOnFind: SearchRow?
+    /// Where the lit row is in the list (`FindsList`), as the list last laid it out: the card sits beside it.
+    @ObservationIgnored var litFindFrame: (row: SearchRow, frame: CGRect)?
+    /// The list of what was found, as AppKit has it, to turn a place in it into a place on the screen.
+    @ObservationIgnored weak var findsView: NSView?
+    @ObservationIgnored var searchKeyWatch: Any?
     /// Something is typed in the search field, so the inspector lists what it finds, wherever the keyboard is.
     var isSearching: Bool { !searchText.isEmpty }
     /// Whether small files, under 1 MiB and so not on the map, are written down as the disk is read, and searched
@@ -581,6 +611,7 @@ final class AppModel {
         guard !didStart else { return }
         didStart = true
         watchBackAndForwardKeys()
+        watchSearchKeys()
         loadPlan()
         loadBackup()
         // Asking for each folder is gone: it brought up a prompt per folder, and still left the rest needing Full Disk Access.
@@ -951,6 +982,9 @@ final class AppModel {
                 // The end of a scan you've been watching: its folders are the same ones, so you simply stay where you are.
                 let sameScan = self.tree?.scanID == newTree.scanID
                 var newFocus: UInt32?
+                // A search kept to a folder, while the ring shows a file it found, keeps to it on the new map, by its path.
+                let keepsSearch = self.searchKeptTo != nil
+                let keptSearchPath = self.searchKeptTo.flatMap { $0 == 0 ? nil : self.tree?.path($0) }
                 if !sameScan {
                     self.pointedThing = nil
                     self.closeLook()
@@ -975,7 +1009,10 @@ final class AppModel {
                 if let madePair, !sameScan { self.readyPair = madePair }
                 if (self.showGhosts || self.showDriveSide) && (madePair == nil || sameScan) { DispatchQueue.main.async { self.applyGhosts() } }
                 // Only now, so what moving there sets off reads the new tree with the new tree's numbers.
+                self.showingFind = keepsSearch
                 if let newFocus { self.focus = newFocus }
+                self.showingFind = false
+                if keepsSearch, !sameScan { self.searchKeptTo = keptSearchPath.map { newTree.find(path: $0) ?? 0 } ?? 0 }
                 self.resolvePlanSynchronously(in: newTree)
                 self.adopt(worked)
                 // Copies looks again whenever there's a new map of the whole disk, remembering what hasn't changed.
@@ -1960,37 +1997,47 @@ final class AppModel {
 
     /// What a search was for, on which map as it was then.
     private struct SearchKey: Equatable {
-        let query: String
+        let query: SearchQuery
         let tree: ObjectIdentifier
         let version: Int
         let count: Int
         let folder: UInt32
 
         /// Whether what this found is all there is to look among for the next: the same map, unchanged, the same folder,
-        /// and text that holds this text.
+        /// and a search that narrows this one (`SearchQuery.narrows`).
         func narrows(_ next: SearchKey) -> Bool {
-            tree == next.tree && version == next.version && count == next.count && folder == next.folder
-                && Search.narrows(next.query, from: query)
+            tree == next.tree && version == next.version && count == next.count && folder == next.folder && next.query.narrows(from: query)
         }
+    }
+
+    /// The folder a search looks in: the one it keeps to while the ring shows a file it found, or the one in view.
+    var searchScope: UInt32 {
+        let scope = searchKeptTo ?? focus
+        return Int(scope) < (tree?.count ?? 0) ? scope : 0
     }
 
     /// The map and the small files, at once and off the main thread, shown together when both are done. A search still
     /// going when there's a newer one is dropped, and until the newer one is done the last one's finds stay shown.
-    /// `typed` when only the text may have changed: the same text again is left alone, and text that holds the last looks
-    /// only among what it found. Anything else that changes what's found searches it all again.
+    /// `typed` when only the text may have changed: the same text again is left alone, and a search that narrows the last
+    /// looks only among what it found. Anything else that changes what's found searches it all again. What's listed is the
+    /// first in the order chosen, worked out here too: 100,000 finds by name take tens of milliseconds to put in order.
     func runSearch(typed: Bool = false) {
         guard let tree else { return }
-        let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        // Only what's in the folder in view, as the ring shows only that.
-        let folder = Int(focus) < tree.count ? focus : 0
+        let text = searchText.trimmingCharacters(in: .whitespaces)
+        let query = SearchQuery(text)
+        // Only what's in the folder the search keeps to, which is the one in view unless a file it found is.
+        let folder = searchScope
         let key = SearchKey(query: query, tree: ObjectIdentifier(tree), version: treeVersion, count: tree.count, folder: folder)
         if typed, key == searchStarted { return }
         searchStop?.set()
-        guard query.count >= 2 else {
+        guard text.count >= 2, !query.isEmpty else {
             searchStarted = nil
             searchShown = nil
             isSearchRunning = false
             searchResults = []
+            searchListed = []
+            searchBytes = 0
+            searchCursor = nil
             smallFound = nil
             chart.clearHighlight()
             return
@@ -1999,6 +2046,7 @@ final class AppModel {
         let earlier = typed && searchShown?.narrows(key) == true ? searchResults : nil
         let small = smallFilesPlan(on: tree)
         let earlierSmall = smallFound
+        let order = sortBy
         let stop = StopFlag()
         searchStop = stop
         isSearchRunning = true
@@ -2015,6 +2063,8 @@ final class AppModel {
             }
             let smallDone = DispatchTime.now()
             let found = await onMap
+            let listed = Search.first(Search.listed, of: found, by: order, in: tree)
+            let bytes = Search.bytes(of: found, in: tree)
             let done = DispatchTime.now()
             await MainActor.run {
                 guard !stop.isSet else { return }
@@ -2028,8 +2078,11 @@ final class AppModel {
                 self.smallSearchMilliseconds = Double(smallDone.uptimeNanoseconds - began.uptimeNanoseconds) / 1e6
                 self.searchShown = key
                 self.searchResults = found
+                self.searchListed = listed
+                self.searchBytes = bytes
                 self.highlight(nodes: Array(found.prefix(400)))
                 self.show(smallFiles, for: small)
+                self.placeCursor(fresh: typed)
             }
         }
     }
@@ -2037,10 +2090,11 @@ final class AppModel {
     /// The folder a search is narrowed to, by name: the one in view. On both disks, at their top, the folder they're of.
     /// Nil for the whole disk.
     var searchFolderName: String? {
-        if let pair, pair.tree === tree, focus == 0 || focus == pair.macSide {
+        let scope = searchScope
+        if let pair, pair.tree === tree, scope == 0 || scope == pair.macSide {
             return pair.realFolder == 0 ? nil : bareTree.map { $0.name(pair.realFolder) } ?? (pair.macPath as NSString).lastPathComponent
         }
-        return focus == 0 ? nil : displayName(focus)
+        return scope == 0 ? nil : displayName(scope)
     }
 
     // MARK: Small files
@@ -2074,7 +2128,7 @@ final class AppModel {
     /// drawn back in are added after the map's own nodes, so the numbers are the same. Both disks number the Mac's half anew,
     /// and the drive's half has no catalogue: nil there.
     private func smallFilesPlace(on tree: DiskTree) -> (DiskTree, UInt32)? {
-        let folder = Int(focus) < tree.count ? focus : 0
+        let folder = Int(searchScope) < tree.count ? searchScope : 0
         guard let map = bareTree, catalogue(for: tree) == nil else { return (tree, folder) }
         if let pair, pair.tree === tree {
             if folder != 0 && pair.isOnDrive(folder) { return nil }

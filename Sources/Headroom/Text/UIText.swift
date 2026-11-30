@@ -64,6 +64,8 @@ enum UIText {
         static let sortBy = "Sort By"
         /// Sort By's choice: by name. View › Sort By › Name, and the toolbar's Sort By picker.
         static let sortByName = "Name"
+        /// Sort By's choice: newest first. View › Sort By › Date Modified, and the toolbar's Sort By picker.
+        static let sortByDate = "Date Modified"
         /// Sort By's choice: biggest first. View › Sort By › Size, and the toolbar's Sort By picker.
         static let sortBySize = "Size"
 
@@ -252,7 +254,7 @@ enum UIText {
         /// The tooltip on Backed Up, the Copies view's name in Backup.
         static let backedUpHelp = "Backed up or not"
         /// The tooltip on the Sort By menu.
-        static let sortByHelp = "Sort by name or size"
+        static let sortByHelp = "Sort by name, date modified or size"
         /// The tooltip on Scan Again.
         static let scanAgainHelp = "Rescan everything at full speed"
         /// The button that closes the inspector, and its tooltip, while it's open.
@@ -1311,14 +1313,31 @@ enum UIText {
 
         /// The panel while searching, and the small files listed under it.
         enum Search {
-            /// The title, searching in a folder. inFolder("12", "Documents") → "12 in Documents"
-            static func inFolder(_ count: String, _ folder: String) -> String { "\(count) in \(folder)" }
-            /// The title, searching the whole disk. found("12") → "12 found"
-            static func found(_ count: String) -> String { "\(count) found" }
-            /// The title, searching the whole disk with small files listed too. onTheMap("12") → "12 on the map"
-            static func onTheMap(_ count: String) -> String { "\(count) on the map" }
-            /// Under the title when the list is cut.
-            static let top120Shown = "Top 120 shown"
+            /// The title, searching in a folder, with how much it all takes. inFolder("12", "Documents", "4.1 GB") →
+            /// "12 in Documents · 4.1 GB"
+            static func inFolder(_ count: String, _ folder: String, _ size: String) -> String { "\(count) in \(folder) · \(size)" }
+            /// The title, searching the whole disk. found("12", "4.1 GB") → "12 found · 4.1 GB"
+            static func found(_ count: String, _ size: String) -> String { "\(count) found · \(size)" }
+            /// The title, searching the whole disk with small files listed too. onTheMap("12", "4.1 GB") →
+            /// "12 on the map · 4.1 GB"
+            static func onTheMap(_ count: String, _ size: String) -> String { "\(count) on the map · \(size)" }
+            /// Under the title when the list is cut: the first 120 in the order chosen.
+            static let top120Shown = "First 120 shown"
+            /// Sorted by Date Modified, the line under a find: when it changed, then its folder. dated("12 Nov", "Movies") →
+            /// "12 Nov · Movies"
+            static func dated(_ date: String, _ folder: String) -> String { "\(date) · \(folder)" }
+            /// The ? beside the title (tooltip).
+            static let helpButton = "Searching"
+            /// What the ? shows: how to search and the keys, a line each.
+            static let helpRows: [(term: String, means: String)] = [
+                ("bad s02", "Words in any order, in the name or its folders."),
+                (".mp4", "Names that end with it. Several mean any of them."),
+                ("\"…\"", "Exactly this, spaces and all."),
+                ("↓ ↑ ↩", "Move through what's found, and open it."),
+                ("⌘", "Hold for Quick Look. ⌘Y keeps it open."),
+            ]
+            /// Under those.
+            static let helpFooter = "A click shows where a file is and keeps the list. A double-click opens it."
             /// The heading of files under 1 MiB, with Search Small Files on.
             static let smallFiles = "Small Files"
             /// That heading's tooltip.

@@ -84,6 +84,9 @@ enum Kit {
         static let hairline = Color.white.opacity(0.07)
         /// A row under the pointer.
         static let hover = Color.white.opacity(0.07)
+        /// The row the keys act on in a list you can walk through: a step brighter than one under the pointer, so the two
+        /// can't be confused.
+        static let lit = Color.white.opacity(0.12)
         /// The empty part of a bar or a ring.
         static let track = Color.white.opacity(0.08)
         /// A control at rest: a pill, a round button, a chip.

@@ -74,7 +74,7 @@ struct ListRow<Mark: View, Trailing: View>: View {
         .padding(.vertical, compact ? 1.5 : (share == nil ? Kit.Space.small : Kit.Space.medium))
         .background(
             RoundedRectangle(cornerRadius: compact ? Kit.Radius.small : Kit.Radius.row, style: .continuous)
-                .fill((isHovered && onTap != nil) || isLit ? Kit.Fill.hover : .clear)
+                .fill(isLit ? Kit.Fill.lit : isHovered && onTap != nil ? Kit.Fill.hover : .clear)
         )
         .contentShape(Rectangle())
         .onHover { inside in
@@ -145,11 +145,18 @@ private struct ShareLine: View {
 /// The dot a row of the map's things wears, in the colour its piece has on the ring.
 struct ListDot: View {
     let colour: Color
+    /// A folder's dot is open, a file's solid: what goes in, and what opens.
+    var isOpen = false
 
     var body: some View {
-        Circle()
-            .fill(colour)
-            .frame(width: ListDot.size, height: ListDot.size)
+        Group {
+            if isOpen {
+                Circle().strokeBorder(colour, lineWidth: 1.5)
+            } else {
+                Circle().fill(colour)
+            }
+        }
+        .frame(width: ListDot.size, height: ListDot.size)
     }
 
     /// Its slot: a list of dots lines its names up a dot's width in, not a tick's.

@@ -72,9 +72,9 @@ Each folder is a segment of the map, sized by the space it uses and coloured by 
 folders stay together. Point to an item to see its name, size and when it was last used. Click a folder to open it, and
 click the centre of the map to go back up.
 
-What's in a folder goes round from 12 o'clock biggest first, or by name: the **Sort By** button beside Scan Again, or
-**View › Sort By**. By name, a season's episodes go round in order, as the Finder lists them, and the lists of a folder
-and of what a search finds follow.
+What's in a folder goes round from 12 o'clock biggest first, newest first, or by name: the **Sort By** button beside
+Scan Again, or **View › Sort By**. By name, a season's episodes go round in order, as the Finder lists them, and the
+lists of a folder and of what a search finds follow.
 
 ### Free Up
 
@@ -118,8 +118,17 @@ you open it, and never reads a file that's only in iCloud.
 
 ![Search: 80 matches for "mkv", each with its path and size, all of them highlighted on the map](docs/search.jpg)
 
-Press ⌘F and type. Matches are listed as you type, largest first, with their path and size, and highlighted on the map.
-Search ignores case and accents, in any alphabet.
+Press ⌘F and type. Matches are listed as you type, in the Sort By order, with their path and size, and highlighted on
+the map. The title says how many and how much they take. Search ignores case and accents, in any alphabet.
+
+- **Several words**, in any order: each in the name or in a folder above it, and at least one in the name.
+  `breaking e03` finds `S02E03 - Title.mkv` in `Breaking Bad/Season 2`.
+- **`.mp4`** finds names that end with it. `.mp4 .mkv` finds either.
+- **Quotes** find text exactly, spaces and all: `"breaking bad"`.
+- **↓ ↑** move through what's found while you type, and **Return** opens it, so a film plays. **Hold ⌘** for Quick
+  Look on the row you point at or step to, opened beside it; **⌘Y** keeps it open.
+- **A click** shows where a file is on the map, and the list stays. A double-click opens it. Drag a row onto a player,
+  Mail or a Finder folder.
 
 Files under 1 MiB are too small to be pieces on the map, so they're listed apart, under **Small Files**. Their names are
 written to a catalogue in `~/Library/Caches` as the disk is scanned, and searched there, so they take no memory.
@@ -213,7 +222,9 @@ click **Clean**.
 | ⇧⌘↑ | Back to the whole disk |
 | ⌃⌘I | Show or hide the inspector |
 | ⌘F | Search |
-| ⌃⌥⌘1, ⌃⌥⌘7 | Sort by name, by size |
+| ⌃⌥⌘1, ⌃⌥⌘5, ⌃⌥⌘7 | Sort by name, by date modified, by size |
+| ↓ ↑, Return | In the search field: move through what's found, and open it |
+| Hold ⌘, ⌘Y | Quick Look while held, or until closed |
 | Space | Select or deselect the item you're pointing to (in Backup, a folder's files) |
 | Shift-Space | Quick Look |
 | Esc | Back out, the way you came in |
@@ -226,7 +237,8 @@ click **Clean**.
 | ⌘R | Rescan at full speed |
 | Hold ⌥ in Free Up | Preview the disk after cleaning |
 
-Keys apply to the item you're pointing to, otherwise to what's selected, otherwise to the folder you're in.
+Keys apply to the item you're pointing to, otherwise to what's selected, otherwise to the folder you're in. While you type
+in the search field, they apply to the lit row of what's found.
 
 With Reduce Motion on, the map fades between folders instead of zooming. VoiceOver reads the map as a list of what's in
 the folder you're in, largest first. Activating an item does the same as clicking it.
