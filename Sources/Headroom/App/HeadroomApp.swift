@@ -181,6 +181,14 @@ private struct ShowMovedFilesCommand: View {
     }
 }
 
+private struct LeaveNotesCommand: View {
+    let model = AppModel.shared
+
+    var body: some View {
+        Toggle(UIText.Menu.leaveNotes, isOn: Binding(get: { model.leavesNotes }, set: { model.setLeavesNotes($0) }))
+    }
+}
+
 /// A menu item that opens one of the app's windows, after doing `first`.
 private struct OpenWindowCommand: View {
     let title: String
@@ -285,6 +293,7 @@ struct HeadroomApp: App {
                 Button(UIText.Shared.backup) { AppModel.shared.setLens(.backup) }
                     .keyboardShortcut("5", modifiers: .command)
                 ShowMovedFilesCommand()
+                LeaveNotesCommand()
                 Divider()
                 Button(UIText.Shared.back) { AppModel.shared.goBack() }
                     .keyboardShortcut("[", modifiers: .command)

@@ -42,6 +42,7 @@ enum AgentBackup {
                 ]
             },
             "moved_in_all": model.movedNotes.count,
+            "leaves_notes": model.leavesNotes,
             "smallest_file": BackupState.smallest,
             "being_worked_on": model.driveJob?.isRunning == true,
         ]
@@ -111,7 +112,7 @@ enum AgentBackup {
             if let job = model.driveJob, !job.isRunning,
                 ObjectIdentifier(job) != before || job.finished.map({ Date().timeIntervalSince($0) < 2 }) == true
             {
-                return report(job)
+                return report(job, leavesNotes: model.leavesNotes)
             }
             try? await Task.sleep(for: .milliseconds(300))
         }
@@ -121,7 +122,7 @@ enum AgentBackup {
         return ["finished": false, "note": "Nothing moved yet. Call wait_for_backup again to keep waiting."]
     }
 
-    private static func report(_ job: DriveJob) -> [String: Any] {
+    private static func report(_ job: DriveJob, leavesNotes: Bool) -> [String: Any] {
         [
             "finished": true,
             "summary": job.summary,
@@ -136,7 +137,10 @@ enum AgentBackup {
                 return row
             },
             "note": job.kind == .move
-                ? "Each moved file left a note where it was. The originals are in the Trash: emptying it frees the space, and Undo restores them until then."
+                ? (leavesNotes
+                    ? "Each moved file left a note where it was."
+                    : "Each moved file is on Headroom's record. Notes are off, so nothing is left where it was.")
+                    + " The originals are in the Trash: emptying it frees the space, and Undo restores them until then."
                 : "",
         ]
     }

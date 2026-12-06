@@ -60,12 +60,24 @@ enum DriveListings {
         return try? JSONDecoder().decode(DriveListing.self, from: data)
     }
 
+    /// What reading a folder on a drive found.
+    struct Read {
+        var files: [String: DriveListing.File]
+        /// Everything in it could be read. When something couldn't, as when the drive is unplugged halfway, this is less
+        /// than what's there, and it mustn't take the place of what was known.
+        var isWhole: Bool
+    }
+
     /// Every file under a folder on a drive, by its path from the folder, leaving out what macOS and Headroom keep there for
     /// themselves. Nil when it was stopped. Folders are read side by side, as reading one waits on the drive.
-    static func read(_ folder: String, stop: LockedFlag? = nil) -> [String: DriveListing.File]? {
+    static func read(_ folder: String, stop: LockedFlag? = nil) -> Read? {
         let walk = FolderWalk(top: folder)
         DispatchQueue.concurrentPerform(iterations: walk.workers) { _ in walk.work(stop: stop) }
-        return stop?.value == true ? nil : walk.found
+        if stop?.value == true { return nil }
+        // Something that has gone while its drive is still there is simply gone. Anything else that wouldn't read, or
+        // anything at all once the drive isn't there, leaves the listing short.
+        let isWhole = walk.couldntRead == 0 && (walk.gone == 0 || DriveMover.driveIsThere(for: folder))
+        return Read(files: walk.found, isWhole: isWhole)
     }
 
     /// Reads a drive's folders on several threads: each takes a folder that's waiting, reads what's in it, and leaves the
@@ -79,6 +91,9 @@ enum DriveListings {
         private var waiting: [(path: String, rel: String)]
         private var reading = 0
         private var parts: [[String: DriveListing.File]] = []
+        /// Folders and files that weren't there when they were asked for, and ones that wouldn't read for another reason.
+        private(set) var gone = 0
+        private(set) var couldntRead = 0
 
         init(top: String) { waiting = [(top, "")] }
 
@@ -92,16 +107,29 @@ enum DriveListings {
 
         func work(stop: LockedFlag?) {
             var mine: [String: DriveListing.File] = [:]
+            var gone = 0, couldntRead = 0
+            /// Counts something that didn't read, by why.
+            func failed(_ why: Int32) { if why == ENOENT { gone += 1 } else { couldntRead += 1 } }
             while let (path, rel) = next() {
                 var inside: [(path: String, rel: String)] = []
-                if stop?.value != true, let names = try? FileManager.default.contentsOfDirectory(atPath: path) {
+                if stop?.value != true {
+                    let names: [String]
+                    do {
+                        names = try FileManager.default.contentsOfDirectory(atPath: path)
+                    } catch {
+                        failed(Self.reason(error))
+                        names = []
+                    }
                     for name in names {
                         if stop?.value == true { break }
                         if Self.skip.contains(name) || name.hasPrefix("._") || name.hasSuffix(".hrpart") { continue }
                         let full = path + "/" + name
                         let here = rel.isEmpty ? name : rel + "/" + name
                         var info = stat()
-                        guard lstat(full, &info) == 0 else { continue }
+                        guard lstat(full, &info) == 0 else {
+                            failed(errno)
+                            continue
+                        }
                         let kind = info.st_mode & S_IFMT
                         if kind == S_IFDIR {
                             inside.append((full, here))
@@ -116,7 +144,16 @@ enum DriveListings {
             }
             condition.lock()
             parts.append(mine)
+            self.gone += gone
+            self.couldntRead += couldntRead
             condition.unlock()
+        }
+
+        /// The system's reason a folder wouldn't open.
+        private static func reason(_ error: Error) -> Int32 {
+            let error = error as NSError
+            if let under = error.userInfo[NSUnderlyingErrorKey] as? NSError, under.domain == NSPOSIXErrorDomain { return Int32(under.code) }
+            return error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError ? ENOENT : EIO
         }
 
         /// A folder to read, or nil when there are none left and none still being read.

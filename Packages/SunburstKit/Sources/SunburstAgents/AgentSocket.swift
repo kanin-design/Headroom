@@ -79,14 +79,31 @@ final class AgentConnection: @unchecked Sendable {
     /// A line longer than this ends the connection: `longestRequest` for what agents send, more for what the app answers,
     /// which can carry a picture.
     let longestLine: Int
+    /// How long a write waits for the other end to read, in seconds. One that reads nothing for this long has gone.
+    static let patience = 30.0
+    /// As much as may wait to be written. Past it the other end isn't reading what it asks for, and is hung up on.
+    static let mostWaiting = 64 << 20
+    private let mostWaiting: Int
 
     private let writes = DispatchQueue(label: "agent.writes")
-    private let lock = NSLock()
+    /// Held across a write, and by the reading thread to close: nothing is written to a number that's been closed.
+    private let writing = NSLock()
+    /// Guards `closed` and `waiting` for what mustn't wait behind a write. `closed` changes under both locks, so either
+    /// one is enough to read it.
+    private let state = NSLock()
     private var closed = false
+    /// Bytes handed to `send` and not written yet.
+    private var waiting = 0
 
-    init(fd: Int32, longestLine: Int = AgentConnection.longestRequest) {
+    init(
+        fd: Int32, longestLine: Int = AgentConnection.longestRequest, patience: Double = AgentConnection.patience,
+        mostWaiting: Int = AgentConnection.mostWaiting
+    ) {
         self.fd = fd
         self.longestLine = longestLine
+        self.mostWaiting = mostWaiting
+        var limit = timeval(tv_sec: Int(patience), tv_usec: Int32((patience - patience.rounded(.down)) * 1_000_000))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
     }
 
     /// Reads until the other end hangs up, handing over each line as it's complete, then closes the connection. Blocks: call
@@ -113,40 +130,72 @@ final class AgentConnection: @unchecked Sendable {
             searched = pending.count
             if pending.count > longestLine { break }
         }
+        // A write still waiting for an agent that has stopped reading fails now, and lets go of the lock. Only the writing
+        // side: with the reading side already at its end, shutting both is refused, and the write would wait on.
+        shutdown(fd, SHUT_WR)
         // Closed here and nowhere else, so its number can't be handed to another connection while this one still reads.
-        lock.withLock {
-            closed = true
-            close(fd)
+        writing.withLock {
+            state.withLock {
+                closed = true
+                close(fd)
+            }
         }
     }
 
-    /// Sends one line. In order, and never on the caller's thread: a slow reader holds up only itself.
+    /// Sends one line. In order, and never on the caller's thread: a slow reader holds up only itself. One that doesn't read
+    /// at all is hung up on: when a write has waited `patience`, or more than `mostWaiting` is waiting.
     func send(_ line: Data) {
+        let size = line.count + 1
+        let tooMuch = state.withLock {
+            waiting += size
+            return waiting > mostWaiting
+        }
+        if tooMuch { cutOff() }
         writes.async { [self] in
+            defer { state.withLock { waiting -= size } }
             var data = line
             data.append(0x0A)
-            lock.withLock {
-                guard !closed else { return }
-                data.withUnsafeBytes { raw in
+            let went = writing.withLock {
+                guard !closed else { return true }
+                return data.withUnsafeBytes { raw in
                     // Never empty: the line ends in a newline.
-                    guard let start = raw.baseAddress else { return }
+                    guard let start = raw.baseAddress else { return true }
                     var sent = 0
                     while sent < raw.count {
                         let wrote = write(fd, start + sent, raw.count - sent)
                         if wrote < 0, errno == EINTR { continue }
-                        guard wrote > 0 else { return }
+                        guard wrote > 0 else { return false }
                         sent += wrote
                     }
+                    return true
                 }
             }
+            if !went { cutOff() }
         }
     }
 
     /// Hangs up, once what's already been said is on its way. The reading thread wakes, ends and closes.
     func hangUp() {
-        writes.async { [self] in
-            lock.withLock {
-                if !closed { shutdown(fd, SHUT_RDWR) }
+        writes.async { [self] in cutOff() }
+    }
+
+    /// Hangs up now, whatever is still waiting to be written. The reading thread wakes, ends and closes.
+    private func cutOff() {
+        state.withLock {
+            guard !closed else { return }
+            // Each side by itself: shutting both at once does nothing when the other end has already shut one.
+            shutdown(fd, SHUT_RD)
+            shutdown(fd, SHUT_WR)
+        }
+    }
+
+    /// Closes a connection nothing will read: `read` closes every other.
+    func discard() {
+        writing.withLock {
+            state.withLock {
+                guard !closed else { return }
+                closed = true
+                close(fd)
             }
         }
     }

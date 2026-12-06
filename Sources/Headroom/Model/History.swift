@@ -37,16 +37,18 @@ enum History {
         String(name.map { $0.isLetter || $0.isNumber ? $0 : "_" })
     }
 
-    private static func snapshotsFolder(_ volume: String) -> URL {
-        let url = AppData.folder.appendingPathComponent("history-" + safe(volume), isDirectory: true)
+    /// `filed` is the disk's part of the name (`DiskFiles.name`).
+    private static func snapshotsFolder(_ filed: String, in folder: URL) -> URL {
+        let url = folder.appendingPathComponent("history-" + filed, isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
 
-    private static func pointsURL(_ volume: String) -> URL { AppData.folder.appendingPathComponent("points-" + safe(volume) + ".json") }
+    private static func pointsURL(_ filed: String, in folder: URL) -> URL { folder.appendingPathComponent("points-" + filed + ".json") }
 
-    static func points(for facts: VolumeFacts) -> [HistoryPoint] {
-        guard let data = try? Data(contentsOf: pointsURL(facts.name)) else { return [] }
+    static func points(for facts: VolumeFacts, in folder: URL = AppData.folder) -> [HistoryPoint] {
+        let filed = DiskFiles.name(for: facts.name, id: facts.id, in: folder)
+        guard let data = try? Data(contentsOf: pointsURL(filed, in: folder)) else { return [] }
         return (try? JSONDecoder().decode([HistoryPoint].self, from: data)) ?? []
     }
 
@@ -62,13 +64,15 @@ enum History {
     }
 
     /// Adds this scan to the record, and returns the free-space history.
-    static func record(tree: DiskTree, facts: VolumeFacts) -> [HistoryPoint] {
-        var points = History.points(for: facts)
+    static func record(tree: DiskTree, facts: VolumeFacts, in folder: URL = AppData.folder) -> [HistoryPoint] {
+        DiskFiles.claim(facts.name, id: facts.id, in: folder)
+        let filed = DiskFiles.name(for: facts.name, id: facts.id, in: folder)
+        var points = History.points(for: facts, in: folder)
         let point = HistoryPoint(
             date: Date(), free: facts.free, capacity: facts.capacity, system: facts.system, updates: facts.preboot + facts.update, swap: facts.vm)
         points.append(point)
         if points.count > 1500 { points.removeFirst(points.count - 1500) }
-        if let data = try? JSONEncoder().encode(points) { try? data.write(to: pointsURL(facts.name), options: .atomic) }
+        if let data = try? JSONEncoder().encode(points) { try? data.write(to: pointsURL(filed, in: folder), options: .atomic) }
 
         let keys = vmAlloc(UInt64.self, max(tree.count, 1))
         defer { vmFree(keys, max(tree.count, 1)) }
@@ -87,10 +91,10 @@ enum History {
         withUnsafeBytes(of: &free) { out.append(contentsOf: $0) }
         withUnsafeBytes(of: &count) { out.append(contentsOf: $0) }
         out.append(body)
-        let folder = snapshotsFolder(facts.name)
+        let snapshots = snapshotsFolder(filed, in: folder)
         let name = String(format: "%.0f.snap", when)
-        try? out.write(to: folder.appendingPathComponent(name), options: .atomic)
-        prune(folder)
+        try? out.write(to: snapshots.appendingPathComponent(name), options: .atomic)
+        prune(snapshots)
         return points
     }
 
@@ -121,9 +125,11 @@ enum History {
     }
 
     /// The most recent snapshot at least `olderThan` seconds before this scan, or, for `isLast`, the one before it.
-    static func snapshot(forVolume volume: String, olderThan seconds: TimeInterval, isLast: Bool, before date: Date) -> ScanSnapshot? {
-        let folder = snapshotsFolder(volume)
-        let times = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+    static func snapshot(
+        forVolume volume: String, id: String?, olderThan seconds: TimeInterval, isLast: Bool, before date: Date, in folder: URL = AppData.folder
+    ) -> ScanSnapshot? {
+        let snapshots = snapshotsFolder(DiskFiles.name(for: volume, id: id, in: folder), in: folder)
+        let times = ((try? FileManager.default.contentsOfDirectory(at: snapshots, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension == "snap" }
             .compactMap { Double($0.deletingPathExtension().lastPathComponent) }
             .filter { $0.isFinite && $0 >= 0 && $0 < 1e11 }
@@ -138,7 +144,7 @@ enum History {
             chosen = candidates.first { reference - $0 >= seconds * 0.85 && reference - $0 <= seconds * 2 }
         }
         guard let chosen else { return nil }
-        let url = folder.appendingPathComponent(String(format: "%.0f.snap", chosen))
+        let url = snapshots.appendingPathComponent(String(format: "%.0f.snap", chosen))
         guard let data = try? Data(contentsOf: url), data.count >= 20 else { return nil }
         return data.withUnsafeBytes { raw -> ScanSnapshot in
             let when = raw.loadUnaligned(fromByteOffset: 0, as: Double.self)

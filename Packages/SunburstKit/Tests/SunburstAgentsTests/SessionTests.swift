@@ -123,9 +123,9 @@ final class SessionTests: XCTestCase {
         let answers = expectation(description: "both answered")
         answers.expectedFulfillmentCount = 2
         // One straight after the other, as they arrive when the relay passes on a hello and a call together.
-        session.take(try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": "hello", "method": "initialize", "params": ["clientInfo": ["name": "test-agent"]]])) { _ in answers.fulfill() }
+        session.take(AgentMessage(try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": "hello", "method": "initialize", "params": ["clientInfo": ["name": "test-agent"]]]))) { _ in answers.fulfill() }
         XCTAssertEqual(said, "test-agent", "the hello is dealt with before anything else is looked at")
-        session.take(try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["name": "look"]])) { _ in answers.fulfill() }
+        session.take(AgentMessage(try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["name": "look"]]))) { _ in answers.fulfill() }
         await fulfillment(of: [answers], timeout: 2)
         XCTAssertEqual(seenByCall, "test-agent")
     }
@@ -137,5 +137,45 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(tool.schema["additionalProperties"] as? Bool, false)
         XCTAssertTrue(tool.selects)
         XCTAssertFalse(AgentTool(name: "look", description: "Looks.").selects, "a tool only looks unless it says otherwise")
+    }
+
+    /// An agent that asks faster than it's answered is told to wait, once it has enough waiting.
+    func testOnlySoManyCallsWaitAtOnce() async throws {
+        let session = AgentSession(TestPlace.host())
+        let gate = Gate()
+        session.call = { _, _ in
+            await gate.wait()
+            return .success(.text("done"))
+        }
+        let answered = Written()
+        for id in 1...AgentSession.mostCalls {
+            session.take(AgentMessage(Lines.message(id, "tools/call", ["name": "look"]))) { answered.add($0) }
+        }
+        session.take(AgentMessage(Lines.message(999, "tools/call", ["name": "look"]))) { answered.add($0) }
+        XCTAssertEqual((answered.all.first { $0["id"] as? Int == 999 }?["error"] as? [String: Any])?["code"] as? Int, -32000, "the one too many is told at once")
+        XCTAssertEqual(answered.all.count, 1)
+        await gate.open()
+        for _ in 0..<200 where answered.all.count < AgentSession.mostCalls + 1 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(answered.all.count, AgentSession.mostCalls + 1, "the rest are answered")
+        session.take(AgentMessage(Lines.message(1000, "ping"))) { answered.add($0) }
+        for _ in 0..<200 where answered.all.count < AgentSession.mostCalls + 2 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNotNil(answered.all.first { $0["id"] as? Int == 1000 }?["result"], "and there's room again")
+    }
+}
+
+/// Holds whoever waits at it until it's opened.
+private actor Gate {
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var isOpen = false
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiting.forEach { $0.resume() }
+        waiting = []
     }
 }

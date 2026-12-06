@@ -8,6 +8,9 @@ struct VolumeFacts {
     var capacity: UInt64
     var free: UInt64
     var isBoot: Bool
+    /// The disk's own ID, where it has one: it tells two disks with one name apart. The startup disk is known by the
+    /// volume your files are on.
+    var id: String? = nil
     // Boot disk only: what each APFS volume in the container is using.
     var system: UInt64 = 0
     var preboot: UInt64 = 0
@@ -51,6 +54,7 @@ struct VolumeFacts {
             free: Demo.scaled(bytes(UInt64(info.f_bavail))),
             isBoot: path == "/"
         )
+        facts.id = Cleaner.diskID(of: facts.isBoot ? PathMath.dataVolume : path)
         if facts.isBoot {
             facts.system = spaceUsed("/")
             facts.preboot = spaceUsed("/System/Volumes/Preboot")
@@ -108,6 +112,7 @@ final class DiskScan: @unchecked Sendable {
     init(facts: VolumeFacts, rules: RuleBook, fullAccess: Bool) {
         let tree = DiskTree()
         tree.volumeName = facts.name
+        tree.volumeID = facts.id
         tree.capacityBytes = facts.capacity
         tree.freeBytes = facts.free
         tree.rootPath = facts.mountPath

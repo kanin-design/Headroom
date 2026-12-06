@@ -10,7 +10,7 @@ extension SunburstChart {
     /// `tint`, if given, they and the way out take on one colour. What's too small to draw shows by the piece that holds it:
     /// lit in full by default (`GatheredLight.shown`), or less, as the way out (`.held`). It's pointing from somewhere else,
     /// such as a row in a list: it stays lit as the numbers change (`.live`), and goes when the pointer comes onto the ring,
-    /// or the picture changes in any other way. What's pointed at is let go.
+    /// or the picture changes in any other way. What's pointed at is let go. Every node must be one the tree has.
     public func highlight(_ nodes: [UInt32], primary: UInt32? = nil, tint: SIMD3<Float>? = nil, gathered: RingLayout.GatheredLight = .shown) {
         setHighlight(nodes.isEmpty ? nil : .nodes(nodes, primary: primary, tint: tint, gathered: gathered))
     }
@@ -27,7 +27,7 @@ extension SunburstChart {
     }
 
     /// Lights a node as if it were pointed at: from a row in a list, say. Nil lets go. The pointer on the ring takes over again
-    /// as soon as it moves there.
+    /// as soon as it moves there. The node must be one the tree has.
     public func point(at node: UInt32?) {
         nameUnderPointer = nil
         attention.point(at: node)
@@ -36,8 +36,9 @@ extension SunburstChart {
 
     /// Keeps a node lit whenever nothing else is pointed at: while a card about it is open, say. It lights at once, even with
     /// the pointer resting on another piece; the pointer lights what it's on again when it moves, and moving off brings the
-    /// held node back. Nil lets go.
+    /// held node back. Nil lets go. A number the tree doesn't have does nothing.
     public func hold(_ node: UInt32?) {
+        if let node, !knows(node) { return }
         attention.hold(node)
         rehover()
     }

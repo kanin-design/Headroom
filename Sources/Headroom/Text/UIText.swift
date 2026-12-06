@@ -183,6 +183,8 @@ enum UIText {
         static let searchSmallFilesHelp = "Also find files under 1 MiB, which aren't on the map"
         /// Shows files Backup moved to another drive where they were. View › Show Moved Files.
         static let showMovedFiles = "Show Moved Files"
+        /// Whether a move leaves a note where the file was. View › Leave Notes for Moved Files.
+        static let leaveNotes = "Leave Notes for Moved Files"
 
         // Go menu
 
@@ -741,6 +743,12 @@ enum UIText {
                 static let nameTaken = "An item with that name already exists there."
                 /// A move's copy didn't match.
                 static let copyDidntMatch = "The copy didn't match the original, so the original was kept."
+                /// A duplicate ticked in Copies: the copy you keep isn't there any more.
+                static let keptCopyGone = "The copy you keep is gone."
+                /// The copy you keep is selected for removal as well.
+                static let keptCopySelected = "The copy you keep is selected too."
+                /// Read against the copy you keep before going, and they differ.
+                static let notSameAsKept = "No longer the same as the copy you keep."
                 /// A move's file is there already.
                 static let alreadyThere = "Already there."
                 /// The clean stopped first.
@@ -1028,10 +1036,10 @@ enum UIText {
             static func differentFileAt(_ path: String) -> String { "A different file is already at \(path)." }
             /// Moving: something else is at its path. somethingAt("Spare/Headroom/film.mov") → "Something is already at Spare/Headroom/film.mov."
             static func somethingAt(_ path: String) -> String { "Something is already at \(path)." }
-            /// Moving: the file system can't take it. cantHold("Spare") → "Spare can't hold files over 4 GB."
-            static func cantHold(_ drive: String) -> String { "\(drive) can't hold files over 4 GB." }
             /// Moving: no room. needsRoom("12 GB", free: "3 GB") → "Needs 12 GB. The drive has 3 GB free."
             static func needsRoom(_ needed: String, free: String) -> String { "Needs \(needed). The drive has \(free) free." }
+            /// Moving back, or copying to the Mac: no room. needsRoomOnMac("12 GB", free: "3 GB") → "Needs 12 GB. This Mac has 3 GB free."
+            static func needsRoomOnMac(_ needed: String, free: String) -> String { "Needs \(needed). This Mac has \(free) free." }
             /// Moving: the copy's checksum didn't match.
             static let theCopyDidntMatch = "The copy didn't match, so it was removed."
             /// Moving: it changed while it was copied.
@@ -1042,6 +1050,8 @@ enum UIText {
             static let protected = "Protected."
             /// Moving: the drive filled up.
             static let theDriveIsFull = "The drive is full."
+            /// Moving back, or copying to the Mac: the Mac filled up.
+            static let thisMacIsFull = "This Mac is full."
             /// Moving: it couldn't be written. couldntWrite("Spare/Headroom/film.mov") → "Couldn't write Spare/Headroom/film.mov."
             static func couldntWrite(_ path: String) -> String { "Couldn't write \(path)." }
             /// Verifying a moved file: it's gone from the drive.
@@ -1152,12 +1162,14 @@ enum UIText {
             static func movedDetail(_ drive: String, connected: Bool, _ folder: String) -> String {
                 connected ? "\(drive) · \(folder)" : "\(drive) · not connected · \(folder)"
             }
-            /// A moved file's right-click menu: copies it back and removes the note.
+            /// A moved file's right-click menu: copies it back, and takes it off the record with its note.
             static let moveBack = "Move Back"
             /// Checks the copy on the drive: a moved file's right-click menu, and the action for files picked on the drive's half.
             static let verify = "Verify"
-            /// The same menu: the note left where the file was.
+            /// The same menu: the note left where the file was, when it has one.
             static let showNoteInFinder = "Show Note in Finder"
+            /// The same menu: Headroom forgets the moved file. It stays on its drive.
+            static let removeFromList = "Remove from List"
             /// The same menu: the file on its drive. showOn("Spare") → "Show on Spare"
             static func showOn(_ drive: String) -> String { "Show on \(drive)" }
             /// The heading of files you keep on the Mac, folded.
@@ -1719,6 +1731,17 @@ enum UIText {
         static let nothingSelectedForBackup = "Nothing selected for Backup."
         /// Choosing a location while Headroom cleans or moves.
         static let headroomIsBusy = "Headroom is busy."
+        /// The question before turning notes off, when there are notes. removeNotesTitle(284) → "Remove 284 notes?"
+        static func removeNotesTitle(_ count: Int) -> String { count == 1 ? "Remove 1 note?" : "Remove \(count) notes?" }
+        /// Under it.
+        static let removeNotesMessage = "The files stay on their drives and in Moved. The notes go to the Trash."
+        /// Its buttons.
+        static let removeNotes = "Remove"
+        static let removeNotesCancel = "Cancel"
+        /// Notes that couldn't go. notesNotRemoved(3) → "3 notes couldn't be moved to the Trash."
+        static func notesNotRemoved(_ count: Int) -> String {
+            count == 1 ? "1 note couldn't be moved to the Trash." : "\(count) notes couldn't be moved to the Trash."
+        }
         /// Choosing a folder that's gone.
         static let thatFolderIsntThere = "That folder isn't there."
         /// Choosing a folder on the disk shown.

@@ -72,10 +72,17 @@ other text for a node, for example to size films by count but show their size in
 control the chart from code, keep a `SunburstChart` and pass it to the view:
 
 ```swift
-@State private var chart = SunburstChart(tree: tree)   // an ItemTree; your own tree type also takes name:
+struct BudgetView: View {
+    @State private var chart: SunburstChart<ItemTree<Cost>>
 
-var body: some View {
-    Sunburst(chart)
+    init(budget: Cost) {
+        let tree = ItemTree(budget, name: \.name, size: \.cents, children: \.parts)
+        _chart = State(initialValue: SunburstChart(tree: tree))   // your own tree type also takes name:
+    }
+
+    var body: some View {
+        Sunburst(chart)
+    }
 }
 
 // On the main actor:
@@ -277,8 +284,10 @@ agent's settings (`AgentDoor.command`).
 
 - Access is the user's decision. An agent gets nothing until the user allows it: `.agentQuestion(door)` asks in the app's
   window, and `AgentAccessView(door)` lists agents asking for access, agents allowed (read only, or read and change the
-  view) and what each one did. The connecting program and its code signature are read from the system, so an agent can't
-  pose as another program.
+  view) and what each one did. The connecting program and its code signature are read from the system, and an approval is
+  remembered by what the program is signed as (its signing identifier and team), so it survives the program's updates. An
+  approval records which agents the user chose. It isn't a barrier against other software running as the user, which
+  can start an allowed program and speak through it.
 - No network. The connection is a socket file in the app's own folder that only the user can open.
 - Built-in tools: `chart_summary`, `chart_find` (by name, anywhere in the tree), `chart_children`, `chart_picture` (a PNG),
   `chart_zoom_in`, `chart_zoom_out`, `chart_highlight` and `chart_clear_highlight`. The last four change what the user

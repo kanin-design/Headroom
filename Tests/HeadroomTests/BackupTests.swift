@@ -207,7 +207,7 @@ final class BackupTests: XCTestCase {
         let target = folder + "/Drive/Films/Film.mkv"
         var mount = drive
         mount.mountPath = folder + "/Drive"
-        let sent = try DriveMover.send(source, to: target, drive: mount, writeNote: true, stop: LockedFlag()) { _ in }
+        let sent = try DriveMover.send(source, to: target, drive: mount, move: true, stop: LockedFlag()) { _ in }
         let note = try XCTUnwrap(sent.note)
         XCTAssertEqual(note.drivePath, "Films/Film.mkv")
         XCTAssertEqual(note.sha256, try sha(source))
@@ -218,7 +218,7 @@ final class BackupTests: XCTestCase {
 
         // A copy without a note leaves the Mac as it was, but for nothing.
         let other = try file(folder + "/Mac/Films/Other.mkv", bytes: 1_000_000)
-        let copied = try DriveMover.send(other, to: folder + "/Drive/Films/Other.mkv", drive: mount, writeNote: false, stop: LockedFlag()) { _ in }
+        let copied = try DriveMover.send(other, to: folder + "/Drive/Films/Other.mkv", drive: mount, move: false, stop: LockedFlag()) { _ in }
         XCTAssertNil(copied.note)
         XCTAssertFalse(FileManager.default.fileExists(atPath: other + ".hrmoved"))
         XCTAssertEqual(copied.copied.hash, try sha(other), "the copy's hash, for Backup to keep on the Mac")
@@ -229,7 +229,7 @@ final class BackupTests: XCTestCase {
         var mount = drive
         mount.mountPath = folder + "/Drive"
         let note = try XCTUnwrap(
-            DriveMover.send(source, to: folder + "/Drive/Films/Film.mkv", drive: mount, writeNote: true, stop: LockedFlag()) { _ in }.note)
+            DriveMover.send(source, to: folder + "/Drive/Films/Film.mkv", drive: mount, move: true, stop: LockedFlag()) { _ in }.note)
         try FileManager.default.removeItem(atPath: source)
         XCTAssertEqual(DriveMover.verify(note, on: mount, stop: LockedFlag()), .fine)
 
@@ -247,6 +247,136 @@ final class BackupTests: XCTestCase {
         try FileManager.default.removeItem(atPath: note.pathOnDrive(mountedAt: mount.mountPath))
         XCTAssertEqual(DriveMover.verify(note, on: mount, stop: LockedFlag()), .missing)
         XCTAssertEqual(DriveMover.verify(note, on: nil, stop: LockedFlag()), .driveMissing)
+    }
+
+    // MARK: The record, with or without a note
+
+    private func moved(_ name: String, at folder: String, on driveID: String? = "6A1F-UUID", size: UInt64 = 1000) -> MovedNote {
+        MovedNote(
+            name: name, size: size, sha256: String(repeating: "ab", count: 32), driveName: "Spare", driveID: driveID,
+            drivePath: "Backup from Mac/Films/" + name, moved: Date(timeIntervalSince1970: 1_794_000_000),
+            notePath: folder + "/" + name + ".hrmoved")
+    }
+
+    /// With notes off, a move leaves nothing where the file was, and the record alone brings the file back.
+    func testAMoveWithNotesOffLeavesNoNoteAndItsRecordBringsTheFileBack() throws {
+        let source = try file(folder + "/Mac/Films/Film.mkv", bytes: 2_000_000)
+        var mount = drive
+        mount.mountPath = folder + "/Drive"
+        let sent = try DriveMover.send(
+            source, to: folder + "/Drive/Films/Film.mkv", drive: mount, move: true, leavingNote: false, stop: LockedFlag()
+        ) { _ in }
+        let record = try XCTUnwrap(sent.note)
+        XCTAssertEqual(record.originalPath, source)
+        XCTAssertEqual(record.sha256, try sha(source))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder + "/Mac/Films"), ["Film.mkv"], "no note beside it")
+        XCTAssertFalse(record.hasNote)
+
+        try FileManager.default.removeItem(atPath: source)
+        XCTAssertEqual(DriveMover.verify(record, on: mount, stop: LockedFlag()), .fine)
+        let back = try DriveMover.bringBack(record, from: mount, stop: LockedFlag()) { _ in }
+        XCTAssertEqual(back.hash, record.sha256)
+        XCTAssertEqual(try sha(source), record.sha256, "back where it was, the same to the last byte")
+        // Taking the note away when there's none is nothing.
+        record.removeNote()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder + "/Mac/Films"), ["Film.mkv"])
+    }
+
+    /// The note is a copy of the record: written again from the record, as turning notes back on does, it's the same file.
+    func testANoteWrittenAgainFromItsRecordIsTheSameToTheLastByte() throws {
+        let source = try file(folder + "/Mac/Films/Film.mkv", bytes: 1_000_000)
+        var mount = drive
+        mount.mountPath = folder + "/Drive"
+        let record = try XCTUnwrap(
+            DriveMover.send(source, to: folder + "/Drive/Films/Film.mkv", drive: mount, move: true, stop: LockedFlag()) { _ in }.note)
+        let written = try XCTUnwrap(FileManager.default.contents(atPath: record.notePath))
+        XCTAssertTrue(record.hasNote)
+
+        // Through the file records are kept in, and back.
+        let store = URL(fileURLWithPath: folder + "/moved.json")
+        MovedStore.save(MovedState(files: [record], leavesNotes: false), to: store)
+        let kept = try XCTUnwrap(MovedStore.load(from: store))
+        XCTAssertEqual(kept.files, [record])
+        XCTAssertEqual(kept.leavesNotes, false)
+
+        try FileManager.default.removeItem(atPath: record.notePath)
+        XCTAssertFalse(kept.files[0].hasNote)
+        try DriveMover.writeNote(kept.files[0])
+        XCTAssertEqual(FileManager.default.contents(atPath: record.notePath), written)
+        // Writing it where it already is changes nothing, and it's never written over something else.
+        XCTAssertNoThrow(try DriveMover.writeNote(record))
+        var other = record
+        other.drivePath = "Films/Another.mkv"
+        XCTAssertThrowsError(try DriveMover.writeNote(other), "another file's note is there")
+        XCTAssertEqual(FileManager.default.contents(atPath: record.notePath), written)
+    }
+
+    /// Only a file's own note is taken away with it: another file's note at that path, or something that isn't a note, stays.
+    func testOnlyAFilesOwnNoteIsTakenAway() throws {
+        let mine = moved("Film.mkv", at: folder + "/Mac/Films")
+        var theirs = mine
+        theirs.drivePath = "Backup from Mac/Elsewhere/Film.mkv"
+        try DriveMover.writeNote(theirs)
+        XCTAssertFalse(mine.hasNote, "the note there is for another file")
+        mine.removeNote()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mine.notePath))
+        theirs.removeNote()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mine.notePath))
+
+        try "not a note".write(toFile: mine.notePath, atomically: true, encoding: .utf8)
+        mine.removeNote()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mine.notePath), "what isn't a note is nobody's to remove")
+    }
+
+    /// What was wrong before records were kept: a note that couldn't be read at launch, on a disk that was unplugged or in
+    /// a folder that was locked, took its file out of Moved for good.
+    func testARecordOutlivesANoteThatIsMissingOrUnreadable() {
+        let film = moved("Film.mkv", at: "/Volumes/Unplugged/Films", size: 3000), show = moved("Show.mkv", at: "/Users/x/Shows")
+        XCTAssertEqual(MovedNote.reconciled([show, film], with: []), [film, show], "no notes found: both stay, biggest first")
+        XCTAssertEqual(MovedNote.reconciled([show, film], with: [show]), [film, show], "one note found: the other stays too")
+    }
+
+    /// A note with no record, from another Mac or from before records were kept, gets one.
+    func testANoteWithoutARecordGetsOne() {
+        let film = moved("Film.mkv", at: "/Users/x/Films"), show = moved("Show.mkv", at: "/Users/x/Shows")
+        XCTAssertEqual(MovedNote.reconciled([], with: [film, show]), [film, show])
+        XCTAssertEqual(MovedNote.reconciled([film], with: [film, show]), [film, show])
+        // The same file's note in two folders, as after a folder is duplicated, is one moved file.
+        var copy = film
+        copy.notePath = "/Users/x/Films copy/Film.mkv.hrmoved"
+        XCTAssertEqual(MovedNote.reconciled([], with: [copy, film]).map(\.fileKey), [film.fileKey])
+        // A drive without an ID is told by its name.
+        let unnamed = moved("Film.mkv", at: "/Users/x/Films", on: nil)
+        XCTAssertEqual(MovedNote.reconciled([unnamed], with: [unnamed]), [unnamed])
+        XCTAssertEqual(MovedNote.reconciled([film], with: [unnamed]).count, 1, "but a note from before IDs were kept can't take a record's place")
+    }
+
+    /// A note found somewhere else than its record says, with none left there, moved with its folder: the record follows.
+    func testARecordFollowsANoteThatMovedWithItsFolder() {
+        let film = moved("Film.mkv", at: "/Users/x/Films")
+        var renamed = film
+        renamed.notePath = "/Users/x/Movies/Film.mkv.hrmoved"
+        XCTAssertEqual(MovedNote.reconciled([film], with: [renamed]), [renamed])
+        XCTAssertEqual(renamed.originalPath, "/Users/x/Movies/Film.mkv", "so it's drawn, and moved back, where its folder is now")
+        XCTAssertEqual(MovedNote.reconciled([film], with: [renamed, film]), [film], "while its own note is where it was, it stays")
+        // It never moves to where another record is, and a note there for another file gets no second record.
+        let other = moved("Other.mkv", at: "/Users/x/Movies")
+        var clash = film
+        clash.notePath = other.notePath
+        XCTAssertEqual(Set(MovedNote.reconciled([film, other], with: [clash])), [film, other])
+        XCTAssertEqual(MovedNote.reconciled([other], with: [clash]), [other])
+    }
+
+    func testRecordsAreKeptInAFileOfTheirOwn() throws {
+        let store = URL(fileURLWithPath: folder + "/moved.json")
+        XCTAssertNil(MovedStore.load(from: store), "nothing kept yet")
+        let film = moved("Film.mkv", at: "/Users/x/Films")
+        MovedStore.save(MovedState(files: [film]), to: store)
+        XCTAssertEqual(MovedStore.load(from: store), MovedState(files: [film], leavesNotes: nil), "notes are left until they're turned off")
+        // A file that can't be read is put aside, not written over: with notes off it's all that says where the files are.
+        try "{ not json".write(to: store, atomically: true, encoding: .utf8)
+        XCTAssertNil(MovedStore.load(from: store))
+        XCTAssertEqual(try String(contentsOfFile: folder + "/moved-unreadable.json", encoding: .utf8), "{ not json")
     }
 
     // MARK: Ghosts
@@ -657,5 +787,249 @@ final class BackupTests: XCTestCase {
         XCTAssertEqual(job.landed, 150)
         XCTAssertEqual(job.doneBytes, 150)
         XCTAssertEqual(job.freed, 100)
+    }
+
+    // MARK: What a file has besides its bytes
+
+    private func mode(of path: String) throws -> UInt16 {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { throw POSIXError(.ENOENT) }
+        return UInt16(info.st_mode & 0o777)
+    }
+
+    private func attribute(_ name: String, of path: String) -> Data? {
+        let size = getxattr(path, name, nil, 0, 0, XATTR_NOFOLLOW)
+        guard size >= 0 else { return nil }
+        var value = Data(count: size)
+        let got = value.withUnsafeMutableBytes { getxattr(path, name, $0.baseAddress, size, 0, XATTR_NOFOLLOW) }
+        return got == size ? value : nil
+    }
+
+    private func set(_ name: String, _ value: Data, on path: String) {
+        XCTAssertEqual(value.withUnsafeBytes { setxattr(path, name, $0.baseAddress, value.count, 0, XATTR_NOFOLLOW) }, 0, name)
+    }
+
+    private func driveAt(_ path: String) -> DriveInfo {
+        var mount = drive
+        mount.mountPath = path
+        return mount
+    }
+
+    /// A file's permissions are its own on a drive that keeps them, on record and in the note, and its own again when it's
+    /// back: a program can still be run, and a file nobody was to change still can't be.
+    func testAFileKeepsItsPermissionsThereAndBack() throws {
+        for (name, permissions) in [("tool", UInt16(0o755)), ("master.mov", UInt16(0o444)), ("notes.txt", UInt16(0o600))] {
+            let source = try file(folder + "/Mac/Films/" + name, bytes: 300_000)
+            XCTAssertEqual(chmod(source, mode_t(permissions)), 0)
+            let mount = driveAt(folder + "/Drive")
+            let note = try XCTUnwrap(
+                DriveMover.send(source, to: folder + "/Drive/Films/" + name, drive: mount, move: true, stop: LockedFlag()) { _ in }.note)
+            XCTAssertEqual(note.mode, permissions, name)
+            XCTAssertEqual(try mode(of: folder + "/Drive/Films/" + name), permissions, "\(name) on the drive")
+            XCTAssertEqual(MovedNote.read(at: note.notePath)?.mode, permissions, "the note says so too")
+            XCTAssertTrue(note.text.hasSuffix("mode: " + String(permissions, radix: 8) + "\n"), note.text)
+
+            XCTAssertEqual(chmod(source, 0o644), 0)
+            try FileManager.default.removeItem(atPath: source)
+            _ = try DriveMover.bringBack(note, from: mount, stop: LockedFlag()) { _ in }
+            XCTAssertEqual(try mode(of: source), permissions, "\(name), back")
+            XCTAssertEqual(try sha(source), note.sha256)
+            XCTAssertEqual(chmod(source, 0o644), 0)
+            XCTAssertEqual(chmod(folder + "/Drive/Films/" + name, 0o644), 0)
+        }
+    }
+
+    /// A file moved before permissions were kept has none on record, and a note from then has no line for them: it comes back
+    /// with the drive's copy's, where the drive keeps them, as it did.
+    func testAFileMovedBeforePermissionsWereKeptStillComesBack() throws {
+        let source = try file(folder + "/Mac/Films/Film.mkv", bytes: 300_000)
+        let mount = driveAt(folder + "/Drive")
+        var note = try XCTUnwrap(
+            DriveMover.send(source, to: folder + "/Drive/Films/Film.mkv", drive: mount, move: true, stop: LockedFlag()) { _ in }.note)
+        note.mode = nil
+        XCTAssertFalse(note.text.contains("mode"), "and its note is what it always was")
+        XCTAssertEqual(MovedNote.parse(note.text, at: note.notePath), note)
+        try FileManager.default.removeItem(atPath: source)
+        _ = try DriveMover.bringBack(note, from: mount, stop: LockedFlag()) { _ in }
+        XCTAssertEqual(try mode(of: source), 0o644)
+
+        // A record that lost its permissions to a version from before they were kept gets them from its note.
+        var withMode = note
+        withMode.mode = 0o755
+        XCTAssertEqual(MovedNote.reconciled([note], with: [withMode]).first?.mode, 0o755)
+        XCTAssertEqual(MovedNote.reconciled([withMode], with: [note]).first?.mode, 0o755, "and never loses them to a note without")
+    }
+
+    /// Tags, Where from and quarantine are kept on record, not on the drive and not in the note, and are on the file again
+    /// when it comes back. Nothing else is.
+    func testTagsWhereFromAndQuarantineComeBackWithTheFile() throws {
+        let source = try file(folder + "/Mac/Films/Film.mkv", bytes: 300_000)
+        let tags = try PropertyListSerialization.data(fromPropertyList: ["Red\n6", "Watch later"], format: .binary, options: 0)
+        let from = try PropertyListSerialization.data(fromPropertyList: ["https://example.com/film.mkv"], format: .binary, options: 0)
+        let quarantine = Data("0083;65000000;Safari;".utf8)
+        let kept = [DriveMover.keptAttributes[0]: tags, DriveMover.keptAttributes[1]: from, DriveMover.keptAttributes[2]: quarantine]
+        for (name, value) in kept { set(name, value, on: source) }
+        set("com.example.other", Data("x".utf8), on: source)
+
+        let mount = driveAt(folder + "/Drive")
+        let target = folder + "/Drive/Films/Film.mkv"
+        let note = try XCTUnwrap(DriveMover.send(source, to: target, drive: mount, move: true, stop: LockedFlag()) { _ in }.note)
+        XCTAssertEqual(note.attributes, kept)
+        for name in DriveMover.keptAttributes + ["com.example.other"] { XCTAssertNil(attribute(name, of: target), "\(name) isn't put on the drive") }
+        XCTAssertFalse(note.text.contains("com.apple"), "and the note stays a few lines anyone can read")
+
+        // Through the file records are kept in, and back.
+        let store = URL(fileURLWithPath: folder + "/moved.json")
+        MovedStore.save(MovedState(files: [note]), to: store)
+        let record = try XCTUnwrap(MovedStore.load(from: store)?.files.first)
+        XCTAssertEqual(record, note)
+
+        try FileManager.default.removeItem(atPath: source)
+        _ = try DriveMover.bringBack(record, from: mount, stop: LockedFlag()) { _ in }
+        for (name, value) in kept { XCTAssertEqual(attribute(name, of: source), value, name) }
+        XCTAssertNil(attribute("com.example.other", of: source), "only those three are kept")
+
+        // A record is a file anyone can write: no other attribute goes on a file from it.
+        var forged = record
+        forged.attributes?["com.example.forged"] = Data("x".utf8)
+        try FileManager.default.removeItem(atPath: source)
+        _ = try DriveMover.bringBack(forged, from: mount, stop: LockedFlag()) { _ in }
+        XCTAssertNil(attribute("com.example.forged", of: source))
+        XCTAssertEqual(attribute(DriveMover.keptAttributes[0], of: source), tags)
+    }
+
+    /// A file with none of them has none on record: the record of an ordinary move is what it was.
+    func testAFileWithoutTagsHasNoneOnRecord() throws {
+        let source = try file(folder + "/Mac/Films/Film.mkv", bytes: 300_000)
+        let note = try XCTUnwrap(
+            DriveMover.send(source, to: folder + "/Drive/Films/Film.mkv", drive: driveAt(folder + "/Drive"), move: true, stop: LockedFlag()) { _ in }
+                .note)
+        XCTAssertNil(note.attributes)
+        XCTAssertEqual(note.mode, 0o644)
+        XCTAssertEqual(MovedNote.read(at: note.notePath), note, "so its note reads back as the whole record")
+    }
+
+    /// On a drive that keeps neither permissions nor attributes, the record is where they are: the file gets them back.
+    /// Also says what flushing a finished copy's name costs there.
+    func testPermissionsAndTagsComeBackFromADriveThatKeepsNeither() throws {
+        guard let base = ProcessInfo.processInfo.environment["HEADROOM_PLAIN_DISK"] else {
+            throw XCTSkip("set HEADROOM_PLAIN_DISK to a folder on an exFAT or FAT disk")
+        }
+        let onDrive = URL(fileURLWithPath: base).resolvingSymlinksInPath().path + "/HeadroomTests-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: onDrive) }
+        let source = try file(folder + "/Mac/Films/tool", bytes: 300_000)
+        XCTAssertEqual(chmod(source, 0o755), 0)
+        let tags = try PropertyListSerialization.data(fromPropertyList: ["Red\n6"], format: .binary, options: 0)
+        set(DriveMover.keptAttributes[0], tags, on: source)
+        let mount = driveAt(onDrive)
+        let target = onDrive + "/Films/tool"
+        let note = try XCTUnwrap(DriveMover.send(source, to: target, drive: mount, move: true, stop: LockedFlag()) { _ in }.note)
+        XCTAssertEqual(note.mode, 0o755)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: onDrive + "/Films"), ["tool"], "the copy and nothing beside it")
+        try FileManager.default.removeItem(atPath: source)
+        _ = try DriveMover.bringBack(note, from: mount, stop: LockedFlag()) { _ in }
+        XCTAssertEqual(try mode(of: source), 0o755)
+        XCTAssertEqual(attribute(DriveMover.keptAttributes[0], of: source), tags)
+
+        // The flush alone: twenty finished names, each sent to the drive.
+        var took: [Double] = []
+        for i in 0..<20 {
+            let part = try file(onDrive + "/Films/.\(i).hrpart", bytes: 1_000_000)
+            try DriveMover.name(part, as: onDrive + "/Films/\(i).bin")
+            let began = DispatchTime.now().uptimeNanoseconds
+            DriveMover.flushName(of: onDrive + "/Films/\(i).bin")
+            took.append(Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000)
+        }
+        print(String(format: "flushing a name: median %.1f ms, most %.1f ms, of 20", took.sorted()[10], took.max() ?? 0))
+    }
+
+    // MARK: What a run says when it can't
+
+    func testAFullDiskIsCalledWhatItIs() {
+        XCTAssertEqual(DriveMover.fullText(toMac: false), "The drive is full.")
+        XCTAssertEqual(DriveMover.fullText(toMac: true), "This Mac is full.", "bringing a file back fills the Mac, not the drive")
+        XCTAssertEqual(
+            DriveMover.Failure.noRoom(needed: 12_000_000_000, free: 3_000_000_000, onMac: true).text, "Needs 12.0 GB. This Mac has 3.00 GB free.")
+        XCTAssertEqual(
+            DriveMover.Failure.noRoom(needed: 12_000_000_000, free: 3_000_000_000, onMac: false).text, "Needs 12.0 GB. The drive has 3.00 GB free.")
+    }
+
+    /// A file that can't fit isn't started: the room is looked at before anything is written.
+    func testAFileThatCantFitIsntStarted() throws {
+        guard let small = ProcessInfo.processInfo.environment["HEADROOM_SMALL_DISK"] else {
+            throw XCTSkip("set HEADROOM_SMALL_DISK to a folder on a disk with less than 30 MB free")
+        }
+        let onDrive = URL(fileURLWithPath: small).resolvingSymlinksInPath().path + "/HeadroomTests-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: onDrive) }
+        let source = try file(folder + "/Mac/Films/big.mkv", bytes: 30_000_000)
+        XCTAssertThrowsError(try DriveMover.copy(source, to: onDrive + "/Films/big.mkv", stop: LockedFlag()) { _ in }) { error in
+            guard case DriveMover.Failure.noRoom(let needed, let free, let onMac) = error else { return XCTFail("\(error)") }
+            XCTAssertEqual(needed, 30_000_000)
+            XCTAssertLessThan(free, needed)
+            XCTAssertFalse(onMac)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: onDrive), "not even its folder was made")
+    }
+
+    /// A drive that's unplugged is the reason, whatever the read or the write that failed said.
+    func testADriveThatsGoneIsNamed() throws {
+        let gone = "/Volumes/HeadroomTests-NoSuchDrive-" + UUID().uuidString.prefix(8)
+        let said = DriveMover.Failure.io("Device not configured")
+        XCTAssertEqual(DriveMover.failure(said, drive: "Spare", at: gone + "/Films/a.mkv"), .driveMissing("Spare"))
+        XCTAssertEqual(DriveMover.Failure.driveMissing("Spare").text, "Spare isn't connected.")
+        XCTAssertEqual(
+            DriveMover.failure(DriveMover.Failure.stopped, drive: "Spare", at: gone + "/Films/a.mkv"), .stopped, "stopping it is still that")
+        XCTAssertEqual(DriveMover.failure(said, drive: "Spare", at: folder + "/Drive/a.mkv"), said, "on a disk that's there, what it said stands")
+        XCTAssertEqual(DriveMover.failure(POSIXError(.EIO), drive: "Spare", at: folder + "/Drive/a.mkv").text, POSIXError(.EIO).localizedDescription)
+
+        // Reading a moved file again: its drive unplugged isn't the file missing, and a stop isn't the file changed.
+        let source = try file(folder + "/Mac/Films/Film.mkv", bytes: 20_000_000)
+        let mount = driveAt(folder + "/Drive")
+        let note = try XCTUnwrap(
+            DriveMover.send(source, to: folder + "/Drive/Films/Film.mkv", drive: mount, move: true, stop: LockedFlag()) { _ in }.note)
+        XCTAssertEqual(DriveMover.verify(note, on: driveAt(gone), stop: LockedFlag()), .driveMissing)
+        let stop = LockedFlag()
+        XCTAssertEqual(DriveMover.verify(note, on: mount, stop: stop) { _ in stop.value = true }, .stopped)
+        XCTAssertEqual(DriveMover.verify(note, on: mount, stop: LockedFlag()), .fine)
+    }
+
+    // MARK: Undo, and the drive's listing
+
+    /// Undo puts back every move still waiting in the Trash, so it reselects all of them, not only the last.
+    func testUndoReselectsEveryMoveStillInTheTrash() {
+        let a = BackupItem(path: "/Users/x/Films/a.mkv", title: "a.mkv", bytes: 10),
+            b = BackupItem(path: "/Users/x/Films/b.mkv", title: "b.mkv", bytes: 20)
+        let first = BackupItem.joined([], with: [a])
+        XCTAssertEqual(BackupItem.joined(first, with: [b]).map(\.path), [a.path, b.path])
+        // The same file moved, put back by hand and moved again is there once.
+        var again = a
+        again.bytes = 11
+        XCTAssertEqual(BackupItem.joined([a, b], with: [again]), [b, again])
+    }
+
+    /// A folder that wouldn't read leaves the listing short of what's on the drive, and it says so: it isn't kept in place
+    /// of what was known.
+    func testAListingThatsCutShortSaysSo() throws {
+        let top = folder + "/Drive/Backup"
+        try FileManager.default.createDirectory(atPath: top + "/Films/Season 1", withIntermediateDirectories: true)
+        _ = try file(top + "/Films/a.mkv", bytes: 1000)
+        _ = try file(top + "/Films/Season 1/b.mkv", bytes: 2000)
+        let whole = try XCTUnwrap(DriveListings.read(top))
+        XCTAssertTrue(whole.isWhole)
+        XCTAssertEqual(Set(whole.files.keys), ["Films/a.mkv", "Films/Season 1/b.mkv"])
+
+        XCTAssertEqual(chmod(top + "/Films/Season 1", 0), 0)
+        defer { chmod(top + "/Films/Season 1", 0o755) }
+        let short = try XCTUnwrap(DriveListings.read(top))
+        XCTAssertFalse(short.isWhole)
+        XCTAssertEqual(Set(short.files.keys), ["Films/a.mkv"], "what could be read is still shown")
+
+        // A folder that isn't there on a disk that is: nothing in it, and that's all of it.
+        let none = try XCTUnwrap(DriveListings.read(folder + "/Drive/Nothing here"))
+        XCTAssertTrue(none.isWhole)
+        XCTAssertEqual(none.files, [:])
+        // The same with its drive gone: nothing was read, which isn't the same as nothing being there.
+        let unplugged = try XCTUnwrap(DriveListings.read("/Volumes/HeadroomTests-NoSuchDrive-" + UUID().uuidString.prefix(8) + "/Backup"))
+        XCTAssertFalse(unplugged.isWhole)
     }
 }

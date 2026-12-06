@@ -162,8 +162,11 @@ public enum SunburstAgentTools {
                 throw AgentFailure("nodes is a list of 1 to \(most) node numbers.")
             }
             var lit: [UInt32] = [], away: [UInt32] = [], unknown: [UInt32] = []
+            var seen: Set<UInt32> = []
             for value in list {
                 guard let node = node(value) else { throw AgentFailure("nodes is a list of node numbers.") }
+                // A node given twice is lit once, and counted once.
+                guard seen.insert(node).inserted else { continue }
                 if chart.engine.layout.piece(of: node) != nil {
                     lit.append(node)
                 } else if !knows(node, chart) {
@@ -195,7 +198,9 @@ public enum SunburstAgentTools {
 
     /// A whole number, however the agent's JSON wrote it.
     static func integer(_ value: Any?) -> Int? {
-        if let number = value as? NSNumber, number.doubleValue == number.doubleValue.rounded(.towardZero) {
+        if let number = value as? NSNumber {
+            // JSON's true and false arrive as numbers too, and aren't.
+            guard CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == number.doubleValue.rounded(.towardZero) else { return nil }
             return Int(exactly: number.doubleValue)
         }
         if let text = value as? String { return Int(text) }

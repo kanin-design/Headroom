@@ -256,7 +256,7 @@ enum ScriptRunner {
         "speed": .measuring, "meter": .measuring, "pacing": .measuring, "gpucost": .measuring, "touch": .measuring, "sweep": .measuring,
         "bench": .measuring, "memory": .measuring, "footprint": .measuring, "gpu": .measuring, "headroom": .measuring,
         "frames": .measuring, "layers": .measuring, "names": .measuring, "labels": .measuring, "memoryshort": .measuring,
-        "readypair": .measuring, "palette": .measuring,
+        "readypair": .measuring, "palette": .measuring, "modeswitch": .measuring, "pairwait": .measuring,
         "glow": .measuring, "exporttree": .measuring, "middle": .measuring, "stretches": .measuring, "state": .measuring, "pointon": .measuring,
         "clickon": .measuring, "clickplace": .measuring, "mapkey": .measuring, "menufor": .measuring, "leaks": .measuring, "format": .measuring,
         "panel": .window, "scrolls": .window, "panelscroll": .window, "voiceover": .window, "size": .window, "jiggle": .window, "collide": .window,
@@ -274,7 +274,7 @@ enum ScriptRunner {
         "backupwait": .backup, "backupstate": .backup, "ghosts": .backup, "bringback": .backup, "verifymoved": .backup, "deletelast": .backup,
         "backupcandidates": .backup, "undomove": .backup, "driveside": .backup, "drivepick": .backup, "drivecopy": .backup,
         "drivecheck": .backup, "drivedelete": .backup, "selectonlymac": .backup, "backupactions": .backup, "hoverpiece": .backup,
-        "openpiece": .backup, "labelsdump": .backup,
+        "openpiece": .backup, "labelsdump": .backup, "notes": .backup, "removemoved": .backup,
     ]
 
     private static func run(_ command: String, _ argument: String, _ model: AppModel) async {
@@ -382,7 +382,7 @@ enum ScriptRunner {
             )
             for note in model.movedNotes {
                 print(
-                    "  moved \(note.originalPath) → \(note.driveName):\(note.drivePath) \(formatBytes(note.size)) \(model.drive(of: note) == nil ? "(not connected)" : "")"
+                    "  moved \(note.originalPath) → \(note.driveName):\(note.drivePath) \(formatBytes(note.size)) \(note.hasNote ? "with its note" : "no note") \(model.drive(of: note) == nil ? "(not connected)" : "")"
                 )
             }
             print(
@@ -467,6 +467,27 @@ enum ScriptRunner {
         case "undomove":
             // What ⌘Z does after a move.
             model.undoCommand()
+        case "notes":
+            // notes off|on: View › Leave Notes for Moved Files, its question answered with Remove. notes ask leaves the question
+            // up, for a picture, and notes cancel answers it with Cancel. Nothing after it: how it's set.
+            if argument == "ask" { model.setLeavesNotes(false) }
+            if argument == "cancel" { model.asksRemoveNotes = false }
+            if argument == "off" || argument == "on" {
+                model.setLeavesNotes(argument == "on")
+                if model.asksRemoveNotes {
+                    print("notes off asks: \(UIText.Messages.removeNotesTitle(model.notesAskedAbout)) \(UIText.Messages.removeNotesMessage)")
+                    model.asksRemoveNotes = false
+                    model.removeNotes()
+                }
+                await model.notesTask?.value
+            }
+            print(
+                "notes \(model.leavesNotes ? "on" : "off"): \(model.movedNotes.count) moved, \(model.movedNotes.filter(\.hasNote).count) with a note on the disk, \(model.noteFiles.count) as Headroom has it"
+            )
+        case "removemoved":
+            // removemoved name: Remove from List, in a moved file's menu.
+            for note in notes(argument) { model.removeFromMoved(note) }
+            print("removemoved \(argument): \(model.movedNotes.count) moved now")
         default:
             break
         }
@@ -1838,6 +1859,18 @@ enum ScriptRunner {
         case "glow":
             // glow off, glow on.
             model.showsGlow = argument != "off"
+        case "modeswitch":
+            // The switch between Free Up and Backup as the toolbar makes it, timed on the main thread: how long the window
+            // doesn't answer.
+            let began = DispatchTime.now()
+            Motion.animate(Motion.switching) { model.setMode(model.mode == .freeUp ? .backup : .freeUp) }
+            print(String(format: "modeswitch to %@: %.2f ms in the call", model.mode.title, Self.milliseconds(since: began)))
+        case "pairwait":
+            // Waits, up to 20 s, until Backup's both-disks picture is made ahead.
+            let began = DispatchTime.now()
+            while model.readyPairCount == nil, Self.milliseconds(since: began) < 20_000 { try? await Task.sleep(for: .milliseconds(50)) }
+            let made = model.readyPairCount.map { "made, \($0) things" } ?? "not made"
+            print(String(format: "pairwait: %@ after %.0f ms", made, Self.milliseconds(since: began)))
         case "readypair":
             // Whether Backup's both-disks picture is made ahead, and how big it is.
             print("readypair: " + (model.readyPairCount.map { "made, \($0) things" } ?? "not made"))
@@ -1999,7 +2032,8 @@ enum ScriptRunner {
             RunLoop.main.add(timer, forMode: .common)
         case "collide":
             // collide 860 620 asks for that size; without numbers, a little smaller than now. With `mode` it switches the mode
-            // (Free Up, Backup) instead of the view, which also opens the inspector and changes the bottom row.
+            // (Free Up, Backup) instead of the view, which also opens the inspector and changes the bottom row. With `hot` it
+            // points at a suggestion's box as the ring does, which scrolls the inspector to it a turn later.
             guard let w = mainWindow else { return }
             let words = argument.split(separator: " ")
             let numbers = words.compactMap { Double($0) }
@@ -2007,11 +2041,17 @@ enum ScriptRunner {
             let asked =
                 numbers.count == 2 ? CGSize(width: numbers[0], height: numbers[1]) : CGSize(width: frame.width - 40, height: frame.height - 30)
             guard let size = windowSize(asked.width, asked.height, of: w, for: "collide \(argument)") else { return }
-            Motion.animate(Motion.switching) {
-                if words.contains("mode") {
-                    model.setMode(model.mode == .freeUp ? .backup : .freeUp)
-                } else {
-                    model.setView(model.view == .map ? .changes : .map)
+            if words.contains("hot") {
+                // The last box, or the first when it was the last: a scroll with some way to go.
+                let boxes = model.boxes.map(\.id)
+                model.hotBox = model.hotBox == boxes.last ? boxes.first : boxes.last
+            } else {
+                Motion.animate(Motion.switching) {
+                    if words.contains("mode") {
+                        model.setMode(model.mode == .freeUp ? .backup : .freeUp)
+                    } else {
+                        model.setView(model.view == .map ? .changes : .map)
+                    }
                 }
             }
             frame.origin.y += frame.height - size.height
@@ -2831,7 +2871,7 @@ enum ScriptRunner {
         let saved = seconds(since: saveStart)
         let loadStart = DispatchTime.now()
         let loaded = TreeCache.load(for: facts, rules: rules)
-        let size = (try? FileManager.default.attributesOfItem(atPath: TreeCache.url(facts.name).path)[.size] as? Int) ?? 0
+        let size = (try? FileManager.default.attributesOfItem(atPath: TreeCache.url(for: facts).path)[.size] as? Int) ?? 0
         out.append(
             String(
                 format: "saved map %.1f MB, saved in %.2f s, read back in %.2f s%@", Double(size) / 1e6, saved, seconds(since: loadStart),

@@ -141,12 +141,12 @@ enum DiskIndex {
         var readAt: Date?
     }
 
-    private static func url(_ volume: String) -> URL {
-        AppData.folder.appendingPathComponent("index-" + History.safe(volume) + ".json")
+    private static func url(_ volume: String, id: String?, in folder: URL) -> URL {
+        folder.appendingPathComponent("index-" + DiskFiles.name(for: volume, id: id, in: folder) + ".json")
     }
 
     /// Big files only, by name. Called when a scan has finished.
-    static func save(_ tree: DiskTree) {
+    static func save(_ tree: DiskTree, in folder: URL = AppData.folder) {
         var files: [String: UInt64] = [:]
         let nodes = tree.nodes
         for i in 1..<max(tree.count, 1) {
@@ -159,26 +159,30 @@ enum DiskIndex {
             files[tree.rawName(UInt32(i)).lowercased()] = size
         }
         guard let data = try? JSONEncoder().encode(File(disk: tree.volumeName, files: files, readAt: Date())) else { return }
-        try? data.write(to: url(tree.volumeName), options: .atomic)
+        DiskFiles.claim(tree.volumeName, id: tree.volumeID, in: folder)
+        try? data.write(to: url(tree.volumeName, id: tree.volumeID, in: folder), options: .atomic)
     }
 
     /// How long ago this disk was last read, in seconds.
-    static func age(of volume: String) -> TimeInterval {
-        guard let values = try? url(volume).resourceValues(forKeys: [.contentModificationDateKey]), let date = values.contentModificationDate else {
+    static func age(of volume: VolumeFacts, in folder: URL = AppData.folder) -> TimeInterval {
+        let file = url(volume.name, id: volume.id, in: folder)
+        guard let values = try? file.resourceValues(forKeys: [.contentModificationDateKey]), let date = values.contentModificationDate else {
             return .infinity
         }
         return Date().timeIntervalSince(date)
     }
 
     /// Every disk there's a list for, and everything known about every disk but this one. Each list is read once for both.
-    static func load(besides volume: String) -> (disks: [String], elsewhere: [String: [Entry]]) {
+    /// This disk's list is told by its file, so another disk with its name still counts as elsewhere.
+    static func load(besides tree: DiskTree, in folder: URL = AppData.folder) -> (disks: [String], elsewhere: [String: [Entry]]) {
+        let own = url(tree.volumeName, id: tree.volumeID, in: folder).lastPathComponent
         var disks: [String] = []
         var elsewhere: [String: [Entry]] = [:]
-        let names = (try? FileManager.default.contentsOfDirectory(at: AppData.folder, includingPropertiesForKeys: nil)) ?? []
+        let names = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         for file in names where file.lastPathComponent.hasPrefix("index-") {
             guard let data = try? Data(contentsOf: file), let index = try? JSONDecoder().decode(File.self, from: data) else { continue }
             disks.append(index.disk)
-            guard index.disk != volume else { continue }
+            guard file.lastPathComponent != own else { continue }
             for (name, size) in index.files {
                 elsewhere[name, default: []].append(Entry(disk: index.disk, size: size, readAt: index.readAt ?? .distantPast))
             }
@@ -212,7 +216,7 @@ extension Facts {
         // The Desktop is guarded: without Full Disk Access, looking there would bring up a prompt.
         facts.screenshots = fullAccess ? readScreenshots(home: NSHomeDirectory()) : []
         readTree(into: &facts, tree: tree, earlier: earlier)
-        let lists = DiskIndex.load(besides: tree.volumeName)
+        let lists = DiskIndex.load(besides: tree)
         facts.elsewhere = lists.elsewhere
         // Plex remembers disks too, even when they're away.
         var known = Set(lists.disks)

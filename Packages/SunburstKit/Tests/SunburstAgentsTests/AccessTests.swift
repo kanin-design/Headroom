@@ -154,4 +154,130 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(agents.activity.first?.what, "call 20")
         XCTAssertEqual(agents.activity.last?.agent, "Test Agent")
     }
+
+    /// When an agent last asked is written down at most once a minute, and still written down when it asks all the time.
+    func testWhenAnAgentLastAskedIsWrittenDownOnceAMinute() throws {
+        let file = file()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let agents = Agents(file: file)
+        agents.arrived(UUID(), claude)
+        agents.answer(agents.requests[0], .allow)
+        func saved() -> Date? { Agents(file: file).allowed.first?.lastUsed }
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        agents.used(claude, "look", at: start)
+        XCTAssertEqual(saved(), start)
+        agents.used(claude, "look", at: start + 30)
+        XCTAssertEqual(saved(), start, "not twice in a minute")
+        agents.used(claude, "look", at: start + 61)
+        XCTAssertEqual(saved(), start + 61, "a minute after it was last written down, however lately it asked")
+        agents.used(claude, "look", at: start + 90)
+        agents.used(claude, "look", at: start + 125)
+        XCTAssertEqual(saved(), start + 125)
+    }
+
+    // MARK: Which program
+
+    private let signer = "Developer ID Application: Test (ABCDE12345)"
+
+    private func signed(_ name: String = "Test Agent", at program: String, as signedAs: String = "com.example.agent ABCDE12345") -> AgentIdentity {
+        AgentIdentity(name: name, program: program, signer: signer, signedAs: signedAs)
+    }
+
+    /// An update puts a signed program at a new path, and often under a new file name. It's the same agent.
+    func testASignedProgramIsTheSameAgentWhereverItIs() {
+        let agents = Agents(file: nil)
+        agents.arrived(UUID(), signed(at: "/Users/me/Library/agent/2.1.325/a1b2/agent.app"))
+        agents.answer(agents.requests[0], .allow)
+        let updated = signed(at: "/Users/me/Library/agent/2.1.330/c3d4/agent.app")
+        XCTAssertEqual(agents.standing(of: updated), .allowed)
+        agents.arrived(UUID(), updated)
+        XCTAssertTrue(agents.requests.isEmpty, "and isn't asked about again")
+        XCTAssertEqual(agents.standing(of: signed(at: "/Users/me/.local/share/agent/versions/2.1.331")), .allowed)
+        XCTAssertEqual(agents.standing(of: signed(at: "/Applications/Other.app", as: "com.example.agent ZZZZZ99999")), .asking, "another developer's isn't")
+        XCTAssertEqual(agents.standing(of: signed(at: "/Applications/Other.app", as: "com.example.other ABCDE12345")), .asking, "nor another program of theirs")
+        XCTAssertEqual(agents.standing(of: signed("Another Name", at: "/Users/me/Library/agent/2.1.330/c3d4/agent.app")), .asking)
+    }
+
+    /// Approvals saved by path, one for each version that was allowed, become the one approval they were meant as.
+    func testApprovalsSavedByPathAreKeptForTheSignedProgram() throws {
+        let file = file()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let day = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        func saved(_ name: String, _ program: String, _ signer: String?, allowed: Date, maySelect: Bool, lastUsed: Date? = nil) -> AllowedAgent {
+            var one = AllowedAgent(identity: AgentIdentity(name: name, program: program, signer: signer), allowed: allowed, maySelect: maySelect)
+            one.lastUsed = lastUsed
+            return one
+        }
+        let before = [
+            saved("Test Agent", "/Users/me/Library/agent/2.1.325/a1b2/agent.app", signer, allowed: day, maySelect: false, lastUsed: day + 500),
+            saved("Unsigned", "/opt/tool", nil, allowed: day + 10, maySelect: true),
+            saved("Test Agent", "/Users/me/Library/agent/2.1.326/e5f6/agent.app", signer, allowed: day + 100, maySelect: true, lastUsed: day + 200),
+            saved("Test Agent", "/Users/me/Library/agent/2.1.326/e5f6/other.app", signer, allowed: day + 150, maySelect: true),
+        ]
+        try JSONEncoder().encode(before).write(to: file)
+
+        let agents = Agents(file: file)
+        XCTAssertEqual(agents.allowed.count, 4)
+        let now = signed(at: "/Users/me/Library/agent/2.1.330/c3d4/agent.app")
+        agents.arrived(UUID(), now)
+        XCTAssertTrue(agents.requests.isEmpty, "the agent allowed at its old paths isn't asked about at its new one")
+        XCTAssertEqual(agents.allowed.map(\.identity.program),
+                       ["/Users/me/Library/agent/2.1.330/c3d4/agent.app", "/opt/tool", "/Users/me/Library/agent/2.1.326/e5f6/other.app"],
+                       "one entry in place of one for each version; a program of another name is left as it was")
+        let kept = try XCTUnwrap(agents.allowed.first)
+        XCTAssertEqual(kept.identity, now)
+        XCTAssertEqual(kept.allowed, day + 100, "as the user last decided")
+        XCTAssertTrue(kept.maySelect)
+        XCTAssertEqual(kept.lastUsed, day + 500)
+        XCTAssertEqual(Agents(file: file).allowed, agents.allowed, "and it's written down that way")
+        XCTAssertEqual(agents.standing(of: signed(at: "/Users/me/Library/agent/2.1.326/e5f6/other.app", as: "com.example.other ABCDE12345")), .asking,
+                       "what's left by path isn't matched by path any more: its program is asked about once")
+    }
+
+    /// The name is the agent's own to choose: turned down, its program isn't asked about under another.
+    func testDontAllowHoldsForTheProgramWhateverItCallsItself() {
+        let agents = Agents(file: nil)
+        let pest = AgentIdentity(name: "Pest", program: "/tmp/pest", signer: nil)
+        agents.arrived(UUID(), pest)
+        agents.answer(agents.requests[0], .deny)
+        var again = pest
+        again.name = "Pest 2"
+        agents.arrived(UUID(), again)
+        XCTAssertTrue(agents.requests.isEmpty)
+        XCTAssertEqual(agents.standing(of: again), .refused)
+        XCTAssertEqual(agents.standing(of: AgentIdentity(name: "Pest", program: "/tmp/other", signer: nil)), .asking, "another program is another matter")
+    }
+
+    /// One question for a program at a time, and five waiting in all; the rest come as those are answered.
+    func testOnlySoManyQuestionsWaitAtOnce() {
+        let agents = Agents(file: nil)
+        let twoNames = (1...2).map { AgentIdentity(name: "Name \($0)", program: "/tmp/many", signer: nil) }
+        for identity in twoNames { agents.arrived(UUID(), identity) }
+        XCTAssertEqual(agents.requests.map(\.identity.name), ["Name 1"], "one program, one question")
+        for n in 1...8 { agents.arrived(UUID(), AgentIdentity(name: "Agent", program: "/tmp/program-\(n)", signer: nil)) }
+        XCTAssertEqual(agents.requests.count, Agents.mostRequests)
+        agents.answer(agents.requests[0], .allow)
+        XCTAssertEqual(agents.requests.count, Agents.mostRequests, "an answer makes room for the next")
+        XCTAssertTrue(agents.requests.contains { $0.identity.name == "Name 2" }, "the same program's other name is asked about once the first is answered")
+        while let next = agents.requests.first { agents.answer(next, .lookOnly) }
+        XCTAssertEqual(agents.allowed.count, 10, "and every one of them gets its question in the end")
+    }
+
+    /// An agent connected twice is asked about once, and the question stays while either is there to hear the answer.
+    func testAQuestionStaysWhileOneOfAnAgentsConnectionsIsLeft() async {
+        let agents = Agents(file: nil)
+        let first = UUID(), second = UUID()
+        agents.arrived(first, claude)
+        agents.arrived(second, claude)
+        XCTAssertEqual(agents.requests.count, 1)
+        async let waiting = agents.mayAnswer(claude)
+        await until { agents.waitingCalls == 1 }
+        agents.left(first)
+        XCTAssertEqual(agents.requests.count, 1, "the other is still waiting for it")
+        XCTAssertEqual(agents.waitingCalls, 1)
+        agents.left(second)
+        XCTAssertTrue(agents.requests.isEmpty, "nobody is left to hear the answer")
+        let answer = await waiting
+        XCTAssertNil(answer, "and the call that waited is told there was none")
+    }
 }

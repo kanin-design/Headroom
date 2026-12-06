@@ -140,12 +140,69 @@ final class SocketTests: XCTestCase {
         try sleeper.run()
         defer { sleeper.terminate() }
         XCTAssertEqual(AgentPeer.path(of: sleeper.processIdentifier), "/bin/sleep")
-        XCTAssertTrue(AgentPeer.signer(of: sleeper.processIdentifier)?.hasSuffix("Software Signing") ?? false, "Apple signs it")
+        let signature = AgentPeer.signature(of: sleeper.processIdentifier)
+        XCTAssertTrue(signature?.signer.hasSuffix("Software Signing") ?? false, "Apple signs it")
+        XCTAssertEqual(signature?.signedAs, "com.apple.sleep", "and what it's signed as is the same wherever the program is")
 
         XCTAssertEqual(AgentIdentity(name: "x", program: "/Applications/Claude.app", signer: nil).programName, "Claude")
         XCTAssertEqual(AgentIdentity(name: "x", program: "/opt/homebrew/bin/codex", signer: nil).programName, "codex")
         XCTAssertEqual(AgentIdentity(name: "x", program: "/Applications/Claude.app", signer: "Developer ID Application: Anthropic").origin,
                        "Started by Claude. Signed by Developer ID Application: Anthropic.")
         XCTAssertEqual(AgentIdentity(name: "x", program: "/opt/homebrew/bin/codex", signer: nil).origin, "Started by codex. Not signed by a known developer.")
+        let tool = AgentIdentity(name: "x", program: "/Users/me/.local/share/agent/versions/2.1.321", signer: "Developer ID Application: A", signedAs: "com.example.agent-code ABCDE12345")
+        XCTAssertEqual(tool.programName, "agent-code", "a signed tool is named by what it's signed as, not by a file named for its version")
+    }
+
+    /// What a connection does about an end that takes nothing: `send` it `lines` of `size` bytes and say whether the
+    /// reading thread ended, which is when the connection is closed and the agent let go.
+    private func endsWhenNothingIsRead(patience: Double, mostWaiting: Int, lines: Int, size: Int) async throws -> Bool {
+        var fds: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
+        let silent = fds[1]
+        defer { close(silent) }
+        var on: Int32 = 1
+        setsockopt(fds[0], SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        let connection = AgentConnection(fd: fds[0], patience: patience, mostWaiting: mostWaiting)
+        let ended = Flag()
+        Thread.detachNewThread {
+            connection.read { _ in }
+            ended.value = true
+        }
+        for _ in 0..<lines { connection.send(Data(repeating: 0x41, count: size)) }
+        for _ in 0..<100 where !ended.value { try await Task.sleep(for: .milliseconds(20)) }
+        return ended.value
+    }
+
+    /// An agent that asks and never reads its answers is hung up on once a write has waited long enough.
+    func testAnEndThatNeverReadsIsHungUpOn() async throws {
+        let ended = try await endsWhenNothingIsRead(patience: 0.2, mostWaiting: AgentConnection.mostWaiting, lines: 1, size: 1 << 20)
+        XCTAssertTrue(ended)
+    }
+
+    /// And at once when more is waiting for it than a connection keeps.
+    func testAnEndWithTooMuchWaitingIsHungUpOn() async throws {
+        let ended = try await endsWhenNothingIsRead(patience: 30, mostWaiting: 200_000, lines: 4, size: 100_000)
+        XCTAssertTrue(ended)
+    }
+
+    /// A signature anyone can make names nobody: an ad-hoc one here, as a self-made certificate's would.
+    func testASignatureAppleDoesntVouchForCountsAsNone() throws {
+        let copy = "/tmp/sa-\(UUID().uuidString.prefix(8))-sleep"
+        try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: copy)
+        defer { try? FileManager.default.removeItem(atPath: copy) }
+        let sign = Process()
+        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        sign.arguments = ["--force", "--sign", "-", copy]
+        sign.standardError = FileHandle.nullDevice
+        try sign.run()
+        sign.waitUntilExit()
+        XCTAssertEqual(sign.terminationStatus, 0)
+        let sleeper = Process()
+        sleeper.executableURL = URL(fileURLWithPath: copy)
+        sleeper.arguments = ["20"]
+        try sleeper.run()
+        defer { sleeper.terminate() }
+        XCTAssertTrue(AgentPeer.path(of: sleeper.processIdentifier)?.hasSuffix(copy) ?? false, "it runs, signed by nobody")
+        XCTAssertNil(AgentPeer.signature(of: sleeper.processIdentifier))
     }
 }

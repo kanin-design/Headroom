@@ -209,8 +209,8 @@ final class AppModel {
     }
     private static let compactKey = "compactFolders"
     private static var savedCompactFolders: Bool { remembersWindow && UserDefaults.standard.bool(forKey: compactKey) }
-    /// The chains last worked out, and the map and version they're of.
-    @ObservationIgnored private var madeChains: (chains: FolderChains, version: Int)?
+    /// The chains last worked out, with the map they're of (kept in them) and how many times it had been edited by hand.
+    @ObservationIgnored private var madeChains: (chains: FolderChains, edits: Int)?
     private static var savedSortBy: SortBy {
         remembersWindow ? UserDefaults.standard.string(forKey: sortKey).flatMap(SortBy.init) ?? .size : .size
     }
@@ -515,8 +515,18 @@ final class AppModel {
     nonisolated static func picksOpen(_ open: Bool, from was: Int, to now: Int) -> Bool {
         (was == 0) != (now == 0) ? now <= 10 : open
     }
-    /// The notes of files moved to a drive that this Mac knows of.
+    /// The files moved to a drive, from Headroom's own record of each (`MovedStore`): with a note where it was, or without.
     var movedNotes: [MovedNote] = []
+    /// Whether a move leaves a note where the file was. View › Leave Notes for Moved Files.
+    var leavesNotes = true
+    /// Where the notes of moved files are, as last looked: a moved file's note can be shown only when it has one.
+    var noteFiles: Set<String> = []
+    /// Whether turning notes off is being asked about, and how many notes it would take away. The number stays as it was
+    /// while the question goes away.
+    var asksRemoveNotes = false
+    var notesAskedAbout = 0
+    /// The last change to all the notes at once, taking them away or writing them again: the next waits for it.
+    var notesTask: Task<Void, Never>?
     /// The drives connected now.
     var drives: [DriveInfo] = []
     /// A move, copy, bring back or check that's running, or the last one, until it's put away.
@@ -558,7 +568,7 @@ final class AppModel {
     @ObservationIgnored private var memoryWasShort = false
     /// Where you were on the real map before both sides were shown, to go back to.
     @ObservationIgnored var focusBeforePair: UInt32?
-    @ObservationIgnored var backupCandidatesMemo: (version: Int, focus: UInt32, age: Int, rows: [UInt32])?
+    @ObservationIgnored var backupCandidatesMemo: BackupCandidatesMemo?
     /// What each selected file's warning said, for the map it was worked out on: it reads every link on the disk.
     @ObservationIgnored var backupWarningMemo: (version: Int, said: [String: String?])?
     @ObservationIgnored var backupSummaryMemo: (key: Int, summary: BackupSummary)?
@@ -1432,9 +1442,11 @@ final class AppModel {
     /// once for each version of the map.
     func shownChains() -> FolderChains? {
         guard compactFolders, let tree, !tree.isPartial, !showsPair else { return nil }
-        if let made = madeChains, made.chains.tree === tree, made.version == treeVersion { return made.chains }
+        // Kept for the map itself, which is never changed where it is (`draftTree`): coming back from Backup shows the same
+        // map again, and the chains made from it still hold.
+        if let made = madeChains, made.chains.tree === tree, made.edits == mapEdits { return made.chains }
         let chains = FolderChains(tree)
-        madeChains = (chains, treeVersion)
+        madeChains = (chains, mapEdits)
         return chains
     }
 
@@ -2056,7 +2068,8 @@ final class AppModel {
                 earlier.map { Search.narrow($0, to: query, in: tree) } ?? Search.run(query, in: tree, within: folder, stop: stop)
             let smallFiles: SmallFileResults?
             if case .search(let catalogue, let map, let place) = small {
-                guard let found = catalogue.search(query, in: map, within: place, after: earlierSmall, stop: stop) else { return }
+                let found = catalogue.search(query, in: map, within: place, after: earlierSmall, dates: order == .date, stop: stop)
+                guard let found else { return }
                 smallFiles = found
             } else {
                 smallFiles = nil

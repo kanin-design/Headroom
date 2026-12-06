@@ -14,7 +14,8 @@
 ///
 /// Items are numbered in the order they're given: the top item is 0, and each item comes before what's inside it. So the
 /// same items with new sizes keep their numbers, and a tree made again from them can be set as the chart's `tree`: every
-/// piece glides to its new place.
+/// piece glides to its new place. A piece is known from one tree to the next by its name and its folder's, and of two
+/// with one name in a folder, by which comes first.
 public struct ItemTree<Item> {
     @usableFromInline let items: [Item]
     @usableFromInline let names: [String]
@@ -74,9 +75,35 @@ public struct ItemTree<Item> {
             for at in ordered.indices.dropLast() { siblings[Int(ordered[at])] = ordered[at + 1] }
         }
 
+        // Two items of one name in the same folder (two "Coffee" lines in a budget) would have one key, and be one piece to
+        // everything that tells pieces apart by it: what's pointed at, the names, where a piece glides from. Each after the
+        // first, in the order given, gets a key of its own. A name that's the only one in its folder keeps its key.
+        let plain = names.map(Self.key)
+        var keys = plain
+        for list in lists where list.count > 1 {
+            if list.count <= 16 {
+                // A few: each is looked for among the ones before it, which costs less than a set.
+                for at in 1..<list.count {
+                    let key = plain[Int(list[at])]
+                    var before: UInt64 = 0
+                    for earlier in 0..<at where plain[Int(list[earlier])] == key { before += 1 }
+                    if before > 0 { keys[Int(list[at])] = Self.key(key, after: before) }
+                }
+            } else {
+                var seen = Set<UInt64>(minimumCapacity: list.count)
+                var counts: [UInt64: UInt64] = [:]
+                for id in list where !seen.insert(plain[Int(id)]).inserted {
+                    let key = plain[Int(id)]
+                    let before = counts[key, default: 0] + 1
+                    counts[key] = before
+                    keys[Int(id)] = Self.key(key, after: before)
+                }
+            }
+        }
+
         self.items = items
         self.names = names
-        self.keys = names.map(Self.key)
+        self.keys = keys
         self.parents = parents
         self.firstChildren = firstChildren
         self.siblings = siblings
@@ -107,6 +134,11 @@ public struct ItemTree<Item> {
     /// A number from a name that's the same from one run to the next (FNV-1a).
     static func key(_ name: String) -> UInt64 {
         name.utf8.reduce(0xCBF2_9CE4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x0000_0100_0000_01B3 }
+    }
+
+    /// The key of an item that has `before` items of the same name ahead of it in its folder.
+    static func key(_ key: UInt64, after before: UInt64) -> UInt64 {
+        key ^ (before &* 0x9E37_79B9_7F4A_7C15)
     }
 }
 

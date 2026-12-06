@@ -7,6 +7,8 @@ on:
 jobs:
   test:
     runs-on: macos-26
+    # A job that hangs is stopped here, not after GitHub's six hours.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - name: Swift
@@ -24,12 +26,15 @@ jobs:
           name: snapshots-${{ github.job }}
           path: ${{ runner.temp }}/snapshots
           if-no-files-found: ignore
-      - name: Build the example app
-        run: swift build --package-path Examples/FolderMap
+      - name: Build the example apps
+        run: |
+          swift build --package-path Examples/FolderMap
+          swift build --package-path Examples/Budget
 
   # The oldest Swift the README promises, with an Xcode the runner already has.
   swift-6-2:
     runs-on: macos-26
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - name: Pick an Xcode with Swift 6.2
@@ -55,5 +60,7 @@ jobs:
           name: snapshots-${{ github.job }}
           path: ${{ runner.temp }}/snapshots
           if-no-files-found: ignore
-      - name: Build the example app
-        run: swift build --package-path Examples/FolderMap
+      - name: Build the example apps
+        run: |
+          swift build --package-path Examples/FolderMap
+          swift build --package-path Examples/Budget

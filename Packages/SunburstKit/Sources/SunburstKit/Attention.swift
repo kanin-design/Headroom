@@ -43,6 +43,12 @@ struct RingAttention {
         isThePointers = false
     }
 
+    /// Lets go of a held or pointed node the tree no longer has, as `has` says: after a new tree.
+    mutating func keep(_ has: (UInt32) -> Bool) {
+        if let node = pointed, !has(node) { pointed = nil }
+        if let node = held, !has(node) { held = nil }
+    }
+
     /// The app lights something of its own instead: what a name or the app pointed at is let go. A pointer resting on the
     /// ring is still there, and lights what's under it again when the picture next changes.
     mutating func letGoOfPointed() {

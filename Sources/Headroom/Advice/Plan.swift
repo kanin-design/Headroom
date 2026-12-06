@@ -38,6 +38,8 @@ struct PlanItem: Codable, Identifiable, Equatable {
     var diskID: String? = nil
     /// The agent that selected it, when one did. What you select yourself has none.
     var agent: String? = nil
+    /// The copy you keep, for a duplicate ticked in Copies. This one is read against it, byte for byte, before it goes.
+    var keptCopy: String? = nil
 
     var tier: Tier { Tier(rawValue: tierRaw) ?? .yourCall }
     var isEmptyTrash: Bool { step == .emptyTrash }

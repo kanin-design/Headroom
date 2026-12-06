@@ -289,4 +289,15 @@ final class ChartToolsTests: XCTestCase {
         XCTAssertEqual(chart.focus, 0, "and the chart didn't move")
         XCTAssertEqual(door.agents.activity.last?.what, "chart_children")
     }
+
+    func testANodeNumberIsAWholeNumberAndCountsOnce() throws {
+        XCTAssertEqual(SunburstAgentTools.node(5), 5)
+        XCTAssertEqual(SunburstAgentTools.node("5"), 5, "agents write numbers as text too")
+        XCTAssertNil(SunburstAgentTools.node(true), "true isn't node 1")
+        XCTAssertNil(SunburstAgentTools.node(5.5))
+        XCTAssertNil(SunburstAgentTools.node(-1))
+        let (chart, tree) = chart()
+        let films = tree.node("Films")
+        XCTAssertEqual(try json(answer(chart, "chart_highlight", ["nodes": [films, films, films]]))["lit"] as? Int, 1)
+    }
 }

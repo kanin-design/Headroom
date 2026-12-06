@@ -234,8 +234,14 @@ final class SmallFilesTests: XCTestCase {
             XCTAssertEqual(narrowed.top.map(\.name), full.top.map(\.name), text)
             earlier = narrowed
         }
-        // Listed files carry their date, for Sort By Date Modified.
-        XCTAssertTrue(try search(".srt", catalogue, tree).top.allSatisfy { $0.modified > 0 })
+        // Listed files carry their date when the search is listed by date, and only then: it's a question to the disk for each.
+        let dated = try XCTUnwrap(catalogue.search(".srt", in: tree, dates: true, stop: StopFlag()))
+        XCTAssertFalse(dated.top.isEmpty)
+        XCTAssertTrue(dated.top.allSatisfy { $0.modified > 0 })
+        XCTAssertEqual(dated.top.map(\.name), try search(".srt", catalogue, tree).top.map(\.name), "the same files, in the same order")
+        XCTAssertTrue(try search(".srt", catalogue, tree).top.allSatisfy { $0.modified == 0 })
+        let narrowedDated = try XCTUnwrap(catalogue.search(".srt b", in: tree, after: dated, dates: true, stop: StopFlag()))
+        XCTAssertTrue(narrowedDated.top.allSatisfy { $0.modified > 0 }, "a search that narrows an earlier one reads them too")
     }
 
     func testTypingOnNarrowsTheMapsSearch() throws {

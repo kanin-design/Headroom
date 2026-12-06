@@ -45,6 +45,7 @@ SCENARIO_ARGS = {
     "typing": ([], 300),
     "ring": ([], 300),
     "copies": ([], 300),
+    "switch": ([], 300),
 }
 ORDER = list(SCENARIO_ARGS)
 
@@ -82,6 +83,8 @@ CATALOGUE = {
     "ring.memory_moving_mb": ("MB", "lower", "Memory", "Memory during animation", None),
     "ring.memory_still_mb": ("MB", "lower", "Memory", "Memory 2 s after animation", None),
     "copies.s": ("s", "lower", "Checks", "Duplicate detection, warm cache", None),
+    "switch.to_backup_ms": ("ms", "lower", "Rendering", "Free Up to Backup: main-thread time in the switch", None),
+    "switch.to_free_up_ms": ("ms", "lower", "Rendering", "Backup to Free Up: main-thread time in the switch", None),
 }
 
 
@@ -361,6 +364,12 @@ def parse(scenario, text):
     elif scenario == "copies":
         s = number(r"same-size sets in ([\d.]+) s", text)
         if s is not None: m["copies.s"] = s
+    elif scenario == "switch":
+        # Eight switches each way in one launch: the median of each. The first of each is left out, since it lays out a panel
+        # that hasn't been shown yet.
+        for mode, name in (("Backup", "switch.to_backup_ms"), ("Free Up", "switch.to_free_up_ms")):
+            took = [float(x) for x in re.findall(rf"modeswitch to {mode}: ([\d.]+) ms in the call", text)][1:]
+            if took: m[name] = statistics.median(took)
     return m
 
 

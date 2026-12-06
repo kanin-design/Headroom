@@ -7,8 +7,11 @@
 public protocol SunburstTree {
     // MARK: Shape
 
+    /// The node's first child, its biggest, or 0 when it has none.
     func firstChild(of node: UInt32) -> UInt32
+    /// The next child of the same parent, the next biggest, or 0 after the last.
     func nextSibling(of node: UInt32) -> UInt32
+    /// The node this one is in. For the root, 0.
     func parent(of node: UInt32) -> UInt32
     /// Everything in the node: the size that sets its angle.
     func size(of node: UInt32) -> UInt64
@@ -17,7 +20,8 @@ public protocol SunburstTree {
     /// Whether the node is a folder: drawn as a container, unless `role(of:)` says otherwise.
     func isFolder(_ node: UInt32) -> Bool
     /// A number from its name that stays the same from one tree to the next, so a piece can glide from its old place to
-    /// its new one when the tree changes.
+    /// its new one when the tree changes. No two nodes in one folder may have the same: they'd be one piece to what's
+    /// pointed at, to the names and to the gliding.
     func nameKey(of node: UInt32) -> UInt64
 
     // MARK: What a node is
@@ -31,7 +35,8 @@ public protocol SunburstTree {
     func group(of node: UInt32) -> UInt8?
     /// Whether the tree has a node with this number, so a number from outside, such as an agent's, can be checked before the
     /// tree is asked anything about it. By default it's looked for from the root down; a tree that numbers its nodes in a
-    /// row can answer at once.
+    /// row can answer at once, and should: the chart asks about the node in the middle, and one held or pointed at, each
+    /// time it's given a tree.
     func hasNode(_ node: UInt32) -> Bool
     /// Whether `node` is `folder` or inside it. By default it walks up from the node; a tree that numbers its nodes in
     /// depth-first order can answer at once.

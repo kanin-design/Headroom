@@ -8,6 +8,9 @@ struct OpenFiles: Sendable {
         var pid: pid_t
     }
 
+    /// How long a list is good for while a long run goes on. After that the run takes a new one.
+    static let goodFor: TimeInterval = 60
+
     private var open: [(path: String, holder: Holder)] = []
     private var running: [(path: String, holder: Holder)] = []
 
@@ -138,6 +141,10 @@ enum CheckProblem: Equatable {
     case tooManyToCheck
     /// It isn't yours to move, so macOS will ask for your password when it goes.
     case needsPassword
+    /// A duplicate ticked in Copies whose kept copy isn't there any more: this may be the only one left.
+    case keptCopyGone
+    /// A duplicate whose kept copy is selected for removal too, so both would go.
+    case keptCopySelected
     /// The last clean tried and it didn't go. It waits for you to say try again, so one stubborn thing can't keep failing.
     case couldntGo(String, askSettings: Bool)
 
@@ -167,6 +174,8 @@ enum CheckProblem: Equatable {
         case .tooBigForDisk(let name): UIText.Inspector.FreeUp.Checks.cantHold(name)
         case .tooManyToCheck: UIText.Inspector.FreeUp.Checks.tooManyFilesToCheck
         case .needsPassword: UIText.Inspector.FreeUp.Checks.requiresYourPassword
+        case .keptCopyGone: UIText.Inspector.FreeUp.Checks.keptCopyGone
+        case .keptCopySelected: UIText.Inspector.FreeUp.Checks.keptCopySelected
         case .couldntGo(let why, _): why
         }
     }
@@ -204,6 +213,11 @@ enum PlanChecks {
     /// A `fresh` check looks at everything again. The rest are for while you're ticking things, when a look from a moment ago is
     /// as good as a new one. A `thorough` one is the last look before things go: it reads all of a folder to see whether
     /// anything in it changed, however long that takes, where the others stop after a quick look.
+    /// Whether a planned thing takes this path with it: the path is in it, and wasn't taken back.
+    private static func covers(_ item: PlanItem, _ path: String) -> Bool {
+        item.paths.contains { PathMath.isInside(path, $0) } && !item.excluded.contains { PathMath.isInside(path, $0) }
+    }
+
     static func run(
         items: [PlanItem], trueBytes: [String: UInt64], otherCopy: [String: (title: String, bytes: UInt64)], runningApps: [RunningApp],
         fullAccess: Bool = true, fresh: Bool = true,
@@ -257,6 +271,19 @@ enum PlanChecks {
                 check.problems.append(.differentDisk(Cleaner.diskName(of: present[0])))
                 out[item.id] = check
                 continue
+            }
+            // A duplicate goes only while the copy you keep is there and staying. A disk that isn't plugged in doesn't
+            // mean the copy on it is gone.
+            if let kept = item.keptCopy {
+                let mount = PathMath.mount(of: kept)
+                var info = stat()
+                if mount != "/", !fm.fileExists(atPath: mount) {
+                    check.problems.append(.diskMissing((mount as NSString).lastPathComponent))
+                } else if lstat(kept, &info) != 0 {
+                    check.problems.append(.keptCopyGone)
+                } else if items.contains(where: { $0.id != item.id && Self.covers($0, kept) }) {
+                    check.problems.append(.keptCopySelected)
+                }
             }
             let isAllowed: (String) -> Bool = item.step == .uninstall ? Safety.canUninstall : Safety.canTrash
             if !present.allSatisfy(isAllowed) {

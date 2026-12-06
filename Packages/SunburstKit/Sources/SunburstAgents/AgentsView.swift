@@ -42,6 +42,7 @@ public struct AgentAccessView: View {
     private let door: AgentDoor
     @State private var copied = false
 
+    /// The list for this door's agents.
     public init(_ door: AgentDoor) {
         self.door = door
     }

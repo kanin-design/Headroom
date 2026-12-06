@@ -142,6 +142,8 @@ final class DiskTree: @unchecked Sendable {
     var free: UInt32 = 0
     var hidden: UInt32 = 0
     var volumeName = ""
+    /// The disk's own ID, where it has one (`VolumeFacts.id`).
+    var volumeID: String?
     var capacityBytes: UInt64 = 0
     var freeBytes: UInt64 = 0
     var rootPath = ""
@@ -221,6 +223,7 @@ final class DiskTree: @unchecked Sendable {
         copy.free = free
         copy.hidden = hidden
         copy.volumeName = volumeName
+        copy.volumeID = volumeID
         copy.capacityBytes = capacityBytes
         copy.freeBytes = freeBytes
         copy.rootPath = rootPath
@@ -269,6 +272,7 @@ final class DiskTree: @unchecked Sendable {
         copy.free = free
         copy.hidden = hidden
         copy.volumeName = volumeName
+        copy.volumeID = volumeID
         copy.capacityBytes = capacityBytes
         copy.freeBytes = freeBytes
         copy.rootPath = rootPath

@@ -32,6 +32,8 @@ extension DiskTree: SunburstTree {
 
     /// Backup's halves draw what's in the same place on both sides together.
     @inline(__always) func group(of node: UInt32) -> UInt8? { order[node] }
+    /// Nodes are numbered in a row, so this is answered at once. The chart asks each time it's given a map.
+    @inline(__always) func hasNode(_ node: UInt32) -> Bool { Int(node) < count }
 }
 
 extension DiskTree {
@@ -105,6 +107,8 @@ struct MapTree: SunburstTree {
     }
     @inline(__always) func group(of node: UInt32) -> UInt8? { disk.group(of: node) }
     @inline(__always) func isInside(_ node: UInt32, _ folder: UInt32) -> Bool { disk.isInside(node, folder) }
+    /// A folder drawn as one piece with the one above it is still the disk's, and can be asked about.
+    @inline(__always) func hasNode(_ node: UInt32) -> Bool { disk.hasNode(node) }
     func branches(_ nodes: [UInt32]) -> NodeSet { disk.branches(nodes) }
 
     /// Nothing yet: a root with nothing in it, before a disk is read.

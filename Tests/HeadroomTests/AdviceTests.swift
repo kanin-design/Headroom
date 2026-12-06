@@ -713,6 +713,10 @@ final class SafetyTests: XCTestCase {
             home + "/Music/Music",
             home + "/Pictures/Photos Library.photoslibrary", home + "/Pictures/Photos Library.photoslibrary/originals/a.jpg",
             "/Applications/Thing.app/Contents/Resources/x", "/Volumes/Spare/Thing.app/Contents",
+            // Whatever comes before the ending, dots and letters of any alphabet.
+            home + "/Music/Song.band/Media/take.aif", home + "/Movies/Film.fcpbundle/Original Media/a.mov",
+            home + "/Developer-old/My.Great.framework/Versions/A/x", home + "/Movies/Ferie på hytta.imovielibrary",
+            home + "/Movies/Ferie på hytta.imovielibrary/Shared/x", home + "/Movies/映画.tvlibrary",
         ] {
             XCTAssertFalse(Safety.canTrash(path), path)
         }
@@ -723,6 +727,9 @@ final class SafetyTests: XCTestCase {
         for path in [
             home + "/Downloads/x.zip", home + "/Library/Caches/com.maker.app", "/Applications/Thing.app", "/Volumes/Spare/Media/x.mkv",
             "/System/Volumes/Data" + home + "/Movies/x.mov",
+            // A package itself, and names that only have an ending inside them.
+            home + "/Movies/Film.fcpbundle", home + "/Downloads/Thing.app.zip", home + "/Movies/band/take.aif",
+            home + "/Movies/My.application/notes.txt", home + "/Movies/Ferie på hytta.imovielibrary.zip",
         ] {
             XCTAssertTrue(Safety.canTrash(path), path)
         }
@@ -746,6 +753,17 @@ final class CleanerTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        // A lock, a rule against deleting or a folder nothing may be written in would keep the test's own files there for good.
+        var made = [root]
+        if let all = FileManager.default.enumerator(atPath: root) { while let name = all.nextObject() as? String { made.append(root + "/" + name) } }
+        for path in made where isLocked(path) || rules(on: path) != nil || access(path, W_OK) != 0 {
+            lchflags(path, 0)
+            if let none = acl_init(0) {
+                acl_set_link_np(path, ACL_TYPE_EXTENDED, none)
+                acl_free(UnsafeMutableRawPointer(none))
+            }
+            lchmod(path, 0o755)
+        }
         try? FileManager.default.removeItem(atPath: root)
         Cleaner.onlyInside = Cleaner.testDisk
     }
@@ -754,6 +772,38 @@ final class CleanerTests: XCTestCase {
         try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try text.write(toFile: path, atomically: false, encoding: .utf8)
     }
+
+    private func isLocked(_ path: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) == 0 && info.st_flags & UInt32(UF_IMMUTABLE) != 0
+    }
+
+    /// The access rules (the ACL) on a file or folder, as text. Nil when it has none.
+    private func rules(on path: String) -> String? {
+        guard let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) else { return nil }
+        defer { acl_free(UnsafeMutableRawPointer(acl)) }
+        guard let text = acl_to_text(acl, nil) else { return nil }
+        defer { acl_free(text) }
+        return String(cString: text)
+    }
+
+    /// The rule the folders of a home folder have: nobody may delete or rename it.
+    private func forbidDeleting(_ path: String) throws {
+        let chmod = Process()
+        chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
+        chmod.arguments = ["+a", "everyone deny delete", path]
+        try chmod.run()
+        chmod.waitUntilExit()
+        XCTAssertEqual(rules(on: path)?.contains("deny:delete"), true)
+    }
+
+    private func attribute(_ name: String, of path: String) -> String? {
+        var bytes = [UInt8](repeating: 0, count: 64)
+        let count = getxattr(path, name, &bytes, bytes.count, 0, XATTR_NOFOLLOW)
+        return count < 0 ? nil : String(decoding: bytes.prefix(count), as: UTF8.self)
+    }
+
+    private func code(of error: Error) -> POSIXErrorCode? { (error as? POSIXError)?.code }
 
     func testNothingOutsideTheAllowedPlaceCanBeTouched() {
         XCTAssertFalse(Cleaner.mayTouch(NSHomeDirectory() + "/Documents/anything"))
@@ -973,6 +1023,126 @@ final class CleanerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/to/big.bin"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/to/big.bin.headroom-partial"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: root + "/from/big.bin"))
+    }
+
+    /// A lock copied onto the partial copy kept it from getting its name, and from being removed.
+    func testALockedFileIsCopiedAndTheCopyIsLocked() throws {
+        try write(root + "/from/master.mov", "the master")
+        XCTAssertEqual(setxattr(root + "/from/master.mov", "com.example.tag", "red", 3, 0, 0), 0)
+        XCTAssertEqual(chflags(root + "/from/master.mov", UInt32(UF_IMMUTABLE)), 0)
+        try Cleaner.copyAndVerify(root + "/from/master.mov", into: root + "/to", stop: LockedFlag()) { _ in }
+        XCTAssertEqual(try String(contentsOfFile: root + "/to/master.mov", encoding: .utf8), "the master")
+        XCTAssertTrue(isLocked(root + "/to/master.mov"), "the copy is locked as the original was")
+        XCTAssertEqual(attribute("com.example.tag", of: root + "/to/master.mov"), "red")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root + "/to"), ["master.mov"], "and no partial copy is left")
+        XCTAssertTrue(isLocked(root + "/from/master.mov"))
+    }
+
+    /// The lock goes on a folder after what's in it, and a second try finds everything there.
+    func testALockedFolderIsCopiedWithWhatsInIt() throws {
+        try write(root + "/from/Masters/reel.mov", "reel")
+        try write(root + "/from/Masters/Stills/one.tif", "still")
+        XCTAssertEqual(chflags(root + "/from/Masters/Stills", UInt32(UF_IMMUTABLE)), 0)
+        XCTAssertEqual(chflags(root + "/from/Masters", UInt32(UF_IMMUTABLE)), 0)
+        try Cleaner.copyAndVerify(root + "/from/Masters", into: root + "/to", stop: LockedFlag()) { _ in }
+        XCTAssertEqual(try String(contentsOfFile: root + "/to/Masters/Stills/one.tif", encoding: .utf8), "still")
+        XCTAssertEqual(try String(contentsOfFile: root + "/to/Masters/reel.mov", encoding: .utf8), "reel")
+        XCTAssertTrue(isLocked(root + "/to/Masters"))
+        XCTAssertTrue(isLocked(root + "/to/Masters/Stills"))
+        XCTAssertNoThrow(try Cleaner.copyAndVerify(root + "/from/Masters", into: root + "/to", stop: LockedFlag()) { _ in }, "a second try")
+    }
+
+    /// The same for a rule against deleting: on the partial copy it forbids the rename that finishes it.
+    func testAFileNobodyMayDeleteIsCopiedWithItsRule() throws {
+        try write(root + "/from/keep.mov", "keep")
+        try forbidDeleting(root + "/from/keep.mov")
+        try Cleaner.copyAndVerify(root + "/from/keep.mov", into: root + "/to", stop: LockedFlag()) { _ in }
+        XCTAssertEqual(try String(contentsOfFile: root + "/to/keep.mov", encoding: .utf8), "keep")
+        XCTAssertEqual(rules(on: root + "/to/keep.mov")?.contains("deny:delete"), true)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root + "/to"), ["keep.mov"])
+    }
+
+    func testAFileWithoutRulesGetsNone() throws {
+        try write(root + "/from/plain.mov", "plain")
+        try Cleaner.copyAndVerify(root + "/from/plain.mov", into: root + "/to", stop: LockedFlag()) { _ in }
+        XCTAssertNil(rules(on: root + "/to/plain.mov"))
+        XCTAssertFalse(isLocked(root + "/to/plain.mov"))
+    }
+
+    /// One an earlier version left behind, locked and not to be deleted, is in the way of the next try until it's removed.
+    func testALockedPartialCopyLeftBehindIsRemoved() throws {
+        try write(root + "/from/master.mov", "the master")
+        try write(root + "/to/master.mov.headroom-partial", "half of it")
+        try forbidDeleting(root + "/to/master.mov.headroom-partial")
+        XCTAssertEqual(chflags(root + "/to/master.mov.headroom-partial", UInt32(UF_IMMUTABLE)), 0)
+        try Cleaner.copyAndVerify(root + "/from/master.mov", into: root + "/to", stop: LockedFlag()) { _ in }
+        XCTAssertEqual(try String(contentsOfFile: root + "/to/master.mov", encoding: .utf8), "the master")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root + "/to"), ["master.mov"])
+    }
+
+    /// A disk that holds no attributes (exFAT, FAT) still takes a lock, with the permissions.
+    func testALockedFileOnADiskThatHoldsNoAttributes() throws {
+        guard let base = ProcessInfo.processInfo.environment["HEADROOM_PLAIN_DISK"] else {
+            throw XCTSkip("set HEADROOM_PLAIN_DISK to a folder on an exFAT or FAT disk")
+        }
+        // In a folder of its own there, which the end of the test unlocks and removes like any other.
+        try? FileManager.default.removeItem(atPath: root)
+        root = URL(fileURLWithPath: base).resolvingSymlinksInPath().path + "/HeadroomTests-" + UUID().uuidString
+        Cleaner.onlyInside = root
+        try write(root + "/from/master.mov", "the master")
+        let date = Date(timeIntervalSince1970: 1_500_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: root + "/from/master.mov")
+        XCTAssertEqual(setxattr(root + "/from/master.mov", "com.example.tag", "red", 3, 0, 0), 0)
+        XCTAssertEqual(chflags(root + "/from/master.mov", UInt32(UF_IMMUTABLE)), 0)
+        try Cleaner.copyAndVerify(root + "/from/master.mov", into: root + "/to", stop: LockedFlag()) { _ in }
+        XCTAssertEqual(try String(contentsOfFile: root + "/to/master.mov", encoding: .utf8), "the master")
+        XCTAssertTrue(isLocked(root + "/to/master.mov"))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: root + "/to/master.mov")[.modificationDate] as? Date, date)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root + "/to"), ["master.mov"], "no partial copy, and no ._ file")
+    }
+
+    /// A folder's tags, its icon and its rules are attributes of the folder itself.
+    func testAFolderKeepsItsTagsIconAndRules() throws {
+        try write(root + "/from/Project/notes.txt", "notes")
+        // The Finder's own record of a folder: 32 bytes, one bit of which says it has an icon of its own.
+        var finderInfo = [UInt8](repeating: 0, count: 32)
+        finderInfo[8] = 0x04
+        XCTAssertEqual(setxattr(root + "/from/Project", "com.apple.FinderInfo", &finderInfo, 32, 0, 0), 0)
+        XCTAssertEqual(setxattr(root + "/from/Project", "com.example.tag", "red", 3, 0, 0), 0)
+        try forbidDeleting(root + "/from/Project")
+        try Cleaner.copyAndVerify(root + "/from/Project", into: root + "/to", stop: LockedFlag()) { _ in }
+        XCTAssertEqual(attribute("com.example.tag", of: root + "/to/Project"), "red")
+        var copied = [UInt8](repeating: 0, count: 32)
+        XCTAssertEqual(getxattr(root + "/to/Project", "com.apple.FinderInfo", &copied, 32, 0, 0), 32)
+        XCTAssertEqual(copied, finderInfo)
+        XCTAssertEqual(rules(on: root + "/to/Project")?.contains("deny:delete"), true)
+        XCTAssertEqual(try String(contentsOfFile: root + "/to/Project/notes.txt", encoding: .utf8), "notes")
+    }
+
+    /// Why a copy failed is what the list says, so it has to be the real reason.
+    func testAFolderThatCantBeWrittenToSaysSo() throws {
+        try write(root + "/from/ep.mkv", "episode")
+        try FileManager.default.createDirectory(atPath: root + "/to", withIntermediateDirectories: true)
+        XCTAssertEqual(chmod(root + "/to", 0o555), 0)
+        XCTAssertThrowsError(try Cleaner.copyAndVerify(root + "/from/ep.mkv", into: root + "/to", stop: LockedFlag()) { _ in }) { error in
+            XCTAssertEqual(code(of: error), .EACCES, "\(error)")
+        }
+    }
+
+    func testAFileThatCantBeReadSaysSo() throws {
+        try write(root + "/from/ep.mkv", "episode")
+        XCTAssertEqual(chmod(root + "/from/ep.mkv", 0), 0)
+        XCTAssertThrowsError(try Cleaner.copyAndVerify(root + "/from/ep.mkv", into: root + "/to", stop: LockedFlag()) { _ in }) { error in
+            XCTAssertEqual(code(of: error), .EACCES, "\(error)")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root + "/to"), [], "and nothing is left where it was going")
+    }
+
+    func testAFileThatHasGoneSaysSo() throws {
+        try FileManager.default.createDirectory(atPath: root + "/from", withIntermediateDirectories: true)
+        XCTAssertThrowsError(try Cleaner.copyAndVerify(root + "/from/gone.mkv", into: root + "/to", stop: LockedFlag()) { _ in }) { error in
+            XCTAssertEqual(code(of: error), .ENOENT, "\(error)")
+        }
     }
 
     func testChecksFindWhatsGone() {

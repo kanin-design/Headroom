@@ -17,7 +17,8 @@ extension AgentDoor {
         let asked = arguments.firstIndex(of: "--socket").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
         let out = NSLock()
         let relay = AgentRelay(host: host, path: asked ?? host.socketPath, open: asked == nil ? AgentRelay.openApp : nil) { line in
-            out.withLock { FileHandle.standardOutput.write(line + Data([0x0A])) }
+            // The agent has gone: there's nobody left to relay for.
+            out.withLock { if !AgentRelay.say(line, to: .standardOutput) { exit(0) } }
         }
         while let line = readLine(strippingNewline: true) {
             if !line.isEmpty { relay.take(Data(line.utf8)) }
@@ -64,7 +65,18 @@ final class AgentRelay: @unchecked Sendable {
         self.open = open
         self.patience = patience
         self.write = write
-        helloID = host.name.lowercased() + "-relay-hello"
+        // No agent's own id: an answer with this id is dropped on its way back.
+        helloID = host.name.lowercased() + "-relay-hello-" + UUID().uuidString
+    }
+
+    /// Writes one line to the agent. False when it couldn't be written, as when the agent has closed its end.
+    static func say(_ line: Data, to agent: FileHandle) -> Bool {
+        do {
+            try agent.write(contentsOf: line + Data([0x0A]))
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// One line from the agent.

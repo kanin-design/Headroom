@@ -80,7 +80,7 @@ struct SmallFile: Hashable, Sendable {
     let kind: Kind
     /// The folder on the ring: the same one, unless both disks are drawn, which number their halves anew.
     var onScreen: UInt32
-    /// When it was last changed, in seconds, read when it's listed. 0 when it couldn't be read.
+    /// When it was last changed, in seconds: read only for a search listed by date. 0 otherwise, or when it couldn't be read.
     var modified: UInt32 = 0
 
     /// Where it is: its folder's path and its name.
@@ -293,20 +293,23 @@ final class SmallFileCatalogue: @unchecked Sendable {
     /// Names the text finds, biggest first: as on the map (`SearchQuery`), with the folder a file is in and those above it
     /// as its folders. With a folder, only what's in it and in the folders inside it. Nil when stopped.
     /// With what an earlier search found, a search that narrows it looks only among its matches, when it kept them.
+    /// `dates` reads when each listed file was last changed, for listing them by date: a question to the disk for each.
     func search(
-        _ query: String, in tree: DiskTree, within folder: UInt32 = 0, after earlier: SmallFileResults? = nil, stop: StopFlag
+        _ query: String, in tree: DiskTree, within folder: UInt32 = 0, after earlier: SmallFileResults? = nil, dates: Bool = false,
+        stop: StopFlag
     ) -> SmallFileResults? {
-        search(SearchQuery(query), in: tree, within: folder, after: earlier, stop: stop)
+        search(SearchQuery(query), in: tree, within: folder, after: earlier, dates: dates, stop: stop)
     }
 
     func search(
-        _ query: SearchQuery, in tree: DiskTree, within folder: UInt32 = 0, after earlier: SmallFileResults? = nil, stop: StopFlag
+        _ query: SearchQuery, in tree: DiskTree, within folder: UInt32 = 0, after earlier: SmallFileResults? = nil, dates: Bool = false,
+        stop: StopFlag
     ) -> SmallFileResults? {
         guard !query.isEmpty else { return SmallFileResults() }
         let n = min(count, tree.count)
         let scope = Int(folder) < n ? folder : 0
         if let kept = earlier?.kept, kept.cover(query, scope: scope, catalogue: identity) {
-            return narrow(kept.hits, to: query, scope: scope, in: tree, stop: stop)
+            return narrow(kept.hits, to: query, scope: scope, in: tree, dates: dates, stop: stop)
         }
         let slices = SmallFiles.slices
         let found = UnsafeMutableBufferPointer<Slice>.allocate(capacity: slices)
@@ -380,7 +383,7 @@ final class SmallFileCatalogue: @unchecked Sendable {
             results.count += slice.count
             for hit in slice.top.items { best.offer(hit) }
         }
-        results.top = listed(best, in: tree)
+        results.top = listed(best, in: tree, dates: dates)
         if results.count <= SmallFiles.kept {
             let hits = found.flatMap(\.kept)
             results.kept = KeptMatches(query: query, scope: scope, catalogue: identity, hits: hits)
@@ -397,7 +400,9 @@ final class SmallFileCatalogue: @unchecked Sendable {
 
     /// Only among an earlier search's matches: each name looked at again for what's searched for now, and what's been
     /// trashed since left out.
-    private func narrow(_ earlier: [Hit], to query: SearchQuery, scope: UInt32, in tree: DiskTree, stop: StopFlag) -> SmallFileResults? {
+    private func narrow(
+        _ earlier: [Hit], to query: SearchQuery, scope: UInt32, in tree: DiskTree, dates: Bool, stop: StopFlag
+    ) -> SmallFileResults? {
         let nodes = tree.nodes
         let wanted = query.words.first ?? ""
         let (needle, fold) = Self.needle(wanted)
@@ -423,7 +428,7 @@ final class SmallFileCatalogue: @unchecked Sendable {
             best.offer(hit)
             hits.append(hit)
         }
-        results.top = listed(best, in: tree)
+        results.top = listed(best, in: tree, dates: dates)
         results.kept = KeptMatches(query: query, scope: scope, catalogue: identity, hits: hits)
         return results
     }
@@ -440,20 +445,28 @@ final class SmallFileCatalogue: @unchecked Sendable {
         return false
     }
 
-    /// The biggest found, as files to list. The catalogue has no dates, so each listed file's is read from the disk: a
-    /// hundred or so, well under the time it took to find them.
-    private func listed(_ best: Top, in tree: DiskTree) -> [SmallFile] {
-        best.items.sorted(by: Hit.isBefore).map { hit in
+    /// The biggest found, as files to list. The catalogue has no dates, so with `dates` each listed file's is read from the
+    /// disk, on every core at once: read one after another, a hundred or so took longer than finding them.
+    private func listed(_ best: Top, in tree: DiskTree, dates: Bool) -> [SmallFile] {
+        var files = best.items.sorted(by: Hit.isBefore).map { hit in
             let (p, length) = name(around: hit)
             let name = String(decoding: UnsafeBufferPointer(start: p, count: length), as: UTF8.self)
             let kind = Kind(rawValue: ExtensionTable.shared.kind(name: p, length: length)) ?? .other
             let path = tree.path(hit.folder).map(PathMath.visible) ?? ""
-            var file = SmallFile(
-                folder: hit.folder, folderPath: path, name: name, bytes: UInt64(hit.kb) << 10, kind: kind, onScreen: hit.folder)
-            var facts = stat()
-            if let full = file.path, lstat(full, &facts) == 0 { file.modified = UInt32(clamping: facts.st_mtimespec.tv_sec) }
-            return file
+            return SmallFile(folder: hit.folder, folderPath: path, name: name, bytes: UInt64(hit.kb) << 10, kind: kind, onScreen: hit.folder)
         }
+        guard dates, !files.isEmpty else { return files }
+        let paths = files.map(\.path)
+        let changed = [UInt32](unsafeUninitializedCapacity: paths.count) { buffer, count in
+            buffer.initialize(repeating: 0)
+            DispatchQueue.concurrentPerform(iterations: paths.count) { at in
+                var facts = stat()
+                if let full = paths[at], lstat(full, &facts) == 0 { buffer[at] = UInt32(clamping: facts.st_mtimespec.tv_sec) }
+            }
+            count = paths.count
+        }
+        for at in files.indices { files[at].modified = changed[at] }
+        return files
     }
 
     /// The whole name a hit is in: back to the zero before it, or its block's first name, and on to the zero after it.

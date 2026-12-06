@@ -269,8 +269,10 @@ struct BackupPanel: View {
                     .contextMenu {
                         Button(UIText.Inspector.Backup.moveBack) { model.bringBack([note]) }.disabled(!connected || model.isCleaning)
                         Button(UIText.Inspector.Backup.verify) { model.verifyMoved([note]) }.disabled(!connected || model.isCleaning)
-                        Button(UIText.Inspector.Backup.showNoteInFinder) {
-                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: note.notePath)])
+                        if model.noteFiles.contains(note.notePath) {
+                            Button(UIText.Inspector.Backup.showNoteInFinder) {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: note.notePath)])
+                            }
                         }
                         if let drive = model.drive(of: note) {
                             Button(UIText.Inspector.Backup.showOn(drive.name)) {
@@ -278,6 +280,7 @@ struct BackupPanel: View {
                             }
                         }
                         Divider()
+                        Button(UIText.Inspector.Backup.removeFromList) { model.removeFromMoved(note) }.disabled(model.isCleaning)
                         Button(UIText.Inspector.Backup.deleteFrom(note.driveName), role: .destructive) {
                             lastCopies = [note]
                             asksLastCopies = true

@@ -156,7 +156,9 @@ location at the bottom right, select files in the list or on the map, and click 
 folder named for the Mac, at its full path: `/Users/you/Downloads/F.mkv` from a Mac named Studio lands at `Backup from
 Studio/Users/you/Downloads/F.mkv`. Each file is copied and verified against its SHA-256 before the original goes to the
 Trash. Undo puts it back until you empty the Trash. The note, `name.hrmoved`, is plain text saying where the file went and
-its SHA-256. Nothing else goes on the drive: on a large exFAT drive every small file takes 128 KB.
+its SHA-256. Headroom keeps its own record of every moved file too, so **View › Leave Notes for Moved Files** can turn the
+notes off: the ones there are go to the Trash, and the files stay in Moved. Nothing else goes on the drive: on a large
+exFAT drive every small file takes 128 KB.
 
 With a location chosen, Backup shows a side-by-side map: the folder you're in on this Mac on the left, and the same
 folder in the backup folder on the right, without free space. At the top level, it's the whole disk beside the whole

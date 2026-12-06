@@ -88,7 +88,9 @@ final class ChangeMap: @unchecked Sendable {
         // Half-read folders would look as if they'd shrunk, so a comparison waits until the scan is done.
         let snapshot =
             tree.isPartial
-            ? nil : History.snapshot(forVolume: tree.volumeName, olderThan: window.seconds, isLast: window == .lastScan, before: tree.finishedAt)
+            ? nil
+            : History.snapshot(
+                forVolume: tree.volumeName, id: tree.volumeID, olderThan: window.seconds, isLast: window == .lastScan, before: tree.finishedAt)
         let nodes = tree.nodes
         let n = tree.count
         if let snapshot {

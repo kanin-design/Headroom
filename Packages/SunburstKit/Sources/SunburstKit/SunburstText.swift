@@ -50,7 +50,7 @@ enum SunburstText {
     /// How sizes are written.
     enum Sizes {
         /// The units, smallest first, each 1000 of the one before.
-        static let units = ["B", "KB", "MB", "GB", "TB", "PB"]
+        static let units = ["B", "KB", "MB", "GB", "TB", "PB", "EB"]
         /// A size with its unit. size("12.3", "GB") → "12.3 GB"
         static func size(_ value: String, _ unit: String) -> String { "\(value) \(unit)" }
     }

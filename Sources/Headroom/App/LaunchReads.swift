@@ -35,6 +35,7 @@ enum LaunchReads {
     /// The last scan of the startup disk, and whose it is: only that disk's map is this one.
     struct SavedMap {
         let volume: String
+        let id: String?
         let ruleBook: UInt64
         let tree: DiskTree?
     }
@@ -55,7 +56,7 @@ enum LaunchReads {
             // Asked here without taking it: whoever takes it still gets it.
             guard DiskScan.hasFullDiskAccess(), let volume = VolumeFacts.available().first else { return nil }
             let rules = RuleBook(homePath: NSHomeDirectory())
-            return SavedMap(volume: volume.name, ruleBook: rules.fingerprint, tree: TreeCache.load(for: volume, rules: rules))
+            return SavedMap(volume: volume.name, id: volume.id, ruleBook: rules.fingerprint, tree: TreeCache.load(for: volume, rules: rules))
         }
     }
 
@@ -74,7 +75,9 @@ enum LaunchReads {
     /// The last scan of this disk under these rules, if it was read ahead. `.some(nil)`: it was looked for, and there's none.
     static func takeSavedMap(for volume: VolumeFacts, rules: RuleBook) -> DiskTree?? {
         defer { saved = nil }
-        guard let read = saved?.take(), let map = read, map.volume == volume.name, map.ruleBook == rules.fingerprint else { return nil }
+        guard let read = saved?.take(), let map = read, map.volume == volume.name, map.id == volume.id, map.ruleBook == rules.fingerprint else {
+            return nil
+        }
         return .some(map.tree)
     }
 }

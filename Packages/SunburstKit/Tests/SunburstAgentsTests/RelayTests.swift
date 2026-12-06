@@ -44,7 +44,7 @@ final class RelayTests: XCTestCase {
         let relay = relay(path, written)
         let app = FakeApp(path: path, helloID: relay.helloID)
         defer { app.listener.stop() }
-        XCTAssertEqual(relay.helloID, "testapp-relay-hello")
+        XCTAssertTrue(relay.helloID.hasPrefix("testapp-relay-hello-"))
         // As Claude Code does it: a question before the hello, then the hello, then what it was told, then the list.
         relay.take(Lines.message(90, "server/discover"))
         relay.take(Lines.message(1, "initialize", ["protocolVersion": "2025-06-18", "clientInfo": ["name": "test-agent"]]))
@@ -104,5 +104,33 @@ final class RelayTests: XCTestCase {
     func testTheCommandIsTheAppsOwnProgramWithTheFlag() {
         XCTAssertTrue(AgentDoor.command.hasSuffix(" --mcp"))
         XCTAssertTrue(AgentDoor.command.contains(Bundle.main.executablePath ?? "?"))
+    }
+
+    /// An agent may number its calls any way it likes: none of its ids is taken for the relay's own hello to the app.
+    func testNoIdOfAnAgentsIsTakenForTheRelaysHello() throws {
+        let path = TestPlace.socketPath()
+        let written = Written()
+        let relay = relay(path, written)
+        let app = FakeApp(path: path, helloID: relay.helloID)
+        defer { app.listener.stop() }
+        relay.take(Lines.message(1, "initialize", ["clientInfo": ["name": "test-agent"]]))
+        let own = "testapp-relay-hello"
+        relay.take(try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": own, "method": "tools/call", "params": ["name": "look"]]))
+        var answer: [String: Any]?
+        for _ in 0..<150 where answer == nil {
+            answer = written.all.first { $0["id"] as? String == own }
+            usleep(20_000)
+        }
+        XCTAssertEqual(Lines.text(of: answer), "from the app")
+    }
+
+    /// The agent closed its end with an answer still on its way: the write fails, and nothing is thrown that would end the
+    /// relay as a crash.
+    func testALineForAnAgentThatHasGoneFailsQuietly() throws {
+        signal(SIGPIPE, SIG_IGN)
+        let pipe = Pipe()
+        XCTAssertTrue(AgentRelay.say(Data("{}".utf8), to: pipe.fileHandleForWriting))
+        try pipe.fileHandleForReading.close()
+        XCTAssertFalse(AgentRelay.say(Data("{}".utf8), to: pipe.fileHandleForWriting))
     }
 }

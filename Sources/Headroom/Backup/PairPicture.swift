@@ -243,9 +243,10 @@ struct PairPicture {
         let fromTop = mount.map { BackupPaths.fromDriveTop(drivePath, mount: $0) }
         if online {
             guard let read = DriveListings.read(drivePath, stop: stop) else { return nil }
-            found = read
+            found = read.files
             readAt = Date()
-            if let listingID, let fromTop { DriveListings.record(listingID, folder: fromTop, files: found) }
+            // Only a listing that's all there is kept: one cut short by a drive that was unplugged would say less is on it.
+            if read.isWhole, let listingID, let fromTop { DriveListings.record(listingID, folder: fromTop, files: found) }
         } else if let listingID, let fromTop, let listing = DriveListings.load(listingID), let when = listing.readAt(fromTop) {
             found = listing.files(under: fromTop)
             readAt = when

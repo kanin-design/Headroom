@@ -1,5 +1,15 @@
 import Foundation
 
+/// One line from an agent, read as JSON: nil when it wasn't JSON. It's read once, on the connection's own thread, since a
+/// line can be megabytes, and handed to the main one; what the reading gives is never changed after.
+struct AgentMessage: @unchecked Sendable {
+    let json: Any?
+
+    init(_ line: Data) {
+        json = try? JSONSerialization.jsonObject(with: line)
+    }
+}
+
 /// One agent's side of the conversation, in the Model Context Protocol: JSON-RPC 2.0 messages, each on a line of its own.
 /// It knows the protocol and nothing about the app: the tools and what answers them are handed to it.
 @_spi(Diagnostics)
@@ -17,6 +27,9 @@ public final class AgentSession {
     }
 
     private(set) var clientName: String?
+    /// As many requests as one agent has waiting for answers at once. One more is told to wait.
+    nonisolated static let mostCalls = 32
+    private var calls = 0
 
     /// A conversation about this app's tools.
     public init(_ host: AgentHost) {
@@ -26,15 +39,23 @@ public final class AgentSession {
     /// Takes one line from the agent, in the order the lines came. The hello is dealt with before this returns, so the
     /// agent is known to whatever comes after it. Anything else is answered in its own time: a call may wait for the user,
     /// and mustn't hold up the next.
-    func take(_ line: Data, reply: @escaping (Data) -> Void) {
-        let parsed = try? JSONSerialization.jsonObject(with: line)
-        if let message = parsed as? [String: Any], message["method"] as? String == "initialize", message["jsonrpc"] as? String == "2.0",
-            let id = message["id"], !(id is NSNull)
-        {
+    func take(_ line: AgentMessage, reply: @escaping (Data) -> Void) {
+        let parsed = line.json
+        let message = parsed as? [String: Any]
+        let id = message?["id"].flatMap { $0 is NSNull ? nil : $0 }
+        if let message, let id, message["method"] as? String == "initialize", message["jsonrpc"] as? String == "2.0" {
             if let answer = greet(id: id, parameters: message["params"] as? [String: Any] ?? [:]) { reply(answer) }
             return
         }
-        Task { if let answer = await answer(parsed) { reply(answer) } }
+        guard calls < Self.mostCalls else {
+            if let id, let busy = Self.failure(id: id, code: -32000, "Too many calls at once. Wait for some to be answered.") { reply(busy) }
+            return
+        }
+        calls += 1
+        Task {
+            defer { calls -= 1 }
+            if let answer = await answer(parsed) { reply(answer) }
+        }
     }
 
     /// Takes one line from the agent and gives the line to send back, if it's owed one.

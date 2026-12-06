@@ -15,6 +15,9 @@ public struct RingLayout: Sendable {
     public static let typicalRadius: Float = 400
     /// The thinnest a ring gets: five points on a typical window, so it stays easy to see and to point at.
     public static let thinnest: Float = 5 / typicalRadius
+    /// The most thin levels a picture has, bands and a split drawn as one: with more, the most rings there can be wouldn't
+    /// each have their thinnest width, and past a few more the rings would have no room at all.
+    @usableFromInline static let mostThin = Int((1 - hole - Float(RingSizes.most) * thinnest) / band)
 
     /// What sets a piece's colour, in linear Display P3. The geometry is the same whatever the colours, so you keep your place.
     public typealias Colorer = (_ node: UInt32) -> SIMD3<Float>

@@ -84,7 +84,7 @@ enum AgentLook {
         AgentTool(
             name: "get_backup",
             description:
-                "Backup's list: big files the user moves to another drive, leaving a note in place of each. Returns the drive and whether it's connected, the selected files, what Move would do now or why it can't, and the files already moved.",
+                "Backup's list: big files the user moves to another drive. Returns the drive and whether it's connected, the selected files, what Move would do now or why it can't, the files already moved, and whether a move leaves a note where the file was.",
             properties: [
                 "limit": [
                     "type": "integer", "minimum": 1, "maximum": most, "description": "How many selected and moved files to list. 50 unless given.",
@@ -120,7 +120,7 @@ enum AgentLook {
         AgentTool(
             name: "verify_moved",
             description:
-                "Read moved files on their drive again and compare each with the hash its note keeps. Only reads. Without paths, every moved file whose drive is connected.",
+                "Read moved files on their drive again and compare each with the hash Headroom has on record. Only reads. Without paths, every moved file whose drive is connected.",
             properties: [
                 "paths": [
                     "type": "array", "items": ["type": "string"], "maxItems": mostSelected,
@@ -295,14 +295,17 @@ enum AgentLook {
             + ". Headroom holds it back when the user cleans, until it's closed or they choose Clean anyway."
     }
 
-    /// What Headroom knows about one path an agent found.
+    /// What Headroom knows about one path an agent found. `moved` is its record of the files moved to drives.
     static func check(
         _ reference: String, in tree: DiskTree, rules: RuleBook, plan: PlanList, planned: [UInt32] = [], excluded: [UInt32] = [],
-        open: OpenFiles? = nil
+        open: OpenFiles? = nil, moved: [MovedNote] = []
     ) -> [String: Any] {
         let asWritten = written(reference)
-        if let moved = MovedNote.read(at: MovedNote.notePath(for: asWritten)) ?? MovedNote.read(at: asWritten) {
-            // Only a note is here: the file is on a drive.
+        // A moved file, by where it was or by its note: from Headroom's record, or a note it hasn't a record of yet.
+        if let moved = moved.first(where: { $0.originalPath == asWritten || $0.notePath == asWritten })
+            ?? MovedNote.read(at: MovedNote.notePath(for: asWritten)) ?? MovedNote.read(at: asWritten)
+        {
+            // Nothing is here, or only a note: the file is on a drive.
             return [
                 "path": moved.originalPath, "exists": false, "moved_to": moved.driveName, "size": moved.size, "size_text": formatBytes(moved.size),
             ]
@@ -567,7 +570,8 @@ struct AgentAPI {
             return [
                 "paths": paths.map {
                     AgentLook.check(
-                        $0, in: tree, rules: model.rules, plan: model.plan, planned: planned, excluded: model.planPlaces.excluded, open: open)
+                        $0, in: tree, rules: model.rules, plan: model.plan, planned: planned, excluded: model.planPlaces.excluded, open: open,
+                        moved: model.movedNotes)
                 }
             ]
         case "select":

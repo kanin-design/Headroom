@@ -97,6 +97,15 @@ struct RootView: View {
         } message: { busy in
             Text(UIText.Messages.inUseMessage(busy.why))
         }
+        .alert(
+            UIText.Messages.removeNotesTitle(model.notesAskedAbout),
+            isPresented: Binding(get: { model.asksRemoveNotes }, set: { model.asksRemoveNotes = $0 })
+        ) {
+            Button(UIText.Messages.removeNotes, role: .destructive) { model.removeNotes() }
+            Button(UIText.Messages.removeNotesCancel, role: .cancel) {}
+        } message: {
+            Text(UIText.Messages.removeNotesMessage)
+        }
         .onAppear { model.start() }
         // A new version found at launch brings its window forward, and so does a launch without Full Disk Access.
         .onChange(of: Updater.shared.windowRequests) { openWindow(id: "update") }

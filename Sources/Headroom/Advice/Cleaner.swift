@@ -124,6 +124,10 @@ enum Cleaner {
         case linkFailed(leftInTrash: (place: String, identity: String?)?)
         /// Something in a folder being moved to another disk is neither a file, a folder nor a link, and can't be copied.
         case cantCopy(String)
+        /// The copy a duplicate was to be kept as isn't there.
+        case keptCopyGone
+        /// A duplicate and the copy you keep were read side by side, and differ.
+        case notSameAsKept
     }
 
     static func mayTouch(_ path: String, step: PlanStep = .trash) -> Bool {
@@ -238,6 +242,10 @@ enum Cleaner {
                 askSettings: false)
         case Failure.cantCopy(let path):
             return .couldntGo(UIText.Inspector.FreeUp.Checks.cantCopyToOtherDisk((path as NSString).lastPathComponent), askSettings: false)
+        case Failure.keptCopyGone:
+            return .couldntGo(UIText.Inspector.FreeUp.Checks.keptCopyGone, askSettings: false)
+        case Failure.notSameAsKept:
+            return .couldntGo(UIText.Inspector.FreeUp.Checks.notSameAsKept, askSettings: false)
         default:
             return .couldntGo((error as NSError).localizedDescription, askSettings: false)
         }
@@ -296,13 +304,13 @@ enum Cleaner {
         guard mayTouch(copy) else { throw Failure.notAllowed }
         if let root = onlyInside, !PathMath.isInside(kept, root) { throw Failure.notAllowed }
         var a = stat(), b = stat()
-        guard lstat(copy, &a) == 0, lstat(kept, &b) == 0, a.st_mode & S_IFMT == S_IFREG, b.st_mode & S_IFMT == S_IFREG else {
-            throw Failure.notAllowed
-        }
+        guard lstat(copy, &a) == 0, a.st_mode & S_IFMT == S_IFREG else { throw Failure.notAllowed }
+        guard lstat(kept, &b) == 0 else { throw Failure.keptCopyGone }
+        guard b.st_mode & S_IFMT == S_IFREG else { throw Failure.notSameAsKept }
         // A hard link can't cross disks.
         if replacement == .hardlink, a.st_dev != b.st_dev { throw Failure.notAllowed }
         guard a.st_dev != b.st_dev || a.st_ino != b.st_ino else { throw Failure.sameFile }
-        guard a.st_size == b.st_size, try sameBytes(copy, kept, stop: stop) else { throw Failure.copyDidNotMatch(copy) }
+        guard a.st_size == b.st_size, try sameBytes(copy, kept, stop: stop) else { throw Failure.notSameAsKept }
         let moved = try trashing(copy)
         let made: Int32
         switch replacement {
@@ -328,12 +336,13 @@ enum Cleaner {
         return lstat(a, &x) == 0 && lstat(b, &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino
     }
 
-    /// Whether a path is the file at another under a second name, or a symlink to it: what took a copy's place.
+    /// Whether a path is the file at another under a second name, or a symlink to it: what took a copy's place. A link
+    /// made by an earlier version points through the data volume, which is the same place.
     static func isLink(_ path: String, to kept: String) -> Bool {
         if isSameFile(path, kept) { return true }
         var s = stat()
         guard lstat(path, &s) == 0, s.st_mode & S_IFMT == S_IFLNK else { return false }
-        return (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) == kept
+        return (try? FileManager.default.destinationOfSymbolicLink(atPath: path)).map(PathMath.visible) == PathMath.visible(kept)
     }
 
     /// Every byte of two files, read side by side past the file cache, so what you have open stays fast.
@@ -496,14 +505,14 @@ enum Cleaner {
         let total = Walker.size(of: path)
         var done: UInt64 = 0
         var lastFile: String?
-        guard fm.fileExists(atPath: path) else { throw Failure.notAllowed }
+        guard fm.fileExists(atPath: path) else { throw POSIXError(.ENOENT) }
         try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        let keepsAttributes = DriveInfo.fileSystem(at: folder).map { $0 == "apfs" || $0 == "hfs" } ?? true
+        let keepsAttributes = DriveInfo.keepsAttributes(at: folder)
 
         func copyOne(_ from: String, _ to: String) throws {
             var info = stat()
             // Something that can't even be looked at can't be said to have been copied.
-            guard lstat(from, &info) == 0 else { throw POSIXError(.EACCES) }
+            guard lstat(from, &info) == 0 else { throw lastError() }
             let kind = info.st_mode & S_IFMT
             // What's already there under that name, itself and not what it may point at. It's never replaced, and it only
             // counts as the copy when it's exactly that.
@@ -529,8 +538,12 @@ enum Cleaner {
                     if stop.value { throw Failure.stopped }
                     try copyOne(from + "/" + child, to + "/" + child)
                 }
-                // Its date, now that nothing more will change it.
-                _ = copyfile(from, to, nil, copyfile_flags_t(COPYFILE_STAT))
+                // Its dates and permissions, now that nothing more will change it, and where the disk can hold them its
+                // tags, its icon and its access rules. A lock on it comes with them, last of all. One already there and
+                // locked keeps what it has: it's the copy an earlier try finished, or a folder that isn't to be changed.
+                if lockedBits(of: to) == 0 {
+                    try copyAttributes(from, to, keepsAttributes ? COPYFILE_METADATA : COPYFILE_STAT, mustWork: keepsAttributes)
+                }
                 return
             }
             // A socket, a pipe or a device can't be copied, and leaving it out would send the only one to the Trash.
@@ -550,7 +563,8 @@ enum Cleaner {
                 throw Failure.wouldOverwrite(to)
             }
             let temporary = to + ".headroom-partial"
-            try? fm.removeItem(atPath: temporary)
+            removeOwnCopy(temporary)
+            var named = false
             do {
                 let sourceHash = try copyHashing(from, temporary) { count in
                     done &+= UInt64(count)
@@ -562,11 +576,19 @@ enum Cleaner {
                 guard try hash(temporary, uncached: true) == sourceHash else { throw Failure.copyDidNotMatch(from) }
                 // Dates and permissions always. Extended attributes only where the disk can hold them, or they
                 // become a litter of ._ files.
-                _ = copyfile(from, temporary, nil, copyfile_flags_t(keepsAttributes ? COPYFILE_METADATA : COPYFILE_STAT))
+                try copyAttributes(from, temporary, keepsAttributes ? COPYFILE_STAT | COPYFILE_XATTR : COPYFILE_STAT, mustWork: keepsAttributes)
+                // A lock came over with the permissions, and a locked file can't be given its name. Neither can one with a
+                // rule against deleting it. So the lock comes off for the rename, and both go on once it has its name.
+                let locked = lockedBits(of: temporary)
+                if locked != 0, lchflags(temporary, flags(of: temporary) & ~locked) != 0 { throw lastError() }
                 try fm.moveItem(atPath: temporary, toPath: to)
+                named = true
+                if keepsAttributes { try copyAttributes(from, to, COPYFILE_ACL, mustWork: true) }
+                if locked != 0, lchflags(to, flags(of: to) | locked) != 0 { throw lastError() }
                 lastFile = to
             } catch {
-                try? fm.removeItem(atPath: temporary)
+                // A copy that isn't all the original was doesn't keep the name: the next try would take it for finished.
+                removeOwnCopy(named ? to : temporary)
                 throw error
             }
         }
@@ -574,12 +596,47 @@ enum Cleaner {
         if let lastFile { try flushToDisk(lastFile) }
     }
 
+    /// What keeps a file or folder from being renamed, removed or changed: locked in the Finder, or only to be added to.
+    private static let locks = UInt32(UF_IMMUTABLE | UF_APPEND)
+
+    private static func flags(of path: String) -> UInt32 {
+        var info = stat()
+        return lstat(path, &info) == 0 ? info.st_flags : 0
+    }
+
+    private static func lockedBits(of path: String) -> UInt32 { flags(of: path) & locks }
+
+    /// Copies dates and permissions, extended attributes or access rules, as `what` says, from one to the other. Where the
+    /// disk holds them all, failing is an error: the copy would be without something the original has.
+    private static func copyAttributes(_ from: String, _ to: String, _ what: Int32, mustWork: Bool) throws {
+        if copyfile(from, to, nil, copyfile_flags_t(what)) != 0, mustWork { throw lastError() }
+    }
+
+    /// Removes a copy this made and isn't keeping: a partial one, also one left by an earlier try, or one that couldn't be
+    /// finished. A lock or a rule against deleting that it got from its original comes off first, or it would stay for good.
+    private static func removeOwnCopy(_ path: String) {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return }
+        if info.st_flags & locks != 0 { lchflags(path, info.st_flags & ~locks) }
+        if let rules = acl_get_link_np(path, ACL_TYPE_EXTENDED) {
+            acl_free(UnsafeMutableRawPointer(rules))
+            if let none = acl_init(0) {
+                acl_set_link_np(path, ACL_TYPE_EXTENDED, none)
+                acl_free(UnsafeMutableRawPointer(none))
+            }
+        }
+        try? FileManager.default.removeItem(atPath: path)
+    }
+
+    /// Why the call just before this failed, as the system gave it.
+    private static func lastError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+
     private static func copyHashing(_ from: String, _ to: String, onChunk: (Int) -> Bool) throws -> SHA256Digest {
         let source = open(from, O_RDONLY | O_NOFOLLOW)
-        guard source >= 0 else { throw POSIXError(.EIO) }
+        guard source >= 0 else { throw lastError() }
         defer { close(source) }
         let target = open(to, O_WRONLY | O_CREAT | O_EXCL, 0o644)
-        guard target >= 0 else { throw POSIXError(.EEXIST) }
+        guard target >= 0 else { throw lastError() }
         defer { close(target) }
         var hasher = SHA256()
         let size = 8 << 20
@@ -587,19 +644,23 @@ enum Cleaner {
         defer { buffer.deallocate() }
         while true {
             let count = read(source, buffer, size)
-            if count < 0 { throw POSIXError(.EIO) }
+            // A signal arriving mid-call isn't a failure: the call is made again.
+            if count < 0, errno == EINTR { continue }
+            if count < 0 { throw lastError() }
             if count == 0 { break }
             hasher.update(bufferPointer: UnsafeRawBufferPointer(start: buffer, count: count))
             var written = 0
             while written < count {
                 let n = write(target, buffer + written, count - written)
-                if n <= 0 { throw POSIXError(.ENOSPC) }
+                if n < 0, errno == EINTR { continue }
+                if n < 0 { throw lastError() }
+                if n == 0 { throw POSIXError(.EIO) }
                 written += n
             }
             if !onChunk(count) { throw Failure.stopped }
         }
         // On its way to the disk, so that it can be read back. `flushToDisk` makes sure of all of it once at the end.
-        if fsync(target) != 0 { throw POSIXError(.EIO) }
+        if fsync(target) != 0 { throw lastError() }
         return hasher.finalize()
     }
 
@@ -608,10 +669,10 @@ enum Cleaner {
     /// tenths of the work. Nothing goes to the Trash until this has happened.
     private static func flushToDisk(_ path: String) throws {
         let file = open(path, O_RDONLY)
-        guard file >= 0 else { throw POSIXError(.EIO) }
+        guard file >= 0 else { throw lastError() }
         defer { close(file) }
         // Not every disk can do the full version of this, but something has to reach the disk.
-        if fcntl(file, F_FULLFSYNC) != 0, fsync(file) != 0 { throw POSIXError(.EIO) }
+        if fcntl(file, F_FULLFSYNC) != 0, fsync(file) != 0 { throw lastError() }
     }
 
     /// Asks macOS to drop what it remembers of this file, so the next read comes from the disk itself.
@@ -629,7 +690,7 @@ enum Cleaner {
 
     private static func hash(_ path: String, uncached: Bool = false) throws -> SHA256Digest {
         let file = open(path, O_RDONLY | O_NOFOLLOW)
-        guard file >= 0 else { throw POSIXError(.EIO) }
+        guard file >= 0 else { throw lastError() }
         defer { close(file) }
         if uncached { _ = fcntl(file, F_NOCACHE, 1) }
         var hasher = SHA256()
@@ -638,7 +699,8 @@ enum Cleaner {
         defer { buffer.deallocate() }
         while true {
             let count = read(file, buffer, size)
-            if count < 0 { throw POSIXError(.EIO) }
+            if count < 0, errno == EINTR { continue }
+            if count < 0 { throw lastError() }
             if count == 0 { break }
             hasher.update(bufferPointer: UnsafeRawBufferPointer(start: buffer, count: count))
         }

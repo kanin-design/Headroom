@@ -26,7 +26,8 @@ extension SunburstChart {
     }
 
     /// Where a node's piece is on screen, in the chart view's coordinates: its middle. For something too small to have a
-    /// piece, the piece that holds it. Nil before the chart has been placed, or for a node out of view.
+    /// piece, the piece that holds it. Nil before the chart has been placed, or for a node out of view. The node must be one
+    /// the tree has.
     public func location(of node: UInt32) -> CGPoint? {
         let ring = ringNow
         guard ring.radius > 0, let at = engine.layout.nearestPiece(to: node, tree: tree) else { return nil }

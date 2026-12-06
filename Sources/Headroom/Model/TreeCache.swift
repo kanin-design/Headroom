@@ -37,8 +37,8 @@ enum TreeCache {
     private static let asIs: UInt64 = 1 << 63
     static var build: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "" }
 
-    static func url(_ volume: String) -> URL {
-        AppData.folder.appendingPathComponent("last-" + History.safe(volume) + ".scan")
+    static func url(for facts: VolumeFacts, in folder: URL = AppData.folder) -> URL {
+        folder.appendingPathComponent("last-" + DiskFiles.name(for: facts.name, id: facts.id, in: folder) + ".scan")
     }
 
     /// One table cut into pieces, each a part of the file.
@@ -77,7 +77,7 @@ enum TreeCache {
         return got == target.count
     }
 
-    static func save(_ tree: DiskTree, for facts: VolumeFacts, rules: RuleBook) {
+    static func save(_ tree: DiskTree, for facts: VolumeFacts, rules: RuleBook, in folder: URL = AppData.folder) {
         let n = tree.count
         guard n > 0, let stats = tree.packedStats else { return }
         var display: [String: String] = [:]
@@ -119,7 +119,8 @@ enum TreeCache {
                 for i in 0..<parts.count { table.append(UInt64(packed[i].count) | (packed[i].asIs ? asIs : 0)) }
 
                 // It only replaces the old one once it's all there.
-                let target = url(facts.name)
+                DiskFiles.claim(facts.name, id: facts.id, in: folder)
+                let target = url(for: facts, in: folder)
                 let temporary = target.appendingPathExtension("new")
                 guard FileManager.default.createFile(atPath: temporary.path, contents: nil), let file = try? FileHandle(forWritingTo: temporary)
                 else { return }
@@ -138,12 +139,14 @@ enum TreeCache {
         }
     }
 
-    static func load(for facts: VolumeFacts, rules: RuleBook) -> DiskTree? {
-        guard let data = try? Data(contentsOf: url(facts.name), options: .alwaysMapped), data.count > 32 else { return nil }
-        return data.withUnsafeBytes { file -> DiskTree? in
+    static func load(for facts: VolumeFacts, rules: RuleBook, in folder: URL = AppData.folder) -> DiskTree? {
+        guard let data = try? Data(contentsOf: url(for: facts, in: folder), options: .alwaysMapped), data.count > 32 else { return nil }
+        let tree = data.withUnsafeBytes { file -> DiskTree? in
             guard file.loadUnaligned(fromByteOffset: 0, as: UInt64.self) == fileMagic else { return nil }
             return read(file, rules: rules)
         }
+        tree?.volumeID = facts.id
+        return tree
     }
 
     private static func read(_ file: UnsafeRawBufferPointer, rules: RuleBook) -> DiskTree? {

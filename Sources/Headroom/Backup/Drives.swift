@@ -43,6 +43,28 @@ struct DriveInfo: Codable, Identifiable, Equatable, Hashable, Sendable {
         return statfs(path, &info) == 0 ? info.typeName : nil
     }
 
+    /// Whether the disk a path is on keeps a file's permissions and attributes with it, as APFS and Mac OS Extended do and
+    /// exFAT and FAT don't. A disk that can't be asked is taken to.
+    static func keepsAttributes(at path: String) -> Bool { fileSystem(at: path).map { $0 == "apfs" || $0 == "hfs" } ?? true }
+
+    /// What's free on the disk a path is on, counted as a drive's is. Nil when it can't be asked.
+    static func free(at path: String) -> UInt64? {
+        var disk = statfs()
+        guard statfs(path, &disk) == 0 else { return nil }
+        let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [
+            .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
+        ])
+        return free(values, disk)
+    }
+
+    /// What's free for something you want to keep. On APFS that counts space macOS would clear for it; other file systems
+    /// only say what's free, and some say nothing at all here, so the file system's own count is the floor.
+    private static func free(_ values: URLResourceValues?, _ disk: statfs) -> UInt64 {
+        max(
+            UInt64(max(values?.volumeAvailableCapacityForImportantUsage ?? 0, 0)), UInt64(max(values?.volumeAvailableCapacity ?? 0, 0)),
+            UInt64(disk.f_bavail) * UInt64(disk.f_bsize))
+    }
+
     /// On a server, shared over the network, rather than a disk of this Mac's.
     var isNetwork: Bool { ["smbfs", "afpfs", "nfs", "webdav", "cifs"].contains(fileSystem.lowercased()) }
 
@@ -97,14 +119,9 @@ struct DriveInfo: Codable, Identifiable, Equatable, Hashable, Sendable {
         // Images and system parts macOS mounts for itself aren't drives anyone picks.
         if ["devfs", "autofs", "nullfs"].contains(type) { return nil }
         let isRoot = values.volumeIsRootFileSystem == true || url.path == "/"
-        // What's free for something you want to keep. On APFS that counts space macOS would clear for it; other file systems
-        // only say what's free, and some say nothing at all here, so the file system's own count is the floor.
-        let free = max(
-            UInt64(max(values.volumeAvailableCapacityForImportantUsage ?? 0, 0)), UInt64(max(values.volumeAvailableCapacity ?? 0, 0)),
-            UInt64(disk.f_bavail) * UInt64(disk.f_bsize))
         return DriveInfo(
             name: values.volumeLocalizedName ?? url.lastPathComponent, mountPath: isRoot ? "/" : url.path, uuid: values.volumeUUIDString,
-            fileSystem: type, capacity: UInt64(max(values.volumeTotalCapacity ?? 0, 0)), free: free,
+            fileSystem: type, capacity: UInt64(max(values.volumeTotalCapacity ?? 0, 0)), free: free(values, disk),
             isInternal: values.volumeIsInternal ?? isRoot, isReadOnly: values.volumeIsReadOnly ?? false, isBoot: isRoot)
     }
 }
@@ -197,6 +214,13 @@ struct BackupItem: Codable, Identifiable, Equatable, Sendable {
     var agent: String? = nil
     var reason: String? = nil
     var id: String { path }
+
+    /// What Undo reselects after one more move: the files of the moves still waiting in the Trash, and this one's. A file
+    /// that's in both is there once, as it was selected last.
+    static func joined(_ earlier: [BackupItem], with items: [BackupItem]) -> [BackupItem] {
+        let again = Set(items.map(\.path))
+        return earlier.filter { !again.contains($0.path) } + items
+    }
 }
 
 /// A file Backup copied to a drive and kept on this Mac: where it is on the drive, from its top, and what it hashed to.
@@ -219,7 +243,9 @@ struct BackupState: Codable, Equatable {
     /// The locations chosen before, each a folder on a drive, in the order first chosen, so one can be chosen again, folder and
     /// all, while it isn't connected. Optional, so a file from before it was kept still reads (see `usedLocations`).
     var locations: [BackupDestination]?
-    /// The notes this Mac has written, so their ghosts can be shown without looking through the whole disk.
+    /// Where the notes of moved files are, or would be. The files themselves are on record in `MovedStore`; these are kept
+    /// as they were before that, for a version of Headroom from then, and so a note on a disk that was unplugged is looked
+    /// for again.
     var notes: [String] = []
     /// What's picked on the drive's half, kept like what's picked on the Mac's. Optional, so a file from before it was kept
     /// still reads.

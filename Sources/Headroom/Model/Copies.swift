@@ -87,6 +87,14 @@ struct CopyGroup: Identifiable {
 
     /// Every node it touches: the files themselves where the row has them, so pointing at it lights exactly those.
     var nodes: [UInt32] { !keepers.isEmpty ? keepers + extras : (home != 0 ? [home] : []) + others }
+
+    /// How much of a duplicates row is selected. A copy that can't go doesn't count: the row is ticked once every copy
+    /// that can go is selected, or a click would never untick it. `canGo` is asked only about copies not selected yet.
+    static func tick(of extras: [UInt32], isPlanned: (UInt32) -> Bool, canGo: (UInt32) -> Bool) -> TickState {
+        let waiting = extras.filter { !isPlanned($0) }
+        if waiting.count == extras.count { return .none }
+        return waiting.contains(where: canGo) ? .some : .all
+    }
 }
 
 struct CopiesMap {

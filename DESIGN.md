@@ -257,13 +257,19 @@ duplicates instead of the suggestions.
   drive holds already, and each path says which Mac and folder it came from. Choose Folder… puts that folder elsewhere
   on the drive. Compare with *drive* looks in the same place.
 - **A move proves itself first.** The file is hashed as it's read, written under a hidden name, read back from the drive
-  past every cache and hashed again; only a copy that matches gets its name, and it never replaces anything. Then
-  `name.hrmoved` goes where the file was, and only then does the original go to the Trash, on
-  record like a clean, so Undo puts it back and emptying the Trash frees the space. A file an app has open stays.
-- **The note is the record.** It's plain text: name, size, hash, the drive by name and ID, the path on the drive, when.
-  It moves with its folder, and Time Machine keeps it. Headroom remembers the notes it wrote and finds others through
-  Spotlight.
-- **Ghosts.** In Backup each note is drawn as its file, at its size, as a faint outline: diagonal lines are for what's
+  past every cache and hashed again; only a copy that matches gets its name, and it never replaces anything. Then the
+  file goes on Headroom's record, `name.hrmoved` goes where the file was, and only then does the original go to the
+  Trash, on record like a clean, so Undo puts it back and emptying the Trash frees the space. A file an app has open stays.
+- **Headroom keeps the record; the note is a copy of it.** Every moved file is on Headroom's own record: name, size,
+  hash, the drive by name and ID, the path on the drive, when, and where the file was. It's in a file of its own
+  (`moved.json`), which an older Headroom doesn't write. The note is the same in plain text, where the file was: it reads
+  without Headroom, moves with its folder, and Time Machine keeps it. A record doesn't need its note: a note that's
+  deleted, or can't be read because its disk is unplugged, takes nothing out of Moved. At launch Headroom reads the notes
+  it knows of and finds others through Spotlight: a note with no record gets one, and a record follows a note that moved.
+- **Notes can be turned off.** View › Leave Notes for Moved Files, on unless turned off. Off: the notes there are go to
+  the Trash, after a yes, and a move leaves none. On: the note of every moved file is written again where the file was,
+  when that folder is still there.
+- **Ghosts.** In Backup each moved file is drawn where it was, at its size, as a faint outline: diagonal lines are for what's
   selected. View › Show Moved Files hides them. It's a
   picture: nothing is selected, counted or cleaned from it, and anything that changes the disk puts the real map back
   first.
@@ -294,14 +300,17 @@ duplicates instead of the suggestions.
   Mac also has goes only when the Mac's copy matches, by the hash kept on the Mac or by reading both; anything else is
   asked about.
 - **Nothing on the drive but the files.** Each file, however small, takes a cluster on exFAT, 128 KB on a large drive, so
-  Backup puts nothing beside its copies. The hash of a moved file is in its note on the Mac, and of a copied one in
-  Backup's own record. macOS gives what an app makes an attribute the app can't take off, and on exFAT keeps it in a `._`
+  Backup puts nothing beside its copies. The hash of a moved file is in Headroom's record of it on the Mac, and in its
+  note; the hash of a copied one is in Backup's own record. A moved file's permissions are in both too, and its tags,
+  Where from and quarantine in the record, so a drive that holds none of them loses none: the file has them again when
+  it's moved back. macOS gives what an app makes an attribute the app can't take off, and on exFAT keeps it in a `._`
   file beside it; for the copies and the folders Backup makes, that file goes. A `name.sha256` from before is still read.
 - **The drive row.** At the bottom, the disk you're looking at on the left, and in Backup, where files go on the right,
   each a glass capsule with a list of drives and their file systems. The right one can't be the left one, or read-only;
   FAT32 says it can't hold files over 4 GB.
-- **Moved files** can be moved back (copied back and proved against the note's hash; the drive keeps its copy),
-  verified, or deleted from the drive: the last copy, so only after you confirm it.
+- **Moved files** can be moved back (copied back and proved against the hash on record; the drive keeps its copy),
+  verified, deleted from the drive (the last copy, so only after you confirm it), or removed from the list, which leaves
+  the file on its drive and sends its note to the Trash. These and Undo take a file off the record; nothing else does.
 
 ## Agents
 

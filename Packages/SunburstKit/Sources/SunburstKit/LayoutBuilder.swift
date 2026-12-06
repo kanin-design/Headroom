@@ -37,7 +37,8 @@ struct LevelPlan {
                 level += 1
             }
             for band in parts.bands {
-                if depth < level {
+                // A band past the most there's room for is left out, and its level is a ring like the rest.
+                if depth < level, thin.lazy.filter({ $0 }).count < RingLayout.mostThin {
                     leading.append(.band(band))
                     thin.append(true)
                 }

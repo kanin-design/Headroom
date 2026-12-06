@@ -1,0 +1,37 @@
+size 1400 900 40 40
+scanned
+wait 2
+pairwait
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+modeswitch
+wait 1.2
+quit

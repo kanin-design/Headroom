@@ -1,6 +1,16 @@
 import AppKit
 import Foundation
 
+/// Backup's candidates as last worked out, and what they were worked out for: the map, the folder and the age. The map
+/// is never changed where it is (`AppModel.draftTree`), so the same map means the same files; it's held weakly, only to
+/// tell whether it's still the one. Switching to Backup and back shows other pictures of the same map, and keeps these.
+struct BackupCandidatesMemo {
+    weak var map: DiskTree?
+    var focus: UInt32
+    var age: Int
+    var rows: [UInt32]
+}
+
 /// Backup: big files moved, or copied, to another drive, with a note left where each moved one was. It has a list of its
 /// own, apart from Free Up's: a file is on one of them at a time, and each list only ever does its own thing.
 extension AppModel {
@@ -10,7 +20,7 @@ extension AppModel {
         guard !HiddenNames.isOn else { return }
         backup = BackupStore.load()
         refreshDrives()
-        refreshNotes()
+        loadMoved()
     }
 
     func saveBackup() {
@@ -53,8 +63,8 @@ extension AppModel {
         let folder = Self.backupFolder(of: BackupDestination(drive: drive, folder: destination.folder))
         let id = drive.id, fromTop = BackupPaths.fromDriveTop(folder, mount: drive.mountPath)
         Task.detached(priority: .utility) {
-            guard FileManager.default.fileExists(atPath: folder), let files = DriveListings.read(folder) else { return }
-            DriveListings.record(id, folder: fromTop, files: files)
+            guard FileManager.default.fileExists(atPath: folder), let read = DriveListings.read(folder), read.isWhole else { return }
+            DriveListings.record(id, folder: fromTop, files: read.files)
         }
     }
 
@@ -202,7 +212,7 @@ extension AppModel {
         let here = showsPair ? (focusBeforePair ?? 0) : focus
         guard Int(here) < tree.count else { return [] }
         let age = backupAgeShown
-        if let memo = backupCandidatesMemo, memo.version == treeVersion, memo.focus == here, memo.age == age { return memo.rows }
+        if let memo = backupCandidatesMemo, memo.map === tree, memo.focus == here, memo.age == age { return memo.rows }
         let start = Int(tree.dfsIn[Int(here)]), size = Int(tree.dfsSize[Int(here)])
         let before = age == 0 ? UInt32.max : UInt32(clamping: Int(Date().timeIntervalSince1970) - age * 86_400)
         let trash = trashNode(in: tree)
@@ -227,7 +237,7 @@ extension AppModel {
                 let visible = PathMath.visible(path)
                 return Safety.canTrash(path) && !self.backup.isKept(visible)
             }.prefix(300))
-        backupCandidatesMemo = (treeVersion, here, age, offered)
+        backupCandidatesMemo = BackupCandidatesMemo(map: tree, focus: here, age: age, rows: offered)
         return offered
     }
 
@@ -319,6 +329,7 @@ extension AppModel {
         guard !isCleaning else { return references.map { AgentPick(path: $0, outcome: .refused("Headroom is busy. Try again when it's done.")) } }
         var tookFromFreeUp: [String] = []
         let note = reason.map { AgentPicks.oneLine($0, most: 140) }
+        let movedFrom = Set(movedNotes.map(\.originalPath))
         let picks = references.map { reference -> AgentPick in
             let written = AgentLook.written(reference)
             let node = try? AgentLook.node(reference, in: tree)
@@ -336,7 +347,7 @@ extension AppModel {
             guard Safety.canTrash(path), Cleaner.mayAct(on: path) else { return AgentPick(path: path, outcome: .refused("Protected.")) }
             if backup.isKept(path) { return AgentPick(path: path, outcome: .refused("Kept on Mac.")) }
             if backup.has(path) { return AgentPick(path: path, outcome: .asItWas("already selected"), node: node) }
-            if FileManager.default.fileExists(atPath: MovedNote.notePath(for: path)) {
+            if movedFrom.contains(path) || FileManager.default.fileExists(atPath: MovedNote.notePath(for: path)) {
                 return AgentPick(path: path, outcome: .refused("A file with this name was moved already. Move it back first."))
             }
             if plan.covers(path) {
@@ -471,7 +482,7 @@ extension AppModel {
     }
 
     /// Copies files from the drive into the same place in the folder on the Mac, checked against the hash beside each, or
-    /// its note when it was moved from here. A file the Mac has already is left alone. The drive keeps its copies.
+    /// its record when it was moved from here. A file the Mac has already is left alone. The drive keeps its copies.
     func copyToMac(_ files: [DriveFile]) {
         guard !isCleaning, let first = files.first else { return }
         let notes = notesByOriginalPath
@@ -484,13 +495,21 @@ extension AppModel {
             let expected = note?.sha256 ?? known[file.path] ?? Sidecar.hash(for: file.path)
             let report = Self.reporter(for: job, at: index)
             do {
-                let copied = try DriveMover.copy(file.path, to: file.macPath, expected: expected, stop: job.stop) {
+                // A file that was moved from here gets what its record kept of it.
+                let copied = try DriveMover.copy(
+                    file.path, to: file.macPath, expected: expected, mode: note?.mode, attributes: note?.attributes ?? [:], toMac: true,
+                    stop: job.stop
+                ) {
                     report($0.phase, $0.bytes, $0.of)
                 }
-                if let note, Cleaner.mayAct(on: note.notePath) { unlink(note.notePath) }
+                // Back where it was: it isn't a moved file any more.
+                if let note {
+                    note.removeNote()
+                    await self.forgetMoved([note])
+                }
                 return .done(copied.wasThere ? UIText.Inspector.Backup.alreadyOnThisMac : UIText.Inspector.Backup.copied)
             } catch {
-                return .failed(((error as? DriveMover.Failure) ?? .io(error.localizedDescription)).text)
+                return .failed(DriveMover.failure(error, drive: file.driveName, at: file.path).text)
             }
         } after: { job in
             // What's copied is done with; new files on the Mac, so the map is read again for them.
@@ -500,7 +519,7 @@ extension AppModel {
         }
     }
 
-    /// Reads files on the drive and compares each with the hash beside it, or its note, or else the Mac's copy.
+    /// Reads files on the drive and compares each with the hash beside it, or its record, or else the Mac's copy.
     func checkOnDrive(_ files: [DriveFile]) {
         guard !isCleaning, let first = files.first else { return }
         let notes = notesByOriginalPath
@@ -512,15 +531,18 @@ extension AppModel {
             guard let expected else { return .failed(UIText.Inspector.Backup.noHashToCompareWith) }
             let report = Self.reporter(for: job, at: index)
             guard let found = try? DriveMover.hash(file.path, stop: job.stop, progress: { report(.checking, $0, file.bytes) }) else {
-                return .failed(job.stop.value ? UIText.Inspector.Backup.stopped : UIText.Inspector.Backup.couldntReadIt)
+                if job.stop.value { return .failed(UIText.Inspector.Backup.stopped) }
+                return .failed(
+                    DriveMover.driveIsThere(for: file.path)
+                        ? UIText.Inspector.Backup.couldntReadIt : UIText.Inspector.Backup.driveNotConnected(file.driveName))
             }
             return found.hash == expected ? .done(UIText.Inspector.Backup.verified) : .failed(UIText.Inspector.Backup.doesntMatch)
         } after: { _ in
         }
     }
 
-    /// Files on the drive go to the drive's Trash, with the hash beside each. A moved file's note goes too: it would point
-    /// at nothing. Both disks are read again first, not taken from the picture: a file the Mac was to keep a copy of only goes
+    /// Files on the drive go to the drive's Trash, with the hash beside each. A moved file's record and note go too: they
+    /// would point at nothing. Both disks are read again first, not taken from the picture: a file the Mac was to keep a copy of only goes
     /// when the Mac's copy is there and matches, by the hash beside the drive's copy, or else by reading both. Files that
     /// aren't on this Mac are asked about first, by the panel.
     func deleteFromDrive(_ files: [DriveFile]) {
@@ -556,7 +578,10 @@ extension AppModel {
             } catch {
                 return .failed(Cleaner.whyItFailed(error).text)
             }
-            if file.place == .moved, let note = notes[file.macPath], Cleaner.mayAct(on: note.notePath) { unlink(note.notePath) }
+            if file.place == .moved, let note = notes[file.macPath] {
+                note.removeNote()
+                await self.forgetMoved([note])
+            }
             return .done(UIText.Inspector.Backup.inDriveTrash(file.driveName))
         } after: { job in
             let done = Self.doneIDs(of: job)
@@ -565,7 +590,7 @@ extension AppModel {
         }
     }
 
-    /// The moved notes this Mac knows of, by where each file was.
+    /// The moved files on record, by where each was.
     private var notesByOriginalPath: [String: MovedNote] {
         Dictionary(movedNotes.map { ($0.originalPath, $0) }, uniquingKeysWith: { a, _ in a })
     }
@@ -591,8 +616,8 @@ extension AppModel {
 
     // MARK: Hashes, kept on the Mac
 
-    /// What files on Backup's drive should hash to, by where they are on it now: from the notes of what was moved there, and
-    /// Backup's record of what was copied.
+    /// What files on Backup's drive should hash to, by where they are on it now: from the records of what was moved there
+    /// and of what was copied.
     private func expectedHashes() -> [String: String] {
         var out: [String: String] = [:]
         for note in movedNotes {
@@ -758,24 +783,149 @@ extension AppModel {
 
     // MARK: Moved files
 
-    /// Finds the notes this Mac knows of: the ones it wrote, and any Spotlight knows that were written elsewhere or moved
-    /// with their folder. Each is read again, so a note that's gone, or isn't one, drops out.
-    private func refreshNotes() {
-        let known = backup.notes
+    /// What's on record of the files moved to drives, and then the notes on the disk: the ones Headroom knows of, and any
+    /// Spotlight knows that were written on another Mac or have moved with their folder. A note with no record gets one,
+    /// and a record follows a note that moved (`MovedNote.reconciled`). A record whose note isn't found stays as it is.
+    private func loadMoved() {
+        let kept = MovedStore.load()
+        leavesNotes = kept?.leavesNotes ?? true
+        // What's on record is there at once: looking for notes takes a moment, and takes none of it away.
+        movedNotes = kept?.files ?? []
+        let places = Set(backup.notes).union(movedNotes.map(\.notePath))
         let scripted = ScriptRunner.path != nil
         Task.detached(priority: .utility) {
-            var paths = Set(known)
+            var paths = places
             if !scripted { paths.formUnion(Self.spotlightNotes()) }
-            let notes = paths.compactMap { MovedNote.read(at: $0) }.sorted { $0.size > $1.size }
-            await MainActor.run {
-                self.movedNotes = notes
-                let now = notes.map(\.notePath)
-                if Set(now) != Set(self.backup.notes) {
-                    self.backup.notes = now
-                    self.saveBackup()
-                }
-                if self.showGhosts { self.applyGhosts() }
+            let found = paths.compactMap { MovedNote.read(at: $0) }
+            await MainActor.run { self.take(notes: found) }
+        }
+    }
+
+    /// The notes found on the disk, matched to what's on record.
+    private func take(notes found: [MovedNote]) {
+        // A file moved back in the moment the looking took has no note any more: the one read then mustn't get it a record.
+        let known = Set(movedNotes.map(\.fileKey))
+        let found = found.filter { known.contains($0.fileKey) || $0.hasNote }
+        let now = MovedNote.reconciled(movedNotes, with: found)
+        let fileAt = Dictionary(now.map { ($0.notePath, $0.fileKey) }, uniquingKeysWith: { a, _ in a })
+        noteFiles = Set(found.filter { fileAt[$0.notePath] == $0.fileKey }.map(\.notePath))
+        if now != movedNotes {
+            movedNotes = now
+            saveMoved()
+        }
+        if showGhosts { applyGhosts() }
+    }
+
+    /// Writes down what's on record of moved files. `backup.json` goes on keeping where their notes are, as it did before
+    /// records were kept, for a version of Headroom from then, and with them any place it had whose folder isn't there now,
+    /// as on a disk that's unplugged: a note there is looked for again next time.
+    private func saveMoved() {
+        guard !HiddenNames.isOn else { return }
+        MovedStore.save(MovedState(files: movedNotes, leavesNotes: leavesNotes ? nil : false))
+        let own = Set(movedNotes.map(\.notePath))
+        let unread = backup.notes.filter {
+            !own.contains($0) && !FileManager.default.fileExists(atPath: ($0 as NSString).deletingLastPathComponent)
+        }
+        let places = own.sorted() + unread
+        guard places != backup.notes else { return }
+        backup.notes = places
+        saveBackup()
+    }
+
+    /// A file that has just been copied to its drive and proved goes on record, before its original goes to the Trash.
+    func rememberMoved(_ file: MovedNote) {
+        movedNotes.removeAll { $0.fileKey == file.fileKey }
+        movedNotes.append(file)
+        if leavesNotes { noteFiles.insert(file.notePath) }
+        saveMoved()
+    }
+
+    /// Takes moved files off record: each is back where it was, or gone from its drive. Nothing else takes one off.
+    func forgetMoved(_ files: [MovedNote]) {
+        let keys = Set(files.map(\.fileKey))
+        guard movedNotes.contains(where: { keys.contains($0.fileKey) }) else { return }
+        movedNotes.removeAll { keys.contains($0.fileKey) }
+        noteFiles.subtract(files.map(\.notePath))
+        saveMoved()
+    }
+
+    /// Remove from List: Headroom forgets a moved file. The file stays on its drive, and its note, when it has one, goes to
+    /// the Trash, or it would be found again.
+    func removeFromMoved(_ file: MovedNote) {
+        guard !isCleaning else {
+            showTip(UIText.Messages.headroomIsBusy)
+            return
+        }
+        if file.hasNote, Cleaner.mayAct(on: file.notePath) { _ = try? Cleaner.trash(file.notePath) }
+        dropGhosts()
+        forgetMoved([file])
+        applyGhosts()
+    }
+
+    // MARK: Notes
+
+    /// View › Leave Notes for Moved Files. Turning it off takes the notes there are away too, and asks first.
+    func setLeavesNotes(_ on: Bool) {
+        guard on != leavesNotes else { return }
+        guard !isCleaning else {
+            showTip(UIText.Messages.headroomIsBusy)
+            return
+        }
+        if on {
+            leavesNotes = true
+            saveMoved()
+            writeNotes()
+        } else if noteFiles.isEmpty {
+            leavesNotes = false
+            saveMoved()
+        } else {
+            notesAskedAbout = noteFiles.count
+            asksRemoveNotes = true
+        }
+    }
+
+    /// Notes are off from now on, and the note of every moved file goes to the Trash. The files stay on record, so they stay
+    /// in Moved and can be moved back.
+    func removeNotes() {
+        guard leavesNotes, !isCleaning else { return }
+        leavesNotes = false
+        saveMoved()
+        let files = movedNotes
+        afterNotes {
+            var left: Set<String> = []
+            for file in files where file.hasNote {
+                if (try? Cleaner.trash(file.notePath)) == nil { left.insert(file.notePath) }
             }
+            let stayed = left
+            await MainActor.run {
+                self.noteFiles = stayed
+                if !stayed.isEmpty { self.showTip(UIText.Messages.notesNotRemoved(stayed.count), for: 8) }
+            }
+        }
+    }
+
+    /// Writes the note of every moved file that has none, where the file was, when that folder is still there.
+    private func writeNotes() {
+        let files = movedNotes
+        afterNotes {
+            var there: Set<String> = []
+            for file in files {
+                let folder = (file.notePath as NSString).deletingLastPathComponent
+                if file.hasNote || (FileManager.default.fileExists(atPath: folder) && (try? DriveMover.writeNote(file)) != nil) {
+                    there.insert(file.notePath)
+                }
+            }
+            let written = there
+            await MainActor.run { self.noteFiles = written }
+        }
+    }
+
+    /// Runs one change to all the notes after the one before it, so off and on in a hurry end as they were asked.
+    private func afterNotes(_ work: @escaping @Sendable () async -> Void) {
+        let before = notesTask
+        notesTask = Task.detached(priority: .userInitiated) {
+            await before?.value
+            await work()
         }
     }
 
@@ -812,8 +962,8 @@ extension AppModel {
         }
     }
 
-    /// Copies moved files back from their drive to where they were, proves each against its note, then takes the note away.
-    /// The drive keeps its copy.
+    /// Copies moved files back from their drive to where they were, proves each against its record, then takes the record
+    /// and the note away. The drive keeps its copy.
     func bringBack(_ notes: [MovedNote]) {
         let ready = notes.filter { drive(of: $0) != nil }
         guard !isCleaning, !ready.isEmpty else {
@@ -826,25 +976,26 @@ extension AppModel {
             do {
                 _ = try DriveMover.bringBack(note, from: drive, stop: job.stop) { report($0.phase, $0.bytes, $0.of) }
             } catch {
-                return .failed(((error as? DriveMover.Failure) ?? .io(error.localizedDescription)).text)
+                return .failed(DriveMover.failure(error, drive: drive.name, at: note.pathOnDrive(mountedAt: drive.mountPath)).text)
             }
-            if Cleaner.mayAct(on: note.notePath) { unlink(note.notePath) }
+            note.removeNote()
+            await self.forgetMoved([note])
             return .done(UIText.Inspector.Backup.movedBack)
         }
     }
 
-    /// Reads moved files on their drive again and compares each with its note and the hash beside it.
+    /// Reads moved files on their drive again and compares each with its record and the hash beside it.
     func verifyMoved(_ notes: [MovedNote]) {
         guard !isCleaning, !notes.isEmpty else { return }
         runNoteJob(.verify, title: UIText.Inspector.Backup.verifyingTitle, notes: notes) { note, job, index in
             let report = Self.reporter(for: job, at: index)
             let found = DriveMover.verify(note, on: await self.drive(of: note), stop: job.stop) { report(.checking, $0, note.size) }
-            return found == .fine ? .done(found.text) : .failed(found.text)
+            return found == .fine ? .done(found.text) : found == .stopped ? .stopped : .failed(found.text)
         }
     }
 
-    /// The last copy of each, on its drive, goes to that drive's Trash, with its hash and its note. Only after you've said
-    /// yes to it: this is the one step that can leave nothing behind.
+    /// The last copy of each, on its drive, goes to that drive's Trash, with its hash, its record and its note. Only after
+    /// you've said yes to it: this is the one step that can leave nothing behind.
     func deleteLastCopy(_ notes: [MovedNote]) {
         guard !isCleaning, !notes.isEmpty else { return }
         runNoteJob(.deleteFromDrive, title: UIText.Inspector.Backup.deletingFrom(notes[0].driveName), notes: notes) { note, _, _ in
@@ -857,12 +1008,13 @@ extension AppModel {
             } catch {
                 return .failed(Cleaner.whyItFailed(error).text)
             }
-            if Cleaner.mayAct(on: note.notePath) { unlink(note.notePath) }
+            note.removeNote()
+            await self.forgetMoved([note])
             return .done(UIText.Inspector.Backup.inDriveTrash(drive.name))
         }
     }
 
-    /// Runs one piece of work per note, one note at a time, and forgets the notes that are gone at the end.
+    /// Runs one piece of work per moved file, one at a time.
     private func runNoteJob(
         _ kind: DriveJob.Kind, title: String, notes: [MovedNote],
         work: @escaping @Sendable (MovedNote, DriveJob, Int) async -> DriveJob.Step
@@ -878,7 +1030,7 @@ extension AppModel {
         }
     }
 
-    /// Runs one piece of work per entry, one at a time, then reads the notes again, tidies up and says how it went.
+    /// Runs one piece of work per entry, one at a time, then tidies up and says how it went.
     private func runDriveJob(
         _ kind: DriveJob.Kind, title: String, driveName: String, entries: [DriveJob.Entry],
         work: @escaping @Sendable (Int, DriveJob) async -> DriveJob.Step, after: @escaping @MainActor (DriveJob) -> Void
@@ -897,12 +1049,6 @@ extension AppModel {
             }
             job.end()
             if quitIfWaiting() { return }
-            let gone = movedNotes.map(\.notePath).filter { !FileManager.default.fileExists(atPath: $0) }
-            if !gone.isEmpty {
-                movedNotes.removeAll { gone.contains($0.notePath) }
-                backup.notes.removeAll { gone.contains($0) }
-                saveBackup()
-            }
             after(job)
             showTip(job.summary, for: 8)
             refreshDrives()

@@ -535,6 +535,77 @@ final class LinkingTests: XCTestCase {
         XCTAssertTrue(try Cleaner.sameBytes(copy, kept), "Undo puts it back")
     }
 
+    /// A duplicate ticked in Copies goes when the list is cleaned, which may be much later. It's read against the copy you
+    /// keep then, as Delete does at once: that copy may have changed since, or gone.
+    func testATickedDuplicateIsReadAgainstTheCopyYouKeep() throws {
+        let data = random(2 << 20)
+        let kept = try write("Films/trip.mov", data), copy = try write("Downloads/trip.mov", data)
+        var changed = data
+        changed[9] ^= 1
+        try changed.write(to: URL(fileURLWithPath: kept))
+        XCTAssertThrowsError(try Cleaner.replaceCopy(copy, of: kept, with: .nothing, trashing: pretendTrash)) { error in
+            guard case Cleaner.Failure.notSameAsKept = error else { return XCTFail("\(error)") }
+            XCTAssertEqual(Cleaner.whyItFailed(error), .couldntGo(UIText.Inspector.FreeUp.Checks.notSameAsKept, askSettings: false))
+        }
+        try FileManager.default.removeItem(atPath: kept)
+        XCTAssertThrowsError(try Cleaner.replaceCopy(copy, of: kept, with: .nothing, trashing: pretendTrash)) { error in
+            guard case Cleaner.Failure.keptCopyGone = error else { return XCTFail("\(error)") }
+            XCTAssertEqual(Cleaner.whyItFailed(error), .couldntGo(UIText.Inspector.FreeUp.Checks.keptCopyGone, askSettings: false))
+        }
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: copy)), data, "what may be the last copy is left where it is")
+    }
+
+    func testATickedDuplicateWaitsWhileTheCopyYouKeepIsGoneOrSelectedToo() throws {
+        let data = random(1 << 20)
+        let kept = try write("Films/trip.mov", data), copy = try write("Downloads/trip.mov", data)
+        let duplicate = PlanItem(
+            id: "a", title: "trip.mov", note: "", tierRaw: Tier.yourCall.rawValue, paths: [copy], byHand: true, keptCopy: kept)
+        func check(_ items: [PlanItem]) -> ItemCheck {
+            PlanChecks.run(items: items, trueBytes: [:], otherCopy: [:], runningApps: [])["a"] ?? ItemCheck()
+        }
+        XCTAssertEqual(check([duplicate]).problems, [], "the copy you keep is there, and stays")
+        let films = PlanItem(
+            id: "b", title: "Films", note: "", tierRaw: Tier.yourCall.rawValue, paths: [(kept as NSString).deletingLastPathComponent], byHand: true)
+        XCTAssertEqual(check([duplicate, films]).problems, [.keptCopySelected])
+        XCTAssertFalse(check([duplicate, films]).canGo, "or both copies would go")
+        var spared = films
+        spared.excluded = [kept]
+        XCTAssertEqual(check([duplicate, spared]).problems, [], "taken back out of its folder, it stays")
+        try FileManager.default.removeItem(atPath: kept)
+        XCTAssertEqual(check([duplicate]).problems, [.keptCopyGone])
+        XCTAssertFalse(check([duplicate]).canGo)
+        XCTAssertEqual(CheckProblem.keptCopyGone.text, "The copy you keep is gone.")
+        XCTAssertEqual(CheckProblem.keptCopySelected.text, "The copy you keep is selected too.")
+    }
+
+    /// A symlink Headroom made before pointed through the data volume, which is the same place under another path.
+    func testALinkThroughTheDataVolumeIsStillTheLink() throws {
+        let kept = try write("Films/trip.mov", random(1 << 16))
+        try FileManager.default.createDirectory(atPath: root + "/Downloads", withIntermediateDirectories: true)
+        let copy = root + "/Downloads/trip.mov"
+        try FileManager.default.createSymbolicLink(atPath: copy, withDestinationPath: PathMath.dataVolume + kept)
+        XCTAssertTrue(Cleaner.isLink(copy, to: kept))
+        XCTAssertTrue(Cleaner.isLink(copy, to: PathMath.dataVolume + kept), "as the record of an earlier version has it")
+        XCTAssertFalse(Cleaner.isLink(copy, to: root + "/Films/other.mov"))
+        try FileManager.default.removeItem(atPath: copy)
+        try FileManager.default.createSymbolicLink(atPath: copy, withDestinationPath: kept)
+        XCTAssertTrue(Cleaner.isLink(copy, to: PathMath.dataVolume + kept), "and one made now, against an old record")
+    }
+
+    /// A copy that can't go isn't counted, or a row with one could never be unticked.
+    func testATickCountsOnlyCopiesThatCanGo() {
+        let extras: [UInt32] = [1, 2, 3]
+        func tick(planned: Set<UInt32>, protected: Set<UInt32> = []) -> TickState {
+            CopyGroup.tick(of: extras, isPlanned: { planned.contains($0) }, canGo: { !protected.contains($0) })
+        }
+        XCTAssertEqual(tick(planned: []), .none)
+        XCTAssertEqual(tick(planned: [1]), .some)
+        XCTAssertEqual(tick(planned: [1, 2, 3]), .all)
+        XCTAssertEqual(tick(planned: [1, 2], protected: [3]), .all, "everything that can go is selected")
+        XCTAssertEqual(tick(planned: [1], protected: [3]), .some)
+        XCTAssertEqual(tick(planned: [], protected: [1, 2, 3]), .none, "nothing can go: a click says so instead")
+    }
+
     /// The link can't be made, and the copy goes straight back where it was.
     func testACopyComesBackWhenTheLinkCantBeMade() throws {
         let data = random(1 << 20)

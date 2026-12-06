@@ -76,7 +76,12 @@ extension AppModel {
                                 Task { @MainActor in if self.cleanProgress != nil { self.cleanProgress = update } }
                             }
                         }
-                        moved = try Cleaner.trash(path, step: item.step, stop: stop)
+                        if let kept = item.keptCopy, item.step == .trash {
+                            // A duplicate ticked in Copies: read against the copy you keep first, as Delete there does.
+                            moved = try Cleaner.replaceCopy(path, of: kept, with: .nothing, stop: stop)
+                        } else {
+                            moved = try Cleaner.trash(path, step: item.step, stop: stop)
+                        }
                     } catch {
                         failedPaths[item.id, default: []].append(path)
                         reasons[item.id] = Cleaner.whyItFailed(error)
@@ -199,9 +204,11 @@ extension AppModel {
         var pairs: [(node: UInt32, path: String, kept: String, item: PlanItem)] = []
         // Each copy to the kept copy of its own file.
         for (keeper, extra) in group.sets.flatMap({ set in set.extras.map { (set.keeper, $0) } }) {
-            guard let path = planPath(extra, in: tree), let raw = tree.path(extra), Safety.canTrash(raw), let kept = tree.path(keeper) else {
-                continue
-            }
+            // The copy you keep by the path you see: a symlink made to it should read like one you'd make yourself, not
+            // point through the data volume.
+            guard let path = planPath(extra, in: tree), let raw = tree.path(extra), Safety.canTrash(raw),
+                let kept = tree.path(keeper).map(PathMath.visible)
+            else { continue }
             let note =
                 switch action {
                 case .delete: UIText.Shared.duplicateOf(tree.friendlyPath(keeper))
@@ -375,6 +382,7 @@ extension AppModel {
         if afterClean == nil {
             takenOut = []
             lastPlanItems = []
+            lastBackupItems = []
         }
         pendingCleaned = []
         let stop = LockedFlag()
@@ -521,29 +529,27 @@ extension AppModel {
         isPuttingBack = true
         Task.detached(priority: .userInitiated) {
             var failed = 0
-            var notesGone: [String] = []
+            var movesUndone: [String] = []
             for thing in things.reversed() {
                 do {
                     try Cleaner.putBack(thing)
-                    // The file is back where its note was, so the note has nothing left to say.
-                    if let note = thing.note, Cleaner.mayAct(on: note), MovedNote.isNote(note) {
-                        unlink(note)
-                        notesGone.append(note)
-                    }
+                    // The file is back where it was, so it isn't a moved file any more: its record goes, and its note with it.
+                    if let note = thing.note, MovedNote.isNote(note) { movesUndone.append(note) }
                 } catch { failed += 1 }
             }
             let failures = failed
-            let gone = notesGone
+            let back = Set(movesUndone)
             await MainActor.run {
                 for item in items {
                     self.plan.remove(item.id)
                     self.plan.items.append(item)
                 }
-                if !gone.isEmpty {
-                    self.movedNotes.removeAll { gone.contains($0.notePath) }
-                    self.backup.notes.removeAll { gone.contains($0) }
+                if !back.isEmpty {
+                    let files = self.movedNotes.filter { back.contains($0.notePath) }
+                    for file in files { file.removeNote() }
+                    self.forgetMoved(files)
                     // What was moved is selected for Backup again, so it can be moved again, or not.
-                    for item in backupItems where !self.backup.has(item.path) && gone.contains(MovedNote.notePath(for: item.path)) {
+                    for item in backupItems where !self.backup.has(item.path) && back.contains(MovedNote.notePath(for: item.path)) {
                         self.backup.items.append(item)
                     }
                     self.saveBackup()
@@ -705,8 +711,8 @@ extension AppModel {
     // MARK: Moving to a drive
 
     /// Copies what Backup has selected to its drive, one file at a time, proving every copy before anything else happens.
-    /// A move then leaves a note where each file was and sends the file to the Trash, on record like a clean, so Undo puts
-    /// it back and emptying the Trash frees the space. A copy leaves the Mac as it was. It stops between files, and a file
+    /// A move then puts each file on record, leaves a note where it was unless notes are off, and sends the file to the
+    /// Trash, on record like a clean, so Undo puts it back and emptying the Trash frees the space. A copy leaves the Mac as it was. It stops between files, and a file
     /// it's halfway through is left out whole: the original isn't touched until its copy is proved.
     func runBackup(copyOnly: Bool) {
         guard !isCleaning, let tree = workTree, !tree.isPartial, let destination = backup.destination else { return }
@@ -736,16 +742,25 @@ extension AppModel {
             // Stopping the job stops the removal between files, and the other way round.
             cleanStop = job.stop
         }
-        lastBackupItems = copyOnly ? [] : items
+        // Undo puts back everything that's waiting in the Trash, so it reselects what an earlier move sent there too. A copy
+        // sends nothing there, and leaves the list as it is.
+        if !copyOnly { lastBackupItems = BackupItem.joined(lastBackupItems, with: items) }
         driveJob = job
+        let leavingNotes = leavesNotes
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: job.title)
         Task.detached(priority: .userInitiated) {
             defer { ProcessInfo.processInfo.endActivity(activity) }
-            // Something an app has open, a film that's playing, say, stays: taking it away would break what's using it.
-            let open = copyOnly ? nil : OpenFiles.snapshot()
+            // Something an app has open, a film that's playing, say, stays: taking it away would break what's using it. A
+            // run can take hours, and what was open when it began isn't what's open now, so the list is taken again.
+            var open = copyOnly ? nil : OpenFiles.snapshot()
+            var openAt = Date()
             for (index, item) in items.enumerated() {
                 if job.stop.value || stop.value { break }
                 await MainActor.run { job.begin(index) }
+                if open != nil, Date().timeIntervalSince(openAt) > OpenFiles.goodFor {
+                    open = OpenFiles.snapshot()
+                    openAt = Date()
+                }
                 if let users = open?.users(of: item.path) {
                     let who = users.first.process
                     await MainActor.run { job.finish(index, .failed(UIText.Inspector.Backup.inUseBy(who))) }
@@ -764,12 +779,13 @@ extension AppModel {
                 let share = node.map { Accounting.effect(of: [$0], except: [], in: tree).perTop } ?? [:]
                 let sent: (copied: DriveMover.Copied, note: MovedNote?)
                 do {
-                    sent = try DriveMover.send(item.path, to: target, drive: drive, writeNote: !copyOnly, stop: job.stop, progress: report)
+                    sent = try DriveMover.send(
+                        item.path, to: target, drive: drive, move: !copyOnly, leavingNote: leavingNotes, stop: job.stop, progress: report)
                 } catch {
-                    let failure = (error as? DriveMover.Failure) ?? .io(error.localizedDescription)
+                    let failure = DriveMover.failure(error, drive: drive.name, at: target)
                     await MainActor.run { job.finish(index, failure == .stopped ? .stopped : .failed(failure.text)) }
                     // Without its drive nothing else can go either.
-                    if !FileManager.default.fileExists(atPath: drive.mountPath) { break }
+                    if !DriveMover.driveIsThere(for: target) { break }
                     continue
                 }
                 if copyOnly {
@@ -783,6 +799,9 @@ extension AppModel {
                     continue
                 }
                 guard let note = sent.note else { continue }
+                // On record, and written down, before the original goes anywhere: with no note, the record is all that
+                // says where the file is.
+                await MainActor.run { self.rememberMoved(note) }
                 do {
                     let moved = try Cleaner.trash(item.path)
                     await MainActor.run {
@@ -792,16 +811,16 @@ extension AppModel {
                         self.didMove(
                             item.path, to: moved.place, identity: moved.identity, item: plan, trueBytes: share, tree: tree, note: note.notePath)
                         self.backup.items.removeAll { $0.path == item.path }
-                        self.movedNotes.removeAll { $0.notePath == note.notePath }
-                        self.movedNotes.append(note)
-                        if !self.backup.notes.contains(note.notePath) { self.backup.notes.append(note.notePath) }
                         job.finish(index, .done(sent.copied.wasThere ? UIText.Inspector.Backup.alreadyOn(drive.name) : UIText.Inspector.Backup.moved))
                     }
                 } catch {
-                    // The copy is proved and stays on the drive, but the original couldn't go, so it's on both, and no note
-                    // may say otherwise.
-                    unlink(note.notePath)
-                    await MainActor.run { self.recordCopy(target, on: drive, hash: sent.copied.hash, size: sent.copied.size) }
+                    // The copy is proved and stays on the drive, but the original couldn't go, so it's on both, and neither a
+                    // record nor a note may say otherwise.
+                    note.removeNote()
+                    await MainActor.run {
+                        self.forgetMoved([note])
+                        self.recordCopy(target, on: drive, hash: sent.copied.hash, size: sent.copied.size)
+                    }
                     let why = Cleaner.whyItFailed(error).text
                     await MainActor.run { job.finish(index, .failed(UIText.Inspector.Backup.copiedButOriginalStays(why))) }
                 }

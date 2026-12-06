@@ -4,6 +4,7 @@ import Observation
 
 /// An agent the user allowed, and when.
 public struct AllowedAgent: Codable, Identifiable, Equatable, Sendable {
+    /// Which agent: its name and its program.
     public var identity: AgentIdentity
     /// When the user allowed it.
     public var allowed: Date
@@ -11,8 +12,10 @@ public struct AllowedAgent: Codable, Identifiable, Equatable, Sendable {
     public var lastUsed: Date?
     /// Whether it may call the tools that change what's shown or selected (`AgentTool.selects`), or only look.
     public var maySelect = false
+    /// What the approval is remembered by: `AgentIdentity.key`.
     public var id: String { identity.key }
 
+    /// An agent allowed at a time, to select or only to look.
     public init(identity: AgentIdentity, allowed: Date, maySelect: Bool) {
         self.identity = identity
         self.allowed = allowed
@@ -35,19 +38,23 @@ public enum AgentDecision: Sendable {
     case allow
     /// It may look: tools that select or change what's shown are refused.
     case lookOnly
-    /// It gets nothing, and isn't asked about again until the app is opened again.
+    /// It gets nothing, and its program isn't asked about again, under any name, until the app is opened again.
     case deny
 }
 
 /// An agent waiting for the user's answer.
 public struct AgentRequest: Identifiable, Equatable, Sendable {
+    /// Which agent is asking: its name and its program.
     public var identity: AgentIdentity
+    /// The agent's `AgentIdentity.key`.
     public var id: String { identity.key }
 }
 
 /// An agent that's connected now.
 public struct ConnectedAgent: Identifiable, Equatable, Sendable {
+    /// The connection: an agent connected twice is listed twice.
     public var id: UUID
+    /// Which agent: its name and its program.
     public var identity: AgentIdentity
     /// When it connected.
     public var since: Date
@@ -55,6 +62,7 @@ public struct ConnectedAgent: Identifiable, Equatable, Sendable {
 
 /// Something an agent asked for, or something the user decided about it.
 public struct AgentActivity: Identifiable, Equatable, Sendable {
+    /// Tells one line of the list from another.
     public var id = UUID()
     /// When it asked.
     public var date: Date
@@ -80,15 +88,26 @@ public final class Agents {
     /// What agents asked for and what the user decided, oldest first, the last `longestActivity` of it.
     public private(set) var activity: [AgentActivity] = []
 
-    /// Turned down since the app started. It isn't asked about again until the app is opened again.
+    /// Programs turned down since the app started, by `AgentIdentity.programKey`: the name an agent gives itself is its own
+    /// to choose, so a new one doesn't get it asked about again. Not until the app is opened again.
     @ObservationIgnored private var refused: Set<String> = []
-    @ObservationIgnored private var waiting: [String: [UUID: CheckedContinuation<Bool?, Never>]] = [:]
+    @ObservationIgnored private var waiting: [String: [UUID: Waiting]] = [:]
+    /// When each agent's `lastUsed` was last written to the file.
+    @ObservationIgnored private var lastSaved: [String: Date] = [:]
     @ObservationIgnored private let file: URL?
+
+    /// A call waiting for the user's answer, and the clock that gives up on it.
+    private struct Waiting {
+        var call: CheckedContinuation<Bool?, Never>
+        var givingUp: Task<Void, Never>
+    }
 
     /// How long a call waits for the user's answer before the agent is told to try again.
     public nonisolated static let patience: Duration = .seconds(90)
     /// As much as the list of what agents did holds.
     public static let longestActivity = 200
+    /// As many questions as wait for the user at once. Others are put to them as these are answered.
+    public static let mostRequests = 5
 
     /// The list saved in `file`, if there is one. Without a file nothing is remembered past this run.
     init(file: URL?) {
@@ -99,29 +118,61 @@ public final class Agents {
     }
 
     /// Where an agent stands with the user.
-    public enum Standing: Sendable { case allowed, refused, asking }
+    public enum Standing: Sendable {
+        /// The user allowed it.
+        case allowed
+        /// The user turned its program down since the app was opened.
+        case refused
+        /// The user hasn't answered about it.
+        case asking
+    }
 
     /// Whether this agent is allowed, was turned down since the app started, or hasn't been answered about.
     public func standing(of identity: AgentIdentity) -> Standing {
         if allowed.contains(where: { $0.id == identity.key }) { return .allowed }
-        return refused.contains(identity.key) ? .refused : .asking
+        return refused.contains(identity.programKey) ? .refused : .asking
     }
 
     // MARK: Connections
 
     /// An agent has connected and said who it is. One the user hasn't answered about yet is put to them.
     func arrived(_ id: UUID, _ identity: AgentIdentity) {
+        adopt(identity)
         connected.removeAll { $0.id == id }
         connected.append(ConnectedAgent(id: id, identity: identity, since: Date()))
         ask(about: identity)
     }
 
-    /// Puts an agent to the user, if they haven't answered about it and aren't being asked already.
+    /// Puts an agent to the user, if they haven't answered about it. One question for a program at a time, whatever names it
+    /// gives, and `mostRequests` in all: the rest are asked about as those are answered.
     private func ask(about identity: AgentIdentity) {
-        guard standing(of: identity) == .asking, !requests.contains(where: { $0.id == identity.key }) else { return }
+        guard standing(of: identity) == .asking, requests.count < Self.mostRequests,
+            !requests.contains(where: { $0.identity.programKey == identity.programKey })
+        else { return }
         requests.append(AgentRequest(identity: identity))
         // In the Dock, when the app isn't in front: a question is waiting.
         NSApp?.requestUserAttention(.informationalRequest)
+    }
+
+    /// Puts the agents that are connected and still unanswered to the user, as far as there's room.
+    private func askTheRest() {
+        for agent in connected { ask(about: agent.identity) }
+    }
+
+    /// An approval saved before programs were remembered by what they're signed as is rewritten for the agent it was for, the
+    /// first time that agent comes back: one entry, however many versions of its program had been allowed.
+    private func adopt(_ identity: AgentIdentity) {
+        let old = allowed.indices.filter { identity.isMeant(by: allowed[$0].identity) }
+        guard let first = old.first else { return }
+        if !allowed.contains(where: { $0.id == identity.key }), var kept = old.map({ allowed[$0] }).max(by: { $0.allowed < $1.allowed }) {
+            kept.identity = identity
+            kept.lastUsed = old.compactMap { allowed[$0].lastUsed }.max()
+            allowed[first] = kept
+            for at in old.dropFirst().reversed() { allowed.remove(at: at) }
+        } else {
+            for at in old.reversed() { allowed.remove(at: at) }
+        }
+        save()
     }
 
     func left(_ id: UUID) {
@@ -131,6 +182,7 @@ public final class Agents {
         if !connected.contains(where: { $0.identity.key == gone.identity.key }) {
             requests.removeAll { $0.id == gone.identity.key }
             settle(gone.identity.key, nil)
+            askTheRest()
         }
     }
 
@@ -148,11 +200,12 @@ public final class Agents {
         let ticket = UUID()
         let key = identity.key
         return await withCheckedContinuation { continuation in
-            waiting[key, default: [:]][ticket] = continuation
-            Task { @MainActor in
-                try? await Task.sleep(for: patience)
-                if let still = self.waiting[key]?.removeValue(forKey: ticket) { still.resume(returning: nil) }
+            let givingUp = Task { @MainActor in
+                guard (try? await Task.sleep(for: patience)) != nil else { return }
+                if let still = self.waiting[key]?.removeValue(forKey: ticket) { still.call.resume(returning: nil) }
+                if self.waiting[key]?.isEmpty == true { self.waiting[key] = nil }
             }
+            waiting[key, default: [:]][ticket] = Waiting(call: continuation, givingUp: givingUp)
         }
     }
 
@@ -160,22 +213,26 @@ public final class Agents {
     var waitingCalls: Int { waiting.values.reduce(0) { $0 + $1.count } }
 
     private func settle(_ key: String, _ answer: Bool?) {
-        for (_, continuation) in waiting.removeValue(forKey: key) ?? [:] { continuation.resume(returning: answer) }
+        for (_, one) in waiting.removeValue(forKey: key) ?? [:] {
+            one.givingUp.cancel()
+            one.call.resume(returning: answer)
+        }
     }
 
     /// The user's answer to an agent that asked. A call that's waiting for it goes on at once.
     public func answer(_ request: AgentRequest, _ decision: AgentDecision) {
         requests.removeAll { $0.id == request.id }
         if decision == .deny {
-            refused.insert(request.id)
+            refused.insert(request.identity.programKey)
         } else {
             allowed.removeAll { $0.id == request.id }
             allowed.append(AllowedAgent(identity: request.identity, allowed: Date(), maySelect: decision == .allow))
-            refused.remove(request.id)
+            refused.remove(request.identity.programKey)
             save()
         }
         note(request.identity, decision == .allow ? "Allowed" : (decision == .lookOnly ? "Allowed to look" : "Not allowed"))
         settle(request.id, decision != .deny)
+        askTheRest()
     }
 
     /// Whether an agent the user allowed may select things, or only look.
@@ -206,13 +263,15 @@ public final class Agents {
     }
 
     /// An allowed agent asked for something, and got it.
-    func used(_ identity: AgentIdentity, _ what: String) {
+    func used(_ identity: AgentIdentity, _ what: String, at now: Date = Date()) {
         note(identity, what)
         guard let at = allowed.firstIndex(where: { $0.id == identity.key }) else { return }
+        allowed[at].lastUsed = now
         // Written down at most once a minute: it's only for the list.
-        let last = allowed[at].lastUsed
-        allowed[at].lastUsed = Date()
-        if last.map({ Date().timeIntervalSince($0) > 60 }) ?? true { save() }
+        if lastSaved[identity.key].map({ now.timeIntervalSince($0) > 60 }) ?? true {
+            lastSaved[identity.key] = now
+            save()
+        }
     }
 
     /// Written whole each time, in place of the file before: the list is a few lines long.

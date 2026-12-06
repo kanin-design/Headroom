@@ -25,9 +25,15 @@ public final class SunburstChart<Tree: SunburstTree> {
     /// The tree on the ring. Setting it again, as after sizes changed, moves every piece to its new place and keeps what's in
     /// the middle and what's pointed at, so its node numbers must mean the same things. It can be set many times a second, as
     /// while something is measured: each piece glides on from where it is. For a different tree altogether, use `show(_:)`.
+    ///
+    /// A new tree that doesn't have the node in the middle is drawn from its root, and a node held or pointed at that it
+    /// doesn't have is let go. The tree is asked with `hasNode(_:)`, once for each of those kept, every time it's set: a big
+    /// tree set often should answer that at once. What `highlight(_:primary:tint:gathered:)` lit isn't checked: clear it
+    /// before a tree that has lost any of it.
     public var tree: Tree {
         didSet {
             quietTree = tree
+            treeIsNew = true
             if !batching { redraw(.live) }
         }
     }
@@ -217,6 +223,8 @@ public final class SunburstChart<Tree: SunburstTree> {
     /// Counts the pictures, so what's worked out for one isn't used for the next.
     @ObservationIgnored var version = 0
     @ObservationIgnored var batching = false
+    /// The tree was set since the last picture: the numbers kept from before are checked against it before the next.
+    @ObservationIgnored private var treeIsNew = false
     @ObservationIgnored var pendingMove: (node: UInt32, move: SunburstMove)?
 
     /// Who points at the ring: the pointer, a name or the app, or a node held.
@@ -291,18 +299,21 @@ public final class SunburstChart<Tree: SunburstTree> {
         body()
         batching = was
         guard !was else { return }
-        if let pending = pendingMove {
+        // A move to a node the tree was then taken from goes nowhere.
+        if let pending = pendingMove, knows(pending.node) {
             pendingMove = nil
             move(to: pending.node, pending.move)
         } else {
+            pendingMove = nil
             redraw(transition)
         }
     }
 
     /// Moves the middle to a node, as `move` says: zooming in from the piece it was, out from where it was, or as a
     /// transition says. The chart's own `zoom(into:)` and `zoomOut()` are made of this; an app with its own rules for where
-    /// to go, such as a way back the way you came, uses it directly.
+    /// to go, such as a way back the way you came, uses it directly. A number the tree doesn't have does nothing.
     public func setFocus(_ node: UInt32, _ move: SunburstMove) {
+        guard knows(node) else { return }
         if batching {
             focus = node
             pendingMove = (node, move)
@@ -317,9 +328,10 @@ public final class SunburstChart<Tree: SunburstTree> {
     }
 
     /// Zooms into a node: it fills the ring, with what's inside it around it. A node with nothing inside it is opened
-    /// instead (`onOpen`). Says whether it zoomed.
+    /// instead (`onOpen`). Says whether it zoomed. A number the tree doesn't have does nothing.
     @discardableResult
     public func zoom(into node: UInt32) -> Bool {
+        guard knows(node) else { return false }
         guard node != focus, tree.firstChild(of: node) != 0 else {
             if tree.firstChild(of: node) == 0 { onOpen?(node) }
             return false
@@ -347,12 +359,32 @@ public final class SunburstChart<Tree: SunburstTree> {
 
     /// Draws the picture again, moving from the last one as `transition` says.
     public func redraw(_ transition: RingTransition) {
+        let wentToRoot = letGoOfUnknownNumbers()
         display(makeLayout(), transition)
+        if wentToRoot { onFocus?(0) }
+    }
+
+    /// Whether the tree has this number, so it's safe to ask the tree about it.
+    func knows(_ node: UInt32) -> Bool {
+        node == 0 || quietTree.hasNode(node)
+    }
+
+    /// After a new tree, lets go of the numbers kept from the one before that it doesn't have: a held or pointed node is
+    /// forgotten, and the middle goes back to the root. Says whether the middle did.
+    private func letGoOfUnknownNumbers() -> Bool {
+        guard treeIsNew else { return false }
+        treeIsNew = false
+        let tree = quietTree
+        attention.keep { tree.hasNode($0) }
+        guard focus != 0, !tree.hasNode(focus) else { return false }
+        focus = 0
+        return true
     }
 
     /// The ring as it is now, settled, in an image of `width` by `height` pixels. Names aren't in it. Nil without a GPU.
     /// Without `dithered`, the faint noise that keeps dark gradients smooth on screen is left out: as a PNG it's about half
-    /// the size, for sending somewhere rather than looking at.
+    /// the size, for sending somewhere rather than looking at. `inPlace` draws the ring where it is in its view, for a picture
+    /// of a view of that size, in place of in the middle.
     public func picture(width: Int, height: Int, scale: CGFloat = 2, dithered: Bool = true, inPlace: Bool = false) -> CGImage? {
         engine.picture(width: width, height: height, scale: scale, dithered: dithered, inPlace: inPlace)
     }
@@ -373,7 +405,7 @@ public final class SunburstChart<Tree: SunburstTree> {
                 isGathered: p.isSmaller, isMarked: p.marked > 0)
         }
         return SunburstSummary(
-            focus: focus, name: name(focus), size: whole, sizeText: amountText(focus), rings: layout.rings,
+            focus: focus, name: name(focus), size: whole, sizeText: amountText(focus), rings: layout.pieces.isEmpty ? 0 : layout.rings,
             hovered: hovered, pieces: items, more: max(layout.pieces.count - items.count, 0))
     }
 
@@ -395,8 +427,10 @@ public final class SunburstChart<Tree: SunburstTree> {
         case .into(let piece):
             redraw(.zoomIn(piece.map(ZoomMapping.init)))
         case .outFrom(let old):
+            _ = letGoOfUnknownNumbers()
             let layout = makeLayout()
-            display(layout, .zoomOut(layout.nearestPiece(to: old, tree: tree).map { ZoomMapping(layout.pieces[$0]) }))
+            let from = knows(old) ? layout.nearestPiece(to: old, tree: tree) : nil
+            display(layout, .zoomOut(from.map { ZoomMapping(layout.pieces[$0]) }))
         case .plain(let transition):
             redraw(transition)
         }

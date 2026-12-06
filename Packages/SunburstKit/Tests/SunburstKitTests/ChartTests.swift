@@ -260,6 +260,152 @@ final class ChartTests: XCTestCase {
         XCTAssertEqual(chart.summary().sizeText, SunburstFormat.bytes(900 * mb + 300_000), "back to sizes")
     }
 
+    // MARK: Numbers the tree doesn't have
+
+    private struct Cost {
+        var name: String
+        var cents: UInt64 = 0
+        var parts: [Cost] = []
+    }
+
+    /// A budget of two groups, and the same budget after the second group was taken out: an `ItemTree` numbers its nodes
+    /// by where they are, so the smaller one has no node with the second group's numbers.
+    private func budget() -> (chart: SunburstChart<ItemTree<Cost>>, smaller: ItemTree<Cost>) {
+        let housing = Cost(name: "Housing", parts: [Cost(name: "Rent", cents: 50), Cost(name: "Power", cents: 30)])
+        let food = Cost(name: "Food", parts: [Cost(name: "Groceries", cents: 40), Cost(name: "Lunch", cents: 20)])
+        func tree(_ parts: [Cost]) -> ItemTree<Cost> { ItemTree(Cost(name: "All", parts: parts), name: \.name, size: \.cents, children: \.parts) }
+        let chart = SunburstChart(tree: tree([housing, food]), engine: SunburstEngine(reducesMotion: { false }))
+        return (chart, tree([housing]))
+    }
+
+    private func node(_ name: String, in chart: SunburstChart<ItemTree<Cost>>) -> UInt32 { chart.tree.nodes { $0.name == name }[0] }
+
+    func testATreeWithoutTheNodeInTheMiddleIsDrawnFromItsRoot() {
+        let (chart, smaller) = budget()
+        var told: [UInt32] = []
+        chart.onFocus = { told.append($0) }
+        let food = node("Food", in: chart)
+        chart.zoom(into: food)
+        XCTAssertFalse(smaller.hasNode(food), "the smaller budget has no node with Food's number")
+        chart.tree = smaller
+        XCTAssertEqual(chart.focus, 0)
+        XCTAssertEqual(told, [food, 0], "and the app hears the middle moved")
+        XCTAssertEqual(chart.summary().name, "All")
+        XCTAssertFalse(chart.engine.layout.pieces.isEmpty)
+    }
+
+    func testTheMiddleStaysWhereItIsInATreeThatHasIt() {
+        let (chart, smaller) = budget()
+        let housing = node("Housing", in: chart)
+        chart.zoom(into: housing)
+        chart.tree = smaller
+        XCTAssertEqual(chart.focus, housing)
+        XCTAssertEqual(chart.summary().name, "Housing")
+    }
+
+    func testAHeldOrPointedNodeTheNewTreeLacksIsLetGo() {
+        let (held, smaller) = budget()
+        held.hold(node("Lunch", in: held))
+        XCTAssertNotNil(held.hovered)
+        held.tree = smaller
+        XCTAssertNil(held.hovered, "nothing is held any more")
+
+        let (pointed, _) = budget()
+        pointed.point(at: node("Groceries", in: pointed))
+        XCTAssertNotNil(pointed.hovered)
+        pointed.tree = smaller
+        XCTAssertNil(pointed.hovered)
+
+        // One the new tree has stays held.
+        let (kept, _) = budget()
+        let rent = node("Rent", in: kept)
+        kept.hold(rent)
+        kept.tree = smaller
+        XCTAssertEqual(kept.hovered, rent)
+    }
+
+    func testANumberTheTreeDoesNotHaveDoesNothing() {
+        let (chart, _) = budget()
+        var opened: [UInt32] = [], told: [UInt32] = []
+        chart.onOpen = { opened.append($0) }
+        chart.onFocus = { told.append($0) }
+        XCTAssertFalse(chart.zoom(into: 999))
+        chart.setFocus(999, .plain(.settle))
+        chart.setFocus(0, .outFrom(999))
+        chart.hold(999)
+        XCTAssertEqual(chart.focus, 0)
+        XCTAssertNil(chart.hovered)
+        XCTAssertEqual(opened, [])
+        XCTAssertEqual(told, [0], "only the move that had somewhere to go")
+    }
+
+    func testAMoveToANodeTheTreeWasThenTakenFromGoesToTheRoot() {
+        let (chart, smaller) = budget()
+        var told: [UInt32] = []
+        chart.onFocus = { told.append($0) }
+        let food = node("Food", in: chart)
+        chart.change(.settle) {
+            chart.setFocus(food, .plain(.settle))
+            chart.tree = smaller
+        }
+        XCTAssertEqual(chart.focus, 0)
+        XCTAssertEqual(told, [0])
+        XCTAssertEqual(chart.summary().name, "All")
+    }
+
+    func testATreeThatLooksForItsNodesIsAskedOnlyAboutWhatIsKept() {
+        // A tree without an answer of its own to `hasNode` is walked from the root for each number: never for the root,
+        // and not at all while nothing is kept.
+        let (chart, tree) = chart()
+        chart.tree = tree
+        XCTAssertEqual(chart.focus, 0)
+        chart.zoom(into: tree.node("Music"))
+        chart.tree = tree
+        XCTAssertEqual(chart.focus, tree.node("Music"), "a node the tree has, found by looking, stays in the middle")
+        XCTAssertFalse(chart.zoom(into: 999))
+    }
+
+    func testAChartWithNothingOnItSaysNoRings() {
+        let nothing = ItemTree(Cost(name: "All"), name: \.name, size: \.cents, children: \.parts)
+        let empty = SunburstChart(tree: nothing, engine: SunburstEngine(reducesMotion: { false }))
+        XCTAssertTrue(empty.engine.layout.pieces.isEmpty)
+        XCTAssertEqual(empty.summary().rings, 0)
+        let (chart, _) = budget()
+        XCTAssertEqual(chart.summary().rings, chart.engine.layout.rings)
+        XCTAssertGreaterThan(chart.summary().rings, 0)
+    }
+
+    // MARK: Two of one name
+
+    func testTwoOfOneNameInAFolderAreTwoPieces() throws {
+        func budget(coffee: UInt64) -> ItemTree<Cost> {
+            let food = Cost(name: "Food", parts: [Cost(name: "Coffee", cents: coffee), Cost(name: "Coffee", cents: 400), Cost(name: "Rent", cents: 900)])
+            return ItemTree(Cost(name: "All", parts: [food, Cost(name: "Car", cents: 500)]), name: \.name, size: \.cents, children: \.parts)
+        }
+        let tree = budget(coffee: 600)
+        let chart = SunburstChart(tree: tree, engine: SunburstEngine(reducesMotion: { false }))
+        let coffees = tree.nodes { $0.name == "Coffee" }
+        let layout = chart.engine.layout
+        let keys = try coffees.map { layout.pieces[try XCTUnwrap(layout.piece(of: $0))].key }
+        XCTAssertNotEqual(keys[0], keys[1])
+        XCTAssertEqual(Set(layout.pieces.map(\.key)).count, layout.pieces.count, "every piece has a key of its own")
+
+        // Going from one to the other is heard.
+        var heard: [UInt32] = []
+        chart.onPoint = { if let node = $0?.node { heard.append(node) } }
+        chart.point(at: coffees[0])
+        chart.point(at: coffees[1])
+        XCTAssertEqual(heard, coffees)
+        XCTAssertEqual(chart.hovered, coffees[1])
+
+        // Each keeps its key in a tree made again, whichever is bigger now, and a name on its own has the key it had.
+        let again = budget(coffee: 100)
+        XCTAssertEqual(coffees.map { again.nameKey(of: $0) }, coffees.map { tree.nameKey(of: $0) })
+        let rent = tree.nodes { $0.name == "Rent" }[0]
+        XCTAssertEqual(tree.nameKey(of: rent), ItemTree<Cost>.key("Rent"))
+        XCTAssertEqual(tree.nameKey(of: coffees[0]), ItemTree<Cost>.key("Coffee"), "the first of a name too")
+    }
+
     func testReadoutSplitsTheUnitOff() {
         XCTAssertEqual(SunburstNumber.split("4.2 GB").0, "4.2")
         XCTAssertEqual(SunburstNumber.split("4.2 GB").1, "GB")
@@ -274,5 +420,16 @@ final class ChartTests: XCTestCase {
                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
         return Double(pixel[0]) + Double(pixel[1]) + Double(pixel[2])
+    }
+
+    /// Three digits and a unit, up to the largest size there is.
+    func testSizesAreWrittenInThreeDigits() {
+        XCTAssertEqual(SunburstFormat.bytes(0), "0 B")
+        XCTAssertEqual(SunburstFormat.bytes(999), "999 B")
+        XCTAssertEqual(SunburstFormat.bytes(3_200_000_000), "3.20 GB")
+        XCTAssertEqual(SunburstFormat.bytes(92_000_000_000), "92.0 GB")
+        XCTAssertEqual(SunburstFormat.bytes(812_000_000), "812 MB")
+        XCTAssertEqual(SunburstFormat.bytes(999_500_000), "1.00 GB", "what would round to four digits takes the next unit")
+        XCTAssertEqual(SunburstFormat.bytes(UInt64.max), "18.4 EB")
     }
 }

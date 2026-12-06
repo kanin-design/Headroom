@@ -243,10 +243,9 @@ extension AppModel {
     }
 
     func duplicateTick(_ group: CopyGroup) -> TickState {
-        let extras = group.extras
-        guard !extras.isEmpty else { return .none }
-        let planned = extras.filter { isPlanned($0) }.count
-        return planned == 0 ? .none : (planned == extras.count ? .all : .some)
+        guard let tree else { return .none }
+        func canGo(_ node: UInt32) -> Bool { tree.path(node).map { Safety.canTrash(PathMath.visible($0)) } ?? false }
+        return CopyGroup.tick(of: group.extras, isPlanned: { isPlanned($0) }, canGo: canGo)
     }
 
     /// Ticks or unticks a duplicates row: its extra copies go into the plan as things picked by hand, each saying which copy
@@ -259,13 +258,20 @@ extension AppModel {
             planChanged()
             return
         }
-        for e in extras where !isPlanned(e.node) {
-            guard Safety.canTrash(e.path), let keeper = group.keeper(of: e.node) else { continue }
+        let able = extras.filter { Safety.canTrash($0.path) }
+        guard !able.isEmpty else {
+            showTip(UIText.Messages.theseFilesAreProtected)
+            return
+        }
+        for e in able where !isPlanned(e.node) {
+            // Without the copy you keep, by the path you see, there's nothing to read this one against when it goes.
+            guard let keeper = group.keeper(of: e.node), let kept = tree.path(keeper).map(PathMath.visible) else { continue }
             plan.add(
                 PlanItem(
                     id: PlanItem.id(pickedByHand: e.path), title: tree.name(e.node), note: UIText.Shared.duplicateOf(tree.friendlyPath(keeper)),
                     tierRaw: Tier.yourCall.rawValue,
-                    paths: [e.path], byHand: true, lastKnownBytes: tree.totals[Int(e.node)], diskID: Cleaner.diskID(of: e.path)))
+                    paths: [e.path], byHand: true, lastKnownBytes: tree.totals[Int(e.node)], diskID: Cleaner.diskID(of: e.path),
+                    keptCopy: kept))
         }
         planChanged()
     }

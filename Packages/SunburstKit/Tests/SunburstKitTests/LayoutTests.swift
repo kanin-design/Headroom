@@ -103,6 +103,21 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(widths[3], RingLayout.thinnest, accuracy: 0.0001)
     }
 
+    func testBandsPastWhatThereIsRoomForAreLeftOut() throws {
+        let tree = TestTree([("a/b/c/d", 100 * mb), ("e/f", 50 * mb)])
+        let layout = RingLayout.build(
+            tree: tree, focus: 0, parts: SunburstParts(bands: Array(repeating: SunburstParts.Band(), count: 30)), colorer: none)
+        XCTAssertEqual(layout.levels.filter(\.isThin).count, RingLayout.mostThin)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(layout.levels.map(\.r1).max()), 1.0001, "nothing reaches past the ring")
+        let thinnest = try XCTUnwrap(layout.levels.filter { !$0.isThin }.map { $0.r1 - $0.r0 }.min())
+        XCTAssertGreaterThanOrEqual(thinnest, RingLayout.thinnest - 0.0001, "and every ring has its thinnest width")
+        // As many as there's room for are all drawn.
+        let most = RingLayout.build(
+            tree: tree, focus: 0, parts: SunburstParts(bands: Array(repeating: SunburstParts.Band(), count: RingLayout.mostThin)),
+            colorer: none)
+        XCTAssertEqual(most.levels.filter(\.isThin).count, RingLayout.mostThin)
+    }
+
     func testEachThingTakesItsShareOfTheCircleBiggestFirst() throws {
         let tree = TestTree([("a/x", 60 * mb), ("b/y", 30 * mb), ("c", 10 * mb)])
         let layout = RingLayout.build(tree: tree, focus: 0, parts: tree.parts, colorer: none)

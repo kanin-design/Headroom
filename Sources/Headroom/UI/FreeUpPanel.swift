@@ -36,7 +36,9 @@ struct FreeUpPanel: View {
             .scrollIndicators(.never)
             .keepsItsPlace("freeUp", in: model)
             .onChange(of: model.hotBox) { _, id in
-                if let id { Motion.animate(.snappy(duration: 0.2)) { proxy.scrollTo(id) } }
+                // A turn later. `Motion.animate` lays the window out there and then, and in the middle of the layout this change
+                // is part of, that held the pointer up: 9 to 14 stalls over 16 ms in ten seconds over the ring, 3 to 5 this way.
+                if let id { Task { @MainActor in Motion.animate(.snappy(duration: 0.2)) { proxy.scrollTo(id) } } }
             }
         }
     }

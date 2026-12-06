@@ -859,7 +859,7 @@ extension AppModel {
     func readOtherDisksQuietly() {
         guard hasFullAccess, !isReadingOtherDisk, ScriptRunner.path == nil else { return }
         let current = volume?.mountPath
-        let waiting = volumes.filter { $0.mountPath != current && $0.mountPath != "/" && DiskIndex.age(of: $0.name) > 86_400 }
+        let waiting = volumes.filter { $0.mountPath != current && $0.mountPath != "/" && DiskIndex.age(of: $0) > 86_400 }
         guard let disk = waiting.first else { return }
         isReadingOtherDisk = true
         let rules = self.rules

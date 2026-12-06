@@ -17,7 +17,9 @@
 public struct SunburstParts: Sendable {
     /// Several wholes sharing the circle, such as this disk and that one. Nil for one whole.
     public var split: Split?
-    /// Thin levels just outside the middle: what the whole is made of. The first band is innermost.
+    /// Thin levels just outside the middle: what the whole is made of. The first band is innermost. Only as many are
+    /// drawn as leave every ring its thinnest width (17 thin levels, a split drawn as a band among them): a band past that
+    /// is left out, and its level is drawn as a ring.
     public var bands: [Band]
     /// The rings of things.
     public var rings: Rings

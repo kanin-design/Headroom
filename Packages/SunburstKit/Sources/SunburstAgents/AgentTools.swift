@@ -18,6 +18,8 @@ public struct AgentTool: @unchecked Sendable {
     /// It changes what's shown or selected, so an agent allowed only to look can't call it.
     public var selects: Bool
 
+    /// A tool by its name, what it does in a sentence or two for the agent, and what it takes: `properties`, as a JSON
+    /// schema's, with the names in `required` needed. A tool that `selects` changes what the user sees or has selected.
     public init(
         name: String, description: String, properties: [String: [String: Any]] = [:], required: [String] = [],
         selects: Bool = false
@@ -45,6 +47,7 @@ public struct AgentCall: @unchecked Sendable {
     /// Who called: the name it gave, and the program the system says it is.
     public var agent: AgentIdentity
 
+    /// A call to `tool` with what the agent gave it, from `agent`.
     public init(tool: String, arguments: [String: Any] = [:], agent: AgentIdentity) {
         self.tool = tool
         self.arguments = arguments
@@ -58,6 +61,7 @@ public struct AgentReply: @unchecked Sendable {
     public enum Part {
         /// A JSON object or array, sent as one line of JSON text with no layout.
         case json(Any)
+        /// Words, sent as they are.
         case text(String)
         /// An image file's bytes, such as a PNG, and its type, such as `image/png`.
         case image(Data, mimeType: String)
@@ -66,6 +70,7 @@ public struct AgentReply: @unchecked Sendable {
     /// What the answer is made of, in order: an agent gets each as its own piece of content.
     public var parts: [Part]
 
+    /// An answer made of these parts.
     public init(_ parts: [Part]) {
         self.parts = parts
     }
@@ -110,6 +115,7 @@ public struct AgentFailure: Error, Equatable, Sendable {
     /// What the agent is told, in words it can act on.
     public var message: String
 
+    /// Why there is no answer, in words the agent reads and can act on.
     public init(_ message: String) {
         self.message = message
     }

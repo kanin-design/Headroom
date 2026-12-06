@@ -47,7 +47,14 @@ final class FolderChainsTests: XCTestCase {
         for link in chain.links {
             XCTAssertNil(drawn.piece(of: link))
             XCTAssertEqual(drawn.nearestPiece(to: link, tree: ring), piece)
+            // It's still a node of the map: the chart, zoomed into one, isn't sent back to the root by a new map.
+            XCTAssertTrue(ring.hasNode(link))
         }
+        // Every number the scan gave out and none past them, answered without a walk.
+        XCTAssertTrue(d.tree.hasNode(0))
+        XCTAssertTrue(d.tree.hasNode(UInt32(d.tree.count - 1)))
+        XCTAssertFalse(d.tree.hasNode(UInt32(d.tree.count)))
+        XCTAssertFalse(ring.hasNode(UInt32(d.tree.count)))
         let big = try XCTUnwrap(drawn.piece(of: d.node("/Volumes/Fake/only/chain/of/folders/big.bin")))
         XCTAssertEqual(drawn.pieces[big].ring, 1)
         XCTAssertEqual(drawn.pieces[big].parent, Int32(piece))

@@ -33,7 +33,11 @@ enum Motion {
     /// sets (the bottom row and the path bar in the map's, the bar under the inspector in its column), so what they change
     /// can't reach the window's size; the small windows that take their content's size can't be resized or tiled. `jiggle`
     /// and `collide` in ScriptRunner check both kinds against new window frames: `collide … mode` switches the mode, which
-    /// animates the bottom row as well.
+    /// animates the bottom row as well, and `collide … hot` points at a suggestion's box, which scrolls the inspector to it.
+    ///
+    /// A scroll is no exception. `withAnimation { proxy.scrollTo(…) }` still waiting when a new frame came stopped the app
+    /// in the same way, though it changes no size (checked on macOS 27.3). Where the forced layout is in the way, as in an
+    /// `onChange` that's part of a layout already, call this a turn later instead of leaving it out.
     ///
     /// Apple advises against calling `CATransaction.flush()` yourself: it can split what would reach the screen as one
     /// update. It stays because the crashes above are worse than a change reaching the screen a frame early, and nothing

@@ -15,8 +15,7 @@ enum DriveMover {
         case differentFileThere(String)
         case alreadyThere(String)
         case driveMissing(String)
-        case tooBig(String)
-        case noRoom(needed: UInt64, free: UInt64)
+        case noRoom(needed: UInt64, free: UInt64, onMac: Bool)
         case mismatch
         case changedWhileCopying
         case stopped
@@ -30,8 +29,10 @@ enum DriveMover {
             case .differentFileThere(let path): UIText.Inspector.Backup.differentFileAt(DiskTree.friendly(path))
             case .alreadyThere(let path): UIText.Inspector.Backup.somethingAt(DiskTree.friendly(path))
             case .driveMissing(let name): UIText.Inspector.Backup.driveNotConnected(name)
-            case .tooBig(let name): UIText.Inspector.Backup.cantHold(name)
-            case .noRoom(let needed, let free): UIText.Inspector.Backup.needsRoom(formatBytes(needed), free: formatBytes(free))
+            case .noRoom(let needed, let free, let onMac):
+                onMac
+                    ? UIText.Inspector.Backup.needsRoomOnMac(formatBytes(needed), free: formatBytes(free))
+                    : UIText.Inspector.Backup.needsRoom(formatBytes(needed), free: formatBytes(free))
             case .mismatch: UIText.Inspector.Backup.theCopyDidntMatch
             case .changedWhileCopying: UIText.Inspector.Backup.changedWhileCopying
             case .stopped: UIText.Inspector.Backup.stoppedWhileMoving
@@ -62,6 +63,60 @@ enum DriveMover {
     private static func mayWrite(_ path: String) -> Bool { Cleaner.mayAct(on: path) }
 
     static func hex(_ digest: SHA256.Digest) -> String { digest.map { String(format: "%02x", $0) }.joined() }
+
+    /// Whether the drive a path is on is still connected. One that's unplugged leaves nothing mounted where it was.
+    static func driveIsThere(for path: String) -> Bool {
+        let mount = PathMath.mount(of: path)
+        var disk = statfs()
+        return statfs(mount, &disk) == 0 && disk.mountedOn == mount
+    }
+
+    /// Why a file didn't make it. When the drive isn't connected any more, that's the reason, whatever the read or the
+    /// write that failed said. `path` is the file's place on the drive.
+    static func failure(_ error: Error, drive name: String, at path: String) -> Failure {
+        let failure = (error as? Failure) ?? .io(error.localizedDescription)
+        return failure == .stopped || driveIsThere(for: path) ? failure : .driveMissing(name)
+    }
+
+    /// What macOS keeps about a file beside its bytes that the Finder shows, or that guards it: its tags, where it came
+    /// from, and its quarantine. Not every drive holds them, and nothing extra is written on a drive, so a moved file's are
+    /// kept on record and go back on the file when it comes back.
+    static let keptAttributes = ["com.apple.metadata:_kMDItemUserTags", "com.apple.metadata:kMDItemWhereFroms", "com.apple.quarantine"]
+    /// Each is small. Anything bigger under one of those names isn't what it says.
+    private static let largestAttribute = 64 << 10
+
+    /// The ones a file has now.
+    static func attributes(of path: String) -> [String: Data] {
+        var out: [String: Data] = [:]
+        for name in keptAttributes {
+            let size = getxattr(path, name, nil, 0, 0, XATTR_NOFOLLOW)
+            guard size > 0, size <= largestAttribute else { continue }
+            var value = Data(count: size)
+            let got = value.withUnsafeMutableBytes { getxattr(path, name, $0.baseAddress, size, 0, XATTR_NOFOLLOW) }
+            if got == size { out[name] = value }
+        }
+        return out
+    }
+
+    /// Puts them on a file. Only those names: a record is a file anyone can write.
+    private static func set(_ attributes: [String: Data], on path: String) {
+        for name in keptAttributes {
+            guard let value = attributes[name], !value.isEmpty, value.count <= largestAttribute else { continue }
+            _ = value.withUnsafeBytes { setxattr(path, name, $0.baseAddress, value.count, 0, XATTR_NOFOLLOW) }
+        }
+    }
+
+    /// A new name is on the drive once its folder is written there. Until then, a drive that's unplugged can come back with
+    /// the file still under its hidden name, which the next run takes for a half copy and removes. So the file and its
+    /// folder are sent to the drive itself before `copy` returns, and only after that may the original go to the Trash.
+    static func flushName(of path: String) {
+        for place in [path, (path as NSString).deletingLastPathComponent] {
+            let fd = open(place, O_RDONLY)
+            guard fd >= 0 else { continue }
+            if fcntl(fd, F_FULLFSYNC) != 0 { _ = fsync(fd) }
+            close(fd)
+        }
+    }
 
     /// Gives a finished file its name, never over something already there. Where the file system can't promise that in one
     /// step, as exFAT can't, it looks first: nothing else writes into the folder a run is copying to.
@@ -115,9 +170,12 @@ enum DriveMover {
     /// Copies one file to `target`, hashing it on the way, then reads the copy back from the drive and hashes it again.
     /// Only a copy that matches is given its name, and it never replaces anything: something already there is either the
     /// same file, which is left as it is, or a reason to stop. `expected` is the hash the original must have, when it's known.
+    /// The copy gets the original's dates, and its permissions where both disks keep them. `mode` and `attributes` are the
+    /// ones on record for a file that's coming back, which its drive may not have held. `toMac` says which way it's going,
+    /// for what a disk without room is called: Backup's two sides are the drive and this Mac, whatever disk is shown.
     static func copy(
-        _ source: String, to target: String, expected: String? = nil, stop: LockedFlag,
-        progress: @escaping (Progress) -> Void
+        _ source: String, to target: String, expected: String? = nil, mode: UInt16? = nil, attributes: [String: Data] = [:], toMac: Bool = false,
+        stop: LockedFlag, progress: @escaping (Progress) -> Void
     ) throws -> Copied {
         guard mayWrite(target), mayWrite(source) else { throw Failure.notAllowed }
         var info = stat()
@@ -142,6 +200,8 @@ enum DriveMover {
             made.insert(up, at: 0)
             up = (up as NSString).deletingLastPathComponent
         }
+        // Room for it, before anything is written.
+        if let free = DriveInfo.free(at: up), size > free { throw Failure.noRoom(needed: size, free: free, onMac: toMac) }
         try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
         for path in made { dropAppleDouble(of: path) }
         // Hidden while it's being written, and removed if anything goes wrong: a half copy never has the real name.
@@ -177,8 +237,8 @@ enum DriveMover {
                 let wrote = write(output, buffer + written, got - written)
                 if wrote < 0 {
                     if errno == EINTR { continue }
-                    // A drive that went away, or filled up.
-                    throw Failure.io(errno == ENOSPC ? UIText.Inspector.Backup.theDriveIsFull : String(cString: strerror(errno)))
+                    // A disk that filled up, or a drive that went away.
+                    throw Failure.io(errno == ENOSPC ? fullText(toMac: toMac) : String(cString: strerror(errno)))
                 }
                 written += wrote
             }
@@ -198,14 +258,29 @@ enum DriveMover {
         else { throw Failure.changedWhileCopying }
         let copyHash = try hash(part, stop: stop) { progress(Progress(phase: .checking, bytes: $0, of: size)) }
         guard copyHash.hash == sourceHash, copyHash.size == size else { throw Failure.mismatch }
-        // Its own dates, as the original had them.
+        // What it has besides its bytes, where this disk keeps such things: the attributes on record, and the permissions on
+        // record or else the original's own, when its disk keeps them. Its dates, as the original had them, everywhere.
+        let keeps = DriveInfo.keepsAttributes(at: folder)
+        if keeps { set(attributes, on: part) }
         var times = [info.st_atimespec, info.st_mtimespec]
         _ = utimensat(AT_FDCWD, part, &times, 0)
+        if keeps, let permissions = mode ?? (DriveInfo.keepsAttributes(at: source) ? UInt16(info.st_mode & 0o777) : nil) {
+            _ = chmod(part, mode_t(permissions))
+        }
         try name(part, as: target)
         keep = true
         dropAppleDouble(of: target)
+        flushName(of: target)
         return Copied(target: target, hash: sourceHash, size: size, wasThere: false)
     }
+
+    /// What a full disk is called: this Mac, or the drive.
+    static func fullText(toMac: Bool) -> String {
+        toMac ? UIText.Inspector.Backup.thisMacIsFull : UIText.Inspector.Backup.theDriveIsFull
+    }
+
+    /// Writes a moved file's note where the file was: whole, or not at all, and never over something else.
+    static func writeNote(_ note: MovedNote) throws { try writeNew(note.text, to: note.notePath) }
 
     /// Writes a small file whole, or not at all, and never over something else.
     private static func writeNew(_ text: String, to path: String) throws {
@@ -227,30 +302,38 @@ enum DriveMover {
         }
     }
 
-    /// Sends one file to the drive: the copy, its hash beside it, and, for a move, the note where the file was. Nothing is
-    /// removed here: the original is still where it was when this returns, and only then may it go to the Trash.
+    /// Sends one file to the drive: the copy, and for a move its record, which is also written where the file was as a
+    /// note unless notes are off. Nothing is removed here: the original is still where it was when this returns, and only
+    /// then may it go to the Trash.
     static func send(
-        _ source: String, to target: String, drive: DriveInfo, writeNote: Bool, stop: LockedFlag,
+        _ source: String, to target: String, drive: DriveInfo, move: Bool, leavingNote: Bool = true, stop: LockedFlag,
         progress: @escaping (Progress) -> Void
     ) throws -> (copied: Copied, note: MovedNote?) {
+        // What the drive may not hold, read before the copy: the copy is proved against bytes, not these.
+        var info = stat()
+        let mode = lstat(source, &info) == 0 ? UInt16(info.st_mode & 0o777) : nil
+        let attributes = attributes(of: source)
         let copied = try copy(source, to: target, stop: stop, progress: progress)
         // Nothing else goes on the drive: the hash is kept on the Mac.
-        guard writeNote else { return (copied, nil) }
+        guard move else { return (copied, nil) }
         let note = MovedNote(
             name: (source as NSString).lastPathComponent, size: copied.size, sha256: copied.hash, driveName: drive.name,
             driveID: drive.uuid, drivePath: BackupPaths.fromDriveTop(target, mount: drive.mountPath),
             moved: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)),
-            notePath: MovedNote.notePath(for: source))
-        try writeNew(note.text, to: note.notePath)
+            notePath: MovedNote.notePath(for: source), mode: mode, attributes: attributes.isEmpty ? nil : attributes)
+        if leavingNote { try writeNote(note) }
         return (copied, note)
     }
 
-    /// Brings a moved file back to where it was, from the drive, and proves it against the hash its note keeps. The note
-    /// is left for the caller to remove, and the drive keeps its copy.
+    /// Brings a moved file back to where it was, from the drive, and proves it against the hash on record. It gets the
+    /// permissions, tags, Where from and quarantine it had, from its record. The record and the note are left for the caller
+    /// to remove, and the drive keeps its copy.
     static func bringBack(_ note: MovedNote, from drive: DriveInfo, stop: LockedFlag, progress: @escaping (Progress) -> Void) throws -> Copied {
         let source = note.pathOnDrive(mountedAt: drive.mountPath)
         guard FileManager.default.fileExists(atPath: source) else { throw Failure.notThere }
-        return try copy(source, to: note.originalPath, expected: note.sha256, stop: stop, progress: progress)
+        return try copy(
+            source, to: note.originalPath, expected: note.sha256, mode: note.mode, attributes: note.attributes ?? [:], toMac: true, stop: stop,
+            progress: progress)
     }
 
     /// What reading a moved file on the drive again found.
@@ -259,6 +342,7 @@ enum DriveMover {
         case missing
         case changed
         case driveMissing
+        case stopped
 
         var text: String {
             switch self {
@@ -266,17 +350,22 @@ enum DriveMover {
             case .missing: UIText.Inspector.Backup.missingFromTheDrive
             case .changed: UIText.Inspector.Backup.changedOnTheDrive
             case .driveMissing: UIText.Inspector.Backup.driveUnplugged
+            case .stopped: UIText.Inspector.Backup.stopped
             }
         }
     }
 
-    /// Reads a moved file on the drive and compares it with its note, and with the hash beside it.
+    /// Reads a moved file on the drive and compares it with its record, and with the hash beside it.
     static func verify(_ note: MovedNote, on drive: DriveInfo?, stop: LockedFlag, progress: ((UInt64) -> Void)? = nil) -> Check {
         guard let drive else { return .driveMissing }
         let path = note.pathOnDrive(mountedAt: drive.mountPath)
         var info = stat()
-        guard lstat(path, &info) == 0 else { return .missing }
-        guard UInt64(info.st_size) == note.size, let found = try? hash(path, stop: stop, progress: progress) else { return .changed }
+        // A drive unplugged while it's read is that, not a file that's missing or changed.
+        guard lstat(path, &info) == 0 else { return driveIsThere(for: path) ? .missing : .driveMissing }
+        guard UInt64(info.st_size) == note.size else { return .changed }
+        guard let found = try? hash(path, stop: stop, progress: progress) else {
+            return stop.value ? .stopped : driveIsThere(for: path) ? .changed : .driveMissing
+        }
         if let beside = Sidecar.hash(for: path), beside != note.sha256 { return .changed }
         return found.hash == note.sha256 ? .fine : .changed
     }
