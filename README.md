@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>See where your disk space went, and get it back. Fast.</b><br>
-  A native Mac app, written in Swift and Metal. Version 0.0.11, an early beta.
+  A native Mac app, written in Swift and Metal. Version 0.0.12, an early beta.
 </p>
 
 ![Headroom's map of a whole disk: folders in rings around the centre, each group in its own colour, free space as an empty segment, and the largest folders labelled around the map](docs/map.jpg)
