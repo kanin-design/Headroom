@@ -115,7 +115,24 @@ final class DiskTree: @unchecked Sendable {
     /// (`RingTransition.replace`): the old one goes, then the new one is drawn.
     var standIn: (node: UInt32, key: UInt64)?
     /// Files with more than one path, by key, once the scan has finished. See `Accounting`.
-    var links: [LinkRecord] = []
+    var links: [LinkRecord] = [] { didSet { indexedLinks = nil } }
+    private let indexLock = NSLock()
+    private var indexedLinks: LinkIndex?
+    var linkIndex: LinkIndex {
+        indexLock.withLock {
+            if let indexedLinks { return indexedLinks }
+            let made = LinkIndex(tree: self)
+            indexedLinks = made
+            return made
+        }
+    }
+    /// A calculation in progress owns its copy. Do not block the UI if a background reader is building it.
+    func discardLinkIndex() {
+        guard indexLock.try() else { return }
+        indexedLinks = nil
+        indexLock.unlock()
+    }
+
     /// Hard-linked files with only one of their paths on the map. A refresh reads their folders again, as it does the
     /// folders in `links`, so it always knows where each one is counted.
     var singleLinks: [LinkRecord] = []
@@ -160,8 +177,10 @@ final class DiskTree: @unchecked Sendable {
     @inline(__always) func isGhost(_ id: UInt32) -> Bool { id >= ghostBase && ghosts[id] != nil }
 
     /// `statRows` for a copy of a tree whose rows are already packed, which needs no more room than they have.
-    init(sharingNamesWith owner: DiskTree? = nil, statRows: Int = DiskTree.capacity) {
+    init(sharingNamesWith owner: DiskTree? = nil, statRows: Int = DiskTree.capacity + 1) {
         nodes = vmAlloc(Node.self, Self.capacity)
+        // The extra row is for the root when every node has distinct, nonzero statistics.
+        statRowCapacity = statRows
         statTable = vmAlloc(UInt32.self, statRows * Self.statStride)
         totals = vmAlloc(UInt64.self, Self.capacity)
         totalFiles = vmAlloc(UInt32.self, Self.capacity)
@@ -175,12 +194,8 @@ final class DiskTree: @unchecked Sendable {
 
     deinit {
         vmFree(nodes, Self.capacity)
-        if let statIndex {
-            vmFree(statTable, statRowCapacity * Self.statStride)
-            vmFree(statIndex, statIndexCount)
-        } else {
-            vmFree(statTable, Self.capacity * Self.statStride)
-        }
+        vmFree(statTable, statRowCapacity * Self.statStride)
+        if let statIndex { vmFree(statIndex, statIndexCount) }
         vmFree(totals, Self.capacity)
         vmFree(totalFiles, Self.capacity)
         vmFree(dfsIn, Self.capacity)
@@ -235,25 +250,24 @@ final class DiskTree: @unchecked Sendable {
     /// thread, reads something that stays put, and a change is made to a copy that takes its place in one step.
     func copy() -> DiskTree {
         let n = count
-        let copy = DiskTree(sharingNamesWith: self, statRows: statIndex == nil ? Self.capacity : statRowCapacity)
-        copy.nodes.update(from: nodes, count: n)
+        let copy = DiskTree(sharingNamesWith: self, statRows: statRowCapacity)
+        copyMappedPages(from: nodes, to: copy.nodes, count: n)
         if let statIndex {
-            copy.statTable.update(from: statTable, count: Int(nextStatRow) * Self.statStride)
+            copyMappedPages(from: statTable, to: copy.statTable, count: Int(nextStatRow) * Self.statStride)
             let index = vmAlloc(UInt32.self, statIndexCount)
-            index.update(from: statIndex, count: statIndexCount)
+            copyMappedPages(from: statIndex, to: index, count: statIndexCount)
             copy.statIndex = index
-            copy.statRowCapacity = statRowCapacity
             copy.statIndexCount = statIndexCount
             copy.nextStatRow = nextStatRow
         } else {
-            copy.statTable.update(from: statTable, count: n * Self.statStride)
+            copyMappedPages(from: statTable, to: copy.statTable, count: n * Self.statStride)
         }
-        copy.totals.update(from: totals, count: n)
-        copy.totalFiles.update(from: totalFiles, count: n)
-        copy.dfsIn.update(from: dfsIn, count: n)
-        copy.dfsSize.update(from: dfsSize, count: n)
-        copy.aliasTotals.update(from: aliasTotals, count: n)
-        copy.newest.update(from: newest, count: n)
+        copyMappedPages(from: totals, to: copy.totals, count: n)
+        copyMappedPages(from: totalFiles, to: copy.totalFiles, count: n)
+        copyMappedPages(from: dfsIn, to: copy.dfsIn, count: n)
+        copyMappedPages(from: dfsSize, to: copy.dfsSize, count: n)
+        copyMappedPages(from: aliasTotals, to: copy.aliasTotals, count: n)
+        copyMappedPages(from: newest, to: copy.newest, count: n)
         copy.nameBytes = nameBytes
         copy.count = n
         copy.isPartial = isPartial
@@ -367,7 +381,7 @@ final class DiskTree: @unchecked Sendable {
         // Taken out twice, its bytes would be counted out twice.
         guard !nodes[Int(id)].has(NodeFlag.gone) else { return }
         isWhole = false
-        let bytes = totals[Int(id)], files = totalFiles[Int(id)]
+        let bytes = totals[Int(id)], files = totalFiles[Int(id)], aliases = aliasTotals[Int(id)]
         let parent = nodes[Int(id)].parent
         markSubtree(id, gone: true)
         var c = nodes[Int(parent)].firstChild
@@ -385,6 +399,7 @@ final class DiskTree: @unchecked Sendable {
         while true {
             totals[Int(i)] = totals[Int(i)] &- min(totals[Int(i)], bytes)
             totalFiles[Int(i)] = totalFiles[Int(i)] &- min(totalFiles[Int(i)], files)
+            aliasTotals[Int(i)] = aliasTotals[Int(i)] &- min(aliasTotals[Int(i)], aliases)
             let s = changeableStatRow(i)
             for f in 0..<Self.statStride { s[f] = s[f] &- min(s[f], gone[f]) }
             if i == 0 { break }
@@ -434,7 +449,7 @@ final class DiskTree: @unchecked Sendable {
         isWhole = false
         markSubtree(id, gone: false)
         let parent = nodes[Int(id)].parent
-        let bytes = totals[Int(id)], files = totalFiles[Int(id)]
+        let bytes = totals[Int(id)], files = totalFiles[Int(id)], aliases = aliasTotals[Int(id)]
         var before: UInt32 = 0
         var c = nodes[Int(parent)].firstChild
         while c != 0, totals[Int(c)] >= bytes {
@@ -448,6 +463,7 @@ final class DiskTree: @unchecked Sendable {
         while true {
             totals[Int(i)] &+= bytes
             totalFiles[Int(i)] &+= files
+            aliasTotals[Int(i)] &+= aliases
             let s = changeableStatRow(i)
             for f in 0..<Self.statStride { s[f] &+= back[f] }
             if i == 0 { break }
@@ -570,6 +586,28 @@ final class DiskTree: @unchecked Sendable {
         return out
     }
 
+    /// Walk only the selected branch in display order. This costs one link per descendant, no full-disk
+    /// table and no recursion even in a deeply nested folder.
+    func descendants(of folder: UInt32, stop: StopFlag? = nil) -> [UInt32] {
+        guard Int(folder) < count else { return [] }
+        var list: [UInt32] = []
+        list.reserveCapacity(Int(dfsSize[Int(folder)]))
+        var at = nodes[Int(folder)].firstChild
+        while at != 0 {
+            if list.count & 4095 == 0, stop?.isSet == true { return [] }
+            list.append(at)
+            let child = nodes[Int(at)].firstChild
+            if child != 0 {
+                at = child
+                continue
+            }
+            while at != folder, nodes[Int(at)].nextSibling == 0 { at = nodes[Int(at)].parent }
+            if at == folder { break }
+            at = nodes[Int(at)].nextSibling
+        }
+        return list
+    }
+
     /// Whether a file or folder sits inside something macOS shows as one thing: an app, a library, a project bundle.
     /// `isPackage` says it of one folder: by the rule book, for the scan's own speed, or by name.
     func isInsidePackage(_ node: UInt32, isPackage: (UInt32) -> Bool = { _ in false }, byName: Bool = false) -> Bool {
@@ -629,9 +667,20 @@ final class DiskTree: @unchecked Sendable {
     func finish(totalsReady: Bool = false) {
         let n = count
         guard n > 0 else { return }
-        if !totalsReady { sumTotals() }
+        accumulate(totalsReady: totalsReady, restoring: false)
+        sortChildren()
+        _ = assignSubtreePositions(validating: false)
+    }
+
+    /// Both new and restored maps need the same sums. Fold the number of descendants into the same
+    /// two passes over the nodes. Restored statistics are already packed and include their children.
+    @inline(__always)
+    private func accumulate(totalsReady: Bool, restoring: Bool) {
+        let n = count
         let stride = Self.statStride
         for i in 0..<n {
+            if !totalsReady { totals[i] = nodes[i].bytes }
+            dfsSize[i] = 1
             totalFiles[i] = nodes[i].fileCount
             aliasTotals[i] = nodes[i].has(NodeFlag.directory) ? nodes[i].aliasBytes : 0
             newest[i] = nodes[i].modTime
@@ -639,16 +688,18 @@ final class DiskTree: @unchecked Sendable {
         var i = n - 1
         while i > 0 {
             let p = Int(nodes[i].parent)
+            if !totalsReady { totals[p] &+= totals[i] }
+            dfsSize[p] &+= dfsSize[i]
             totalFiles[p] &+= totalFiles[i]
             aliasTotals[p] &+= aliasTotals[i]
             if newest[i] > newest[p] { newest[p] = newest[i] }
-            if nodes[i].flags & (NodeFlag.unread | NodeFlag.incomplete) != 0 { nodes[p].flags |= NodeFlag.incomplete }
-            let from = statTable + i * stride, to = statTable + p * stride
-            for f in 0..<stride { to[f] &+= from[f] }
+            if !restoring {
+                if nodes[i].flags & (NodeFlag.unread | NodeFlag.incomplete) != 0 { nodes[p].flags |= NodeFlag.incomplete }
+                let from = statTable + i * stride, to = statTable + p * stride
+                for f in 0..<stride { to[f] &+= from[f] }
+            }
             i -= 1
         }
-        sortChildren()
-        numberSubtrees()
     }
 
     // MARK: What a finished tree can do without
@@ -677,51 +728,17 @@ final class DiskTree: @unchecked Sendable {
     /// different set once. Pictures of a running scan keep a row each, because the numbers still change.
     func compactStats() {
         guard statIndex == nil, count > 0 else { return }
-        let n = count, width = Self.statStride
-        let index = vmAlloc(UInt32.self, n)
-        // Row 0 stays all zeros. Each node can also end up with one row of its own, if it's changed later.
-        let rowCapacity = 2 * n + 1
-        let rows = vmAlloc(UInt32.self, rowCapacity * width)
-        var slots = 1024
-        while slots < 2 * n { slots <<= 1 }
-        let seen = vmAlloc(UInt32.self, slots)
-        defer { vmFree(seen, slots) }
-        var next: UInt32 = 1
-        let bytes = width * MemoryLayout<UInt32>.stride
-        for i in 0..<n {
-            let row = UnsafeRawPointer(statTable + i * width)
-            var hash: UInt64 = 0
-            var anything: UInt64 = 0
-            for word in 0..<(bytes / 8) {
-                let value = row.loadUnaligned(fromByteOffset: word * 8, as: UInt64.self)
-                anything |= value
-                hash = (hash ^ value) &* 0x9E37_79B9_7F4A_7C15
-                hash ^= hash >> 29
-            }
-            guard anything != 0 else { continue }
-            var at = Int(truncatingIfNeeded: hash) & (slots - 1)
-            while true {
-                let candidate = seen[at]
-                if candidate == 0 {
-                    (rows + Int(next) * width).update(from: statTable + i * width, count: width)
-                    seen[at] = next
-                    index[i] = next
-                    next += 1
-                    break
-                }
-                if memcmp(rows + Int(candidate) * width, row, bytes) == 0 {
-                    index[i] = candidate
-                    break
-                }
-                at = (at + 1) & (slots - 1)
-            }
-        }
-        vmFree(statTable, Self.capacity * width)
+        let packed = StatPacking.pack(statTable, nodes: count, width: Self.statStride)
+        // A later edit can give every node a private row. Reserve room without touching those pages.
+        let capacity = Int(packed.rowCount) + count
+        let rows = vmAlloc(UInt32.self, capacity * Self.statStride)
+        copyMappedPages(from: statTable, to: rows, count: Int(packed.rowCount) * Self.statStride)
+        vmFree(statTable, statRowCapacity * Self.statStride)
         statTable = rows
-        statIndex = index
-        statRowCapacity = rowCapacity
-        statIndexCount = n
-        nextStatRow = next
+        statIndex = packed.index
+        statRowCapacity = capacity
+        statIndexCount = count
+        nextStatRow = packed.rowCount
     }
 
     /// The same few names turn up everywhere, so a finished tree keeps each one once. Pictures still on screen keep the block
@@ -776,7 +793,7 @@ final class DiskTree: @unchecked Sendable {
 
     /// For reading one back: room for its rows and its index, to be filled in, as `compactStats` would have left them.
     func roomForPackedStats(rowCount: Int, nodes n: Int) -> (rows: UnsafeMutablePointer<UInt32>, index: UnsafeMutablePointer<UInt32>) {
-        vmFree(statTable, Self.capacity * Self.statStride)
+        vmFree(statTable, statRowCapacity * Self.statStride)
         let capacity = 2 * n + rowCount + 1
         statTable = vmAlloc(UInt32.self, capacity * Self.statStride)
         let index = vmAlloc(UInt32.self, n)
@@ -794,24 +811,10 @@ final class DiskTree: @unchecked Sendable {
     }
 
     /// After reading a whole map back: the sums that weren't saved, because they're quicker to add up again than to read.
-    func restoreSums() {
-        let n = count
-        guard n > 0 else { return }
-        sumTotals()
-        for i in 0..<n {
-            totalFiles[i] = nodes[i].fileCount
-            aliasTotals[i] = nodes[i].has(NodeFlag.directory) ? nodes[i].aliasBytes : 0
-            newest[i] = nodes[i].modTime
-        }
-        var i = n - 1
-        while i > 0 {
-            let p = Int(nodes[i].parent)
-            totalFiles[p] &+= totalFiles[i]
-            aliasTotals[p] &+= aliasTotals[i]
-            if newest[i] > newest[p] { newest[p] = newest[i] }
-            i -= 1
-        }
-        numberSubtrees()
+    func restoreSums() -> Bool {
+        guard count > 0 else { return false }
+        accumulate(totalsReady: false, restoring: true)
+        return assignSubtreePositions(validating: true)
     }
 
     private func sortChildren() {
@@ -839,17 +842,31 @@ final class DiskTree: @unchecked Sendable {
             dfsSize[Int(nodes[i].parent)] &+= dfsSize[i]
             i -= 1
         }
-        // A parent knows its own position, so each child's follows from the sizes of the siblings before it.
+        _ = assignSubtreePositions(validating: false)
+    }
+
+    /// Parents precede children. On a freshly allocated, zero-filled tree from the cache, an assigned
+    /// position also marks a visited node. Check for cycles and missing children without a second walk.
+    @inline(__always)
+    private func assignSubtreePositions(validating: Bool) -> Bool {
+        indexedLinks = nil
         dfsIn[0] = 0
-        for p in 0..<n {
+        var visited = 1
+        for p in 0..<count {
             var next = dfsIn[p] &+ 1
             var c = nodes[p].firstChild
             while c != 0 {
+                if validating {
+                    // The file reader has already checked every child and sibling index against count.
+                    guard Int(c) > p, Int(nodes[Int(c)].parent) == p, dfsIn[Int(c)] == 0 else { return false }
+                    visited += 1
+                }
                 dfsIn[Int(c)] = next
                 next &+= dfsSize[Int(c)]
                 c = nodes[Int(c)].nextSibling
             }
         }
+        return !validating || visited == count
     }
 }
 
@@ -909,45 +926,4 @@ struct LinkRecord {
 
     /// A clone's key is its clone ID with the top bit set. Any other key is a hard link's file ID.
     var isClone: Bool { key >> 63 != 0 }
-}
-
-/// A big table for one piece of work, with one plain value per node. Mapped, so all of it goes back the moment the work is
-/// done, where the heap would hold on to it.
-final class Mapped<T> {
-    let base: UnsafeMutablePointer<T>
-    let count: Int
-
-    /// Starts out as all zeros.
-    init(count: Int) {
-        self.count = max(count, 1)
-        base = vmAlloc(T.self, self.count)
-    }
-
-    convenience init(repeating value: T, count: Int) {
-        self.init(count: count)
-        base.initialize(repeating: value, count: self.count)
-    }
-
-    deinit { vmFree(base, count) }
-
-    @inline(__always) subscript(at: Int) -> T {
-        get { base[at] }
-        set { base[at] = newValue }
-    }
-
-    func bytes(_ items: Int? = nil) -> UnsafeRawBufferPointer {
-        UnsafeRawBufferPointer(start: base, count: (items ?? count) * MemoryLayout<T>.stride)
-    }
-}
-
-func vmAlloc<T>(_ type: T.Type, _ capacity: Int) -> UnsafeMutablePointer<T> {
-    let bytes = capacity * MemoryLayout<T>.stride
-    guard let p = mmap(nil, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0),
-        p != UnsafeMutableRawPointer(bitPattern: -1)
-    else { fatalError("out of address space") }
-    return p.bindMemory(to: T.self, capacity: capacity)
-}
-
-func vmFree<T>(_ p: UnsafeMutablePointer<T>, _ capacity: Int) {
-    munmap(UnsafeMutableRawPointer(p), capacity * MemoryLayout<T>.stride)
 }

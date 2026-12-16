@@ -213,12 +213,12 @@ struct PairPicture {
         return colour * 0.45 + SIMD3(0.11, 0.115, 0.13)
     }
 
-    /// `online` reads the drive; otherwise its half comes from what was read there last, kept under `listingID` with paths
-    /// from `mount`, the drive's top.
+    /// An online comparison reads the drive. An offline one uses the last complete listing for that identity.
     static func build(
         real: DiskTree, macFolder: UInt32, macPath: String, drivePath: String, driveName: String, notes: [MovedNote],
-        ghosts: Bool, online: Bool = true, listingID: String? = nil, mount: String? = nil, stop: LockedFlag? = nil
+        ghosts: Bool, online: Bool = true, listingDrive: DriveInfo? = nil, stop: LockedFlag? = nil
     ) -> PairPicture? {
+        guard stop?.value != true, Int(macFolder) < real.count else { return nil }
         let builder = Builder()
         let root = builder.add(parent: 0, name: UIText.RingNames.bothDisks(driveName), flags: NodeFlag.synthetic | NodeFlag.directory, isRoot: true)
         // At the top of the disk the Mac's half is the disk itself, named as the map's own top is, so paths read from it are real.
@@ -240,17 +240,24 @@ struct PairPicture {
         // The drive's side: read from the drive, or while it's unplugged, from what was read there last.
         var found: [String: DriveListing.File] = [:]
         var readAt: Date?
-        let fromTop = mount.map { BackupPaths.fromDriveTop(drivePath, mount: $0) }
         if online {
-            guard let read = DriveListings.read(drivePath, stop: stop) else { return nil }
+            let read: DriveListings.Read?
+            if let listingDrive {
+                read = DriveListings.readAndRecord(drivePath, on: listingDrive, stop: stop)
+            } else {
+                read = DriveListings.read(drivePath, stop: stop)
+            }
+            guard let read else { return nil }
             found = read.files
             readAt = Date()
-            // Only a listing that's all there is kept: one cut short by a drive that was unplugged would say less is on it.
-            if read.isWhole, let listingID, let fromTop { DriveListings.record(listingID, folder: fromTop, files: found) }
-        } else if let listingID, let fromTop, let listing = DriveListings.load(listingID), let when = listing.readAt(fromTop) {
-            found = listing.files(under: fromTop)
-            readAt = when
+        } else if let listingDrive {
+            guard let fromTop = BackupPaths.fromDriveTop(drivePath, mount: listingDrive.mountPath) else { return nil }
+            if let listing = DriveListings.snapshot(listingDrive.id, under: fromTop) {
+                found = listing.files
+                readAt = listing.readAt
+            }
         }
+        guard stop?.value != true else { return nil }
         // The Mac's side, from the map: nothing on the disk is read again but the size of a file the drive has too. Names,
         // groups and anchors are as the map has them, so a path read from this picture is the real one.
         //
@@ -263,12 +270,19 @@ struct PairPicture {
         // smaller one behind, and the 25 MB of those stayed with the app long after.
         let most = min(Int(real.dfsSize[Int(macFolder)]), Self.most) + 16
         var macFiles: [UInt64: (node: UInt32, size: UInt64)] = [:]
-        var copied = NodeTable(count: real.count)
-        copied[macFolder] = mac
+        // Index just the Mac half. Zooming to a small folder used to allocate a reverse table for the entire disk.
+        var realOfNode = NodeTable(reserving: most)
+        var copiedFolders: [UInt32: UInt32] = [:]
+        let needsFolders = ghosts && !notes.isEmpty
+        func remember(_ original: UInt32, at id: UInt32) {
+            realOfNode.record(original, at: id)
+            if needsFolders && real.nodes[Int(original)].has(NodeFlag.directory) { copiedFolders[original] = id }
+        }
+        remember(macFolder, at: mac)
         var macByKey: [UInt64: UInt32] = [:]
         macByKey.reserveCapacity(most)
         macByKey[RuleBook.hash("")] = mac
-        let foundKeys = Set(found.keys.map { RuleBook.hash($0) })
+        var foundKeys = Set(found.keys.lazy.map { RuleBook.hash($0) })
         #if DEBUG
             var relOf: [UInt32: String] = [mac: ""]
         #endif
@@ -283,7 +297,7 @@ struct PairPicture {
                 let name = real.rawName(child)
                 // The map's own top, where it's the folder itself: what's in it goes straight into the Mac's half.
                 if n.has(NodeFlag.anchor), relative(PathMath.visible(name)) == "" {
-                    copied[child] = into
+                    remember(child, at: into)
                     folders.append((child, into, rel))
                     continue
                 }
@@ -325,7 +339,7 @@ struct PairPicture {
                     }
                 }
                 if let display = real.displayNames[child] { tree.displayNames[id] = display }
-                copied[child] = id
+                remember(child, at: id)
                 if hasPath {
                     // The first thing at a path keeps it.
                     if macByKey[key] == nil { macByKey[key] = id }
@@ -334,24 +348,30 @@ struct PairPicture {
                     #endif
                 }
             }
-            for folder in folders { copy(folder.real, into: folder.id, rel: folder.rel) }
+            for folder in folders {
+                if stop?.value == true { return }
+                copy(folder.real, into: folder.id, rel: folder.rel)
+            }
         }
         copy(macFolder, into: mac, rel: "")
+        guard stop?.value != true else { return nil }
+        foundKeys = []
 
         // Files moved off the Mac, from their notes, where they were.
         var movedRel: [String: UInt32] = [:]
         var ghostRel: [UInt32: String] = [:]
         var ghostBytes: UInt64 = 0
         for note in notes {
+            guard stop?.value != true else { return nil }
             guard let rel = relative(PathMath.visible(note.originalPath)), !rel.isEmpty else { continue }
             movedRel[rel] = 0
             guard ghosts else { continue }
             let folder = (note.notePath as NSString).deletingLastPathComponent
             let realFolder = real.find(path: folder) ?? real.find(visible: folder)
-            guard let into = realFolder.flatMap({ copied[$0] }) else { continue }
+            guard let into = realFolder.flatMap({ copiedFolders[$0] }) else { continue }
             let id = builder.add(
                 parent: into, name: note.name, flags: 0, bytes: note.size, kind: .other,
-                modTime: UInt32(clamping: Int(note.moved.timeIntervalSince1970)))
+                modTime: UInt32(seconds: note.moved.timeIntervalSince1970))
             tree.ghosts[id] = note
             ghostRel[id] = rel
             ghostBytes &+= note.size
@@ -370,7 +390,10 @@ struct PairPicture {
             driveFolders[rel] = id
             return id
         }
-        for (rel, file) in found.sorted(by: { $0.key < $1.key }) {
+        let ordered = found.sorted(by: { $0.key < $1.key })
+        found = [:]
+        for (rel, file) in ordered {
+            guard stop?.value != true else { return nil }
             let into = driveFolder((rel as NSString).deletingLastPathComponent)
             // Small files are counted in their folder, as on the Mac's side.
             if file.allocated < 1 << 20 || builder.count >= Self.most {
@@ -393,21 +416,23 @@ struct PairPicture {
             guard let mine = macFiles[RuleBook.hash(rel)], macRel(mine.node) == rel else { return nil }
             return mine
         }
-        /// The Mac's file that each of the drive's files is, where there's one.
-        var twins: [UInt32: (node: UInt32, size: UInt64)] = [:]
+        // Record both sides in the same pass. The place also tells us which drive entries to skip
+        // when counting, so a second dictionary of twins and a set of their node IDs are unnecessary.
         var places: [UInt32: PairPlace] = [:]
+        places.reserveCapacity(macFiles.count + driveFiles.count)
         for (rel, theirs) in driveFiles {
+            guard stop?.value != true else { return nil }
             if let mine = macFile(at: rel) {
-                twins[mine.node] = theirs
-                places[theirs.node] = theirs.size == mine.size ? .both : .differs
+                let place: PairPlace = theirs.size == mine.size ? .both : .differs
+                places[mine.node] = place
+                places[theirs.node] = place
             } else {
                 places[theirs.node] = movedRel[rel] != nil ? .moved : .onlyDrive
             }
         }
-        for mine in macFiles.values {
-            if let theirs = twins[mine.node] {
-                places[mine.node] = theirs.size == mine.size ? .both : .differs
-            } else if mine.size >= BackupState.smallest, let rel = macRel(mine.node) {
+        for mine in macFiles.values where places[mine.node] == nil {
+            guard stop?.value != true else { return nil }
+            if mine.size >= BackupState.smallest, let rel = macRel(mine.node) {
                 // What Backup wouldn't move isn't missing from the drive: it's left out.
                 places[mine.node] = Safety.canTrash(visibleMac == "/" ? "/" + rel : visibleMac + "/" + rel) ? .onlyMac : .leftOut
             } else {
@@ -425,9 +450,8 @@ struct PairPicture {
             counts[place, default: (0, 0)].files += 1
             counts[place, default: (0, 0)].bytes &+= tree.nodes[Int(mine.node)].bytes
         }
-        let twinned = Set(twins.values.map(\.node))
-        for theirs in driveFiles.values where !twinned.contains(theirs.node) {
-            guard let place = places[theirs.node] else { continue }
+        for theirs in driveFiles.values {
+            guard let place = places[theirs.node], place != .both, place != .differs else { continue }
             counts[place, default: (0, 0)].files += 1
             counts[place, default: (0, 0)].bytes &+= tree.nodes[Int(theirs.node)].bytes
         }
@@ -436,6 +460,7 @@ struct PairPicture {
             counts[.missing, default: (0, 0)].bytes &+= tree.nodes[Int(ghost)].bytes
         }
 
+        guard stop?.value != true else { return nil }
         builder.finish()
         // The drive's half first, from twelve o'clock round to the right; the Mac's after it, on the left.
         tree.nodes[Int(root)].firstChild = drive
@@ -446,38 +471,13 @@ struct PairPicture {
         tree.twoSides = true
         tree.numberSubtrees()
 
-        // A folder is where most of what's in it is. Seven numbers for every thing, in a mapped table: it's only needed here,
-        // and mapped memory goes back when this ends, where 17 MB from the heap stayed with the app.
-        let n = tree.count, width = PairPlace.allCases.count
-        let byPlace = Mapped<UInt64>(count: n * width)
-        for (node, place) in places { byPlace[Int(node) * width + place.rawValue] &+= tree.totals[Int(node)] }
-        var i = n - 1
-        while i > 2 {
-            let p = Int(tree.nodes[i].parent)
-            for k in 0..<width { byPlace[p * width + k] &+= byPlace[i * width + k] }
-            i -= 1
-        }
-        /// One thing's numbers, by place.
-        func row(_ i: Int) -> UnsafeBufferPointer<UInt64> { UnsafeBufferPointer(start: byPlace.base + i * width, count: width) }
-        // Backed up: a file on both halves or moved to the drive, and a folder that's nothing else.
-        let kept = [PairPlace.both.rawValue, PairPlace.moved.rawValue]
-        var backedUp = Set(places.compactMap { kept.contains($0.value.rawValue) ? $0.key : nil })
-        for i in 3..<n where tree.nodes[i].has(NodeFlag.directory) {
-            let row = row(i)
-            let all = row.reduce(UInt64(0), &+)
-            if all > 0, kept.reduce(UInt64(0), { $0 &+ row[$1] }) == all { backedUp.insert(UInt32(i)) }
-        }
-        for i in 3..<n where tree.nodes[i].has(NodeFlag.directory) && places[UInt32(i)] == nil {
-            let row = row(i)
-            if let best = row.indices.max(by: { row[$0] < row[$1] }), row[best] > 0 { places[UInt32(i)] = PairPlace(rawValue: best) }
-        }
+        guard let backedUp = PairFolders.annotate(&places, in: tree, stop: stop) else { return nil }
         // Inside each folder: what's on both first, then what's only on one side, then what was moved, then what doesn't match.
         for (node, place) in places { tree.order[node] = place.rank }
         // The Mac's half is the map's folder, so what's in it keeps the map's keys: switching to Backup folds the map into its
         // half of the ring, and back, instead of the ring being replaced. A key is the folder's around it, mixed with its
         // name's, so the half's name key is chosen to make its key the folder's. At the top of the disk the half holds what
         // the map has in two places, its top and the folder of your files: it takes the keys of the one that holds most.
-        let realOfNode = copied.turnedRound(count: tree.count)
         var weight: [UInt32: UInt64] = [:]
         var child = tree.nodes[Int(mac)].firstChild
         while child != 0 {
@@ -491,10 +491,14 @@ struct PairPicture {
         let macTotal = tree.totals[Int(mac)]
         // The drive's paths, as numbers: the first thing at a path keeps it, as on the Mac's half.
         var driveByKey: [UInt64: UInt32] = [:]
-        for (rel, node) in driveFolders.merging(driveFiles.mapValues(\.node), uniquingKeysWith: { a, _ in a })
-        where driveByKey[RuleBook.hash(rel)] == nil {
-            driveByKey[RuleBook.hash(rel)] = node
+        guard stop?.value != true else { return nil }
+        driveByKey.reserveCapacity(driveFolders.count + driveFiles.count)
+        func indexDrive(_ path: String, node: UInt32) {
+            let key = RuleBook.hash(path)
+            if driveByKey[key] == nil { driveByKey[key] = node }
         }
+        for (rel, node) in driveFolders { indexDrive(rel, node: node) }
+        for (rel, file) in driveFiles { indexDrive(rel, node: file.node) }
         let picture = PairPicture(
             tree: tree, macSide: mac, driveSide: drive, macPath: macPath, drivePath: drivePath, driveName: driveName,
             places: places, backedUp: backedUp, counts: counts, macBytes: macTotal &- min(ghostBytes, macTotal), driveBytes: tree.totals[Int(drive)],
@@ -565,51 +569,9 @@ struct PairPicture {
     }
 }
 
-/// The thing at each path, by the path's number, once the picture is made and nothing more is added: the numbers in
-/// order with their things beside them, 12 bytes each, found by halving. The dictionary they're gathered in, made with
-/// room to spare for every thing on the map, took twice that for as long as the picture was kept.
-struct KeyTable: Sendable {
-    private let keys: [UInt64]
-    private let nodes: [UInt32]
-
-    init(_ byKey: [UInt64: UInt32]) {
-        let sorted = byKey.keys.sorted()
-        keys = sorted
-        nodes = sorted.map { byKey[$0] ?? 0 }
-    }
-
-    subscript(key: UInt64) -> UInt32? {
-        var low = 0, high = keys.count
-        while low < high {
-            let middle = (low + high) / 2
-            if keys[middle] < key { low = middle + 1 } else { high = middle }
-        }
-        return low < keys.count && keys[low] == key ? nodes[low] : nil
-    }
-}
-
-/// For each thing in one tree, by its number, a thing in another: a flat table, as the numbers run from 0 up with no gaps.
-/// As a dictionary, the one from the Mac's half back to the map took four times the memory.
-struct NodeTable: Sendable {
-    private var table: [UInt32]
-
-    init(count: Int) { table = [UInt32](repeating: .max, count: count) }
-
-    subscript(node: UInt32) -> UInt32? {
-        get { Int(node) < table.count && table[Int(node)] != .max ? table[Int(node)] : nil }
-        set { if Int(node) < table.count { table[Int(node)] = newValue ?? .max } }
-    }
-
-    /// The other way round, for a tree of `count` things: where two things led to the same one, the later of them.
-    func turnedRound(count: Int) -> NodeTable {
-        var back = NodeTable(count: count)
-        for (from, to) in table.enumerated() where to != .max { back[to] = UInt32(from) }
-        return back
-    }
-}
-
 /// Which folder both disks are shown at: the folder in the map, and its path on each side.
 struct PairPlaceOnDisks: Equatable {
+    var driveID: String
     var folder: UInt32
     var macPath: String
     var drivePath: String
@@ -621,11 +583,11 @@ struct ReadyPair {
     let place: PairPlaceOnDisks
     let online: Bool
     let ghosts: Bool
-    /// The moved files' notes it drew, by where each note is.
-    let notes: [String]
+    /// Keep the copy-on-write value. A path alone misses changes in size, drive and location.
+    let notes: [MovedNote]
     let picture: PairPicture
 
     func fits(real other: DiskTree, place: PairPlaceOnDisks, online: Bool, ghosts: Bool, notes: [MovedNote]) -> Bool {
-        real === other && self.place == place && self.online == online && self.ghosts == ghosts && self.notes == notes.map(\.notePath)
+        real === other && self.place == place && self.online == online && self.ghosts == ghosts && self.notes == notes
     }
 }

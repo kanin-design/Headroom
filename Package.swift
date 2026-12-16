@@ -13,10 +13,7 @@ let package = Package(
             name: "Headroom",
             dependencies: [.product(name: "SunburstKit", package: "SunburstKit"), .product(name: "SunburstAgents", package: "SunburstKit")],
             path: "Sources/Headroom",
-            swiftSettings: [
-                .swiftLanguageMode(.v5),
-                .unsafeFlags(["-Ounchecked", "-enforce-exclusivity=unchecked"], .when(configuration: .release)),
-            ]
+            swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
             name: "HeadroomTests",

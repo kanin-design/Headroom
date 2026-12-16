@@ -8,6 +8,13 @@ struct PlanNumbers {
     var after: AfterPlan?
 }
 
+/// The contribution of a single file or folder to a selection, shared by Backup and the agent interface.
+struct StorageGain: Equatable {
+    let frees: UInt64
+    let shared: UInt64
+    let otherPlaces: [UInt32]
+}
+
 /// What the plan does to the numbers: what you'd really get back, in total and per thing.
 struct PlanEffect {
     var total: UInt64 = 0
@@ -24,6 +31,24 @@ extension NodeSet {
 }
 
 extension Accounting {
+    /// Space this selection would lose if this node were taken back. A shared file contributes only once
+    /// all its paths are selected.
+    static func gain(of node: UInt32, with others: [UInt32] = [], except excluded: [UInt32] = [], in tree: DiskTree) -> StorageGain {
+        let rest = others.filter { $0 != node }
+        let frees: UInt64
+        if rest.isEmpty && excluded.isEmpty {
+            frees = reclaimable([node], in: tree)
+        } else {
+            let with = effect(of: [node] + rest, except: excluded, in: tree).total
+            let without = rest.isEmpty ? 0 : effect(of: rest, except: excluded, in: tree).total
+            frees = with - min(with, without)
+        }
+        let size = tree.totals[Int(node)] &+ max(tree.aliasTotals[Int(node)], tree.nodes[Int(node)].aliasBytes)
+        let shared = size - min(size, frees)
+        let places = shared >= 1_000_000 ? otherCopies(of: [node], in: tree).folders : []
+        return StorageGain(frees: frees, shared: shared, otherPlaces: places)
+    }
+
     /// What you'd really get back by removing these, less what was taken back. A file with another path outside them
     /// frees nothing, and a file whose paths are all inside them frees its bytes once.
     static func effect(of ids: [UInt32], except excluded: [UInt32], in tree: DiskTree) -> PlanEffect {
@@ -40,14 +65,10 @@ extension Accounting {
         out.total = out.paper
         let links = tree.links
         guard !links.isEmpty else { return out }
-        var start = 0
-        while start < links.count {
-            var end = start + 1
-            while end < links.count && links[end].key == links[start].key { end += 1 }
-            defer { start = end }
+        set.countedLinks { group in
             var all = true
             var countedIn: LinkRecord?
-            for i in start..<end {
+            for i in group {
                 if set.holds(links[i]), !back.holds(links[i]) {
                     if links[i].counted { countedIn = links[i] }
                 } else {
@@ -55,7 +76,7 @@ extension Accounting {
                 }
             }
             if let countedIn, !all, let top = set.top(containing: countedIn.file != 0 ? countedIn.file : countedIn.dir) {
-                let bytes = links[start].bytes
+                let bytes = links[group.lowerBound].bytes
                 out.total &-= min(out.total, bytes)
                 out.perTop[top] = (out.perTop[top] ?? 0) &- min(out.perTop[top] ?? 0, bytes)
             }
@@ -72,24 +93,14 @@ extension Accounting {
         var inFolder: [UInt32: UInt64] = [:]
         var filesInFolder: [UInt32: [UInt32]] = [:]
         var bytes: UInt64 = 0
-        var start = 0
-        while start < links.count {
-            var end = start + 1
-            while end < links.count && links[end].key == links[start].key { end += 1 }
-            defer { start = end }
-            var inside = false, counted = false
-            for i in start..<end where set.holds(links[i]) {
-                inside = true
-                if links[i].counted { counted = true }
-            }
-            guard inside, counted else { continue }
+        set.countedLinks(given) { group in
             var any = false
-            for i in start..<end where !set.holds(links[i]) {
+            for i in group where !set.holds(links[i]) {
                 inFolder[links[i].dir, default: 0] &+= links[i].bytes
                 if links[i].file != 0 { filesInFolder[links[i].dir, default: []].append(links[i].file) }
                 any = true
             }
-            if any { bytes &+= links[start].bytes }
+            if any { bytes &+= links[group.lowerBound].bytes }
         }
         guard !inFolder.isEmpty else { return ([], 0) }
         func holds(_ folder: UInt32) -> UInt64 { tree.totals[Int(folder)] &+ tree.aliasTotals[Int(folder)] }

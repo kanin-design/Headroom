@@ -25,69 +25,47 @@ extension AppModel {
         let started = Date()
         let scanID = tree.scanID
         Task { [weak self] in
-            let first = await Task.detached(priority: .userInitiated) {
-                () -> (aliases: [Aliases.Found], work: [Duplicates.Work], known: [Duplicates.Found], read: [Int]) in
+            let prepared = await Task.detached(priority: .userInitiated) { () -> (DuplicateSearch, CopiesMap)? in
                 let aliases = Aliases.find(in: tree, rules: rules, stop: stop)
-                let work = Duplicates.work(in: tree, rules: rules)
-                var known: [Duplicates.Found] = []
-                var read: [Int] = []
-                for (at, w) in work.enumerated() {
-                    if let sets = memory.recall(w) { known += sets } else { read.append(at) }
-                }
-                return (aliases, work, known, read)
-            }.value
-            let firstMap = await Task.detached(priority: .userInitiated) {
-                CopiesMap.build(
-                    tree: tree, duplicates: first.known, aliases: first.aliases, duplicatesDone: first.read.isEmpty, kept: kept, colours: colours)
+                guard !stop.value, let search = DuplicateSearch(tree: tree, rules: rules, memory: memory, aliases: aliases, stop: stop)
+                else { return nil }
+                let map = CopiesMap.build(
+                    tree: tree, duplicates: search.known, aliases: aliases, duplicatesDone: search.unread.isEmpty, kept: kept, colours: colours)
+                return (search, map)
             }.value
             guard let self else { return }
-            guard !stop.value, self.tree?.scanID == scanID else { self.copiesEnded(stop); return }
-            self.copiesFound = first.known
-            self.copiesAliasesFound = first.aliases
-            self.copiesRemembered = first.work.count - first.read.count
-            self.copiesGroupsTotal = first.read.count
+            guard let (search, firstMap) = prepared, !stop.value, self.tree?.scanID == scanID else { self.copiesEnded(stop); return }
+            self.copiesFound = search.known
+            self.copiesAliasesFound = search.aliases
+            self.copiesRemembered = search.remembered
+            self.copiesGroupsTotal = search.unread.count
             self.showCopies(firstMap)
+            if kept != self.keptCopies { self.rebuildCopies() }
 
-            let toRead = first.read.map { first.work[$0] }
-            let progress = Duplicates.Progress(groupsTotal: toRead.count)
-            let found = FoundSets()
-            let finished = LockedFlag()
-            Task.detached(priority: .userInitiated) {
-                Duplicates.find(toRead, threads: Self.copyThreadCount, stop: stop, progress: progress) { at, sets in
-                    memory.note(toRead[at], found: sets)
-                    found.add(sets)
-                }
-                finished.value = true
-            }
-            // The panel and the ring follow along, a few times a second.
-            var shown = 0
-            var looks = 0
-            while true {
-                let done = finished.value
-                // Quickly at first, so the first sets are there at once, then once a second: each look makes the whole
-                // map of copies again.
-                if !done { try? await Task.sleep(for: .milliseconds(looks < 3 ? 300 : 1000)) }
-                looks += 1
-                guard !stop.value, self.tree?.scanID == scanID else { self.copiesEnded(stop); return }
-                self.copiesBytesRead = progress.bytesRead.load(ordering: .relaxed)
-                self.copiesGroupsDone = progress.groupsDone.load(ordering: .relaxed)
-                let sets = found.all
-                if done || sets.count != shown {
-                    shown = sets.count
-                    // Worked out off the main thread, so the window never waits for it.
+            // A fully remembered search is complete. No timer, reader or second copy of the same map.
+            if !search.unread.isEmpty {
+                var shown = 0
+                for await update in search.read(threads: Self.copyThreadCount, memory: memory, stop: stop) {
+                    guard !stop.value, self.tree?.scanID == scanID else { self.copiesEnded(stop); return }
+                    self.copiesBytesRead = update.bytes
+                    self.copiesGroupsDone = update.groups
+                    guard update.done || update.sets.count != shown else { continue }
+                    shown = update.sets.count
                     let kept = self.keptCopies, colours = self.copyColours
+                    let found = search.known + update.sets
                     let map = await Task.detached(priority: .userInitiated) {
                         CopiesMap.build(
-                            tree: tree, duplicates: first.known + sets, aliases: first.aliases, duplicatesDone: done, kept: kept, colours: colours)
+                            tree: tree, duplicates: found, aliases: search.aliases, duplicatesDone: update.done, kept: kept, colours: colours)
                     }.value
                     guard !stop.value, self.tree?.scanID == scanID else { self.copiesEnded(stop); return }
-                    self.copiesFound = first.known + sets
+                    self.copiesFound = found
                     self.showCopies(map)
+                    if kept != self.keptCopies { self.rebuildCopies() }
                 }
-                if done { break }
             }
+            guard !stop.value, self.tree?.scanID == scanID else { self.copiesEnded(stop); return }
             self.copiesSeconds = Date().timeIntervalSince(started)
-            memory.save(keeping: Set(first.work.flatMap { $0.files.map(\.path) }))
+            memory.save(keeping: search.paths)
             self.copiesEnded(stop)
         }
     }
@@ -105,12 +83,28 @@ extension AppModel {
     nonisolated static var copyThreadCount: Int { min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2)) }
 
     func stopCopies() {
+        copiesRevision &+= 1
         copiesStop?.value = true
         copiesStop = nil
         copiesReading = false
     }
 
+    /// The groups, open rows and in-flight work all refer to node numbers from the previous map.
+    func clearCopies() {
+        stopCopies()
+        copies = nil
+        copiesScanID = nil
+        copiesFound = []
+        copiesAliasesFound = []
+        copyGroupsHere = []
+        copiesOpen = []
+        pointedCopyGroup = nil
+        hotCopyGroup = nil
+        pointedCopy = 0
+    }
+
     private func showCopies(_ map: CopiesMap) {
+        copiesRevision &+= 1
         copies = map
         copyColours.merge(map.colourOf) { _, new in new }
         refreshCopyGroups()
@@ -130,12 +124,14 @@ extension AppModel {
     /// back, or you picked a different copy to stay.
     func rebuildCopies() {
         guard let tree, let copies, copies.scanID == tree.scanID else { return }
+        copiesRevision &+= 1
+        let revision = copiesRevision
         let found = copiesFound, aliases = copiesAliasesFound, kept = keptCopies, done = copies.duplicatesDone, colours = copyColours
         Task { [weak self] in
             let map = await Task.detached(priority: .userInitiated) {
                 CopiesMap.build(tree: tree, duplicates: found, aliases: aliases, duplicatesDone: done, kept: kept, colours: colours)
             }.value
-            guard let self, self.tree === tree else { return }
+            guard let self, self.tree === tree, self.copiesRevision == revision else { return }
             self.showCopies(map)
         }
     }
@@ -220,18 +216,19 @@ extension AppModel {
             if let p = tree.path(other) { keptCopies.remove(p) }
         }
         keptCopies.insert(path)
-        Self.saveKeptCopies(keptCopies)
+        if !HiddenNames.isOn {
+            Self.keptStore.save(keptCopies.sorted()) { [weak self] name in
+                self?.showTip(UIText.Inspector.Backup.couldntWrite(name), for: 8)
+            }
+        }
         rebuildCopies()
     }
 
-    private static var keptCopiesFile: URL { AppData.folder.appendingPathComponent("copies-kept.json") }
+    /// Explicit keeper choices survive a lost duplicate cache. Keep the original array on disk.
+    private static let keptStore = SavedJSON<[String]>(AppData.folder.appendingPathComponent("copies-kept.json"))
 
     static func loadKeptCopies() -> Set<String> {
-        Set((try? JSONDecoder().decode([String].self, from: Data(contentsOf: keptCopiesFile))) ?? [])
-    }
-
-    private static func saveKeptCopies(_ paths: Set<String>) {
-        Saves.write(paths.sorted(), to: keptCopiesFile)
+        HiddenNames.isOn ? [] : Set(keptStore.load() ?? [])
     }
 
     // MARK: Taking the extra copies
@@ -274,22 +271,5 @@ extension AppModel {
                     keptCopy: kept))
         }
         planChanged()
-    }
-}
-
-/// Sets found by the reading threads, collected for the main thread.
-private final class FoundSets: @unchecked Sendable {
-    private let lock = NSLock()
-    private var sets: [Duplicates.Found] = []
-    func add(_ more: [Duplicates.Found]) {
-        guard !more.isEmpty else { return }
-        lock.lock()
-        sets += more
-        lock.unlock()
-    }
-    var all: [Duplicates.Found] {
-        lock.lock()
-        defer { lock.unlock() }
-        return sets
     }
 }

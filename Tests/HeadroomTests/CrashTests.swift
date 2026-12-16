@@ -68,6 +68,21 @@ final class CrashTests: XCTestCase {
         XCTAssertNil(TreeCache.load(for: facts, rules: rules))
     }
 
+    func testDamagedLinkMetadataIsRejectedOnBothCacheFormats() {
+        let disk = sampleDisk()
+        let file = disk.node("/Volumes/Fake/Two/small")
+        let parent = disk.node("/Volumes/Fake/Two")
+        let link = LinkRecord(key: 1, bytes: 5_000_000, dir: parent, file: file, when: 1, kind: 0, counted: true)
+        for format in [TreeCache.Format.v3, .v4] {
+            disk.tree.singleLinks = [link]
+            TreeCache.save(disk.tree, for: facts, rules: rules, format: format)
+            XCTAssertEqual(TreeCache.load(for: facts, rules: rules)?.singleLinks.first?.file, file)
+            disk.tree.singleLinks[0].kind = .max
+            TreeCache.save(disk.tree, for: facts, rules: rules, format: format)
+            XCTAssertNil(TreeCache.load(for: facts, rules: rules))
+        }
+    }
+
     func testASavedMapWhoseListGoesRoundIsIgnored() {
         let disk = sampleDisk()
         let two = disk.node("/Volumes/Fake/Two")

@@ -267,21 +267,15 @@ enum AgentLook {
     /// `others` is everything else that's going: a file frees its bytes once all its paths go, so what this one adds is
     /// what goes with it less what goes without it. The last copy to be selected is the one that frees the file.
     static func gain(of node: UInt32, with others: [UInt32] = [], except excluded: [UInt32] = [], in tree: DiskTree) -> [String: Any] {
-        let rest = others.filter { $0 != node }
-        let with = Accounting.effect(of: [node] + rest, except: excluded, in: tree).total
-        let without = rest.isEmpty ? 0 : Accounting.effect(of: rest, except: excluded, in: tree).total
-        let frees = with &- min(with, without)
-        // What it adds up to, with the links and clones in it that are counted somewhere else.
-        let onPaper = tree.totals[Int(node)] &+ max(tree.aliasTotals[Int(node)], tree.nodes[Int(node)].aliasBytes)
-        var out: [String: Any] = ["frees": frees, "frees_text": formatBytes(frees)]
-        guard onPaper > frees, onPaper - frees >= 1_000_000 else { return out }
-        let shared = onPaper - frees
-        let copies = Accounting.otherCopies(of: [node], in: tree)
+        let gain = Accounting.gain(of: node, with: others, except: excluded, in: tree)
+        var out: [String: Any] = ["frees": gain.frees, "frees_text": formatBytes(gain.frees)]
+        let shared = gain.shared
+        guard shared >= 1_000_000 else { return out }
         var sharing: [String: Any] = [
             "size": shared, "size_text": formatBytes(shared),
             "note": "Hardlinked or cloned: this much is only freed when the other copies go too.",
         ]
-        if !copies.folders.isEmpty { sharing.merge(places(copies.folders, in: tree)) { a, _ in a } }
+        if !gain.otherPlaces.isEmpty { sharing.merge(places(gain.otherPlaces, in: tree)) { a, _ in a } }
         out["shared_with_other_copies"] = sharing
         return out
     }

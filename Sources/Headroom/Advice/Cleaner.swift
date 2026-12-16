@@ -311,6 +311,8 @@ enum Cleaner {
         if replacement == .hardlink, a.st_dev != b.st_dev { throw Failure.notAllowed }
         guard a.st_dev != b.st_dev || a.st_ino != b.st_ino else { throw Failure.sameFile }
         guard a.st_size == b.st_size, try sameBytes(copy, kept, stop: stop) else { throw Failure.notSameAsKept }
+        // Comparing a large pair can take minutes. Both paths must still name the files we compared.
+        guard a.stillMatches(copy), b.stillMatches(kept) else { throw Failure.notSameAsKept }
         let moved = try trashing(copy)
         let made: Int32
         switch replacement {
@@ -538,6 +540,8 @@ enum Cleaner {
                     if stop.value { throw Failure.stopped }
                     try copyOne(from + "/" + child, to + "/" + child)
                 }
+                // A file created or removed after enumeration makes the copy incomplete.
+                guard info.stillMatches(from) else { throw Failure.copyDidNotMatch(from) }
                 // Its dates and permissions, now that nothing more will change it, and where the disk can hold them its
                 // tags, its icon and its access rules. A lock on it comes with them, last of all. One already there and
                 // locked keeps what it has: it's the copy an earlier try finished, or a folder that isn't to be changed.
@@ -556,17 +560,19 @@ enum Cleaner {
                 if try hash(to) == hash(from) {
                     done &+= UInt64(info.st_size)
                     progress(MoveProgress(bytesDone: done, bytesTotal: total, file: (from as NSString).lastPathComponent))
+                    guard info.stillMatches(from), there.stillMatches(to) else { throw Failure.copyDidNotMatch(from) }
                     // A copy that stopped halfway may have left this without making sure of it.
                     lastFile = to
                     return
                 }
                 throw Failure.wouldOverwrite(to)
             }
-            let temporary = to + ".headroom-partial"
-            removeOwnCopy(temporary)
+            // A sibling with the old predictable suffix could itself be a user file or even a folder.
+            let temporary = (to as NSString).deletingLastPathComponent + "/." + UUID().uuidString + ".hrpart"
+            var owned: FileVersion?
             var named = false
             do {
-                let sourceHash = try copyHashing(from, temporary) { count in
+                let sourceHash = try copyHashing(from, temporary, owned: &owned) { count in
                     done &+= UInt64(count)
                     progress(MoveProgress(bytesDone: done, bytesTotal: total, file: (from as NSString).lastPathComponent))
                     return !stop.value
@@ -574,6 +580,7 @@ enum Cleaner {
                 // Read back what actually reached the disk, not what's in memory.
                 forgetCachedCopy(temporary)
                 guard try hash(temporary, uncached: true) == sourceHash else { throw Failure.copyDidNotMatch(from) }
+                guard info.stillMatches(from) else { throw Failure.copyDidNotMatch(from) }
                 // Dates and permissions always. Extended attributes only where the disk can hold them, or they
                 // become a litter of ._ files.
                 try copyAttributes(from, temporary, keepsAttributes ? COPYFILE_STAT | COPYFILE_XATTR : COPYFILE_STAT, mustWork: keepsAttributes)
@@ -581,6 +588,9 @@ enum Cleaner {
                 // rule against deleting it. So the lock comes off for the rename, and both go on once it has its name.
                 let locked = lockedBits(of: temporary)
                 if locked != 0, lchflags(temporary, flags(of: temporary) & ~locked) != 0 { throw lastError() }
+                guard let owned, let current = FileVersion(regularFile: temporary), owned.isSameFile(as: current),
+                    info.stillMatches(from)
+                else { throw Failure.copyDidNotMatch(from) }
                 try fm.moveItem(atPath: temporary, toPath: to)
                 named = true
                 if keepsAttributes { try copyAttributes(from, to, COPYFILE_ACL, mustWork: true) }
@@ -588,12 +598,13 @@ enum Cleaner {
                 lastFile = to
             } catch {
                 // A copy that isn't all the original was doesn't keep the name: the next try would take it for finished.
-                removeOwnCopy(named ? to : temporary)
+                if let owned { removeOwnCopy(named ? to : temporary, matching: owned) }
                 throw error
             }
         }
         try copyOne(path, target)
         if let lastFile { try flushToDisk(lastFile) }
+        if stop.value { throw Failure.stopped }
     }
 
     /// What keeps a file or folder from being renamed, removed or changed: locked in the Finder, or only to be added to.
@@ -612,11 +623,10 @@ enum Cleaner {
         if copyfile(from, to, nil, copyfile_flags_t(what)) != 0, mustWork { throw lastError() }
     }
 
-    /// Removes a copy this made and isn't keeping: a partial one, also one left by an earlier try, or one that couldn't be
-    /// finished. A lock or a rule against deleting that it got from its original comes off first, or it would stay for good.
-    private static func removeOwnCopy(_ path: String) {
+    /// Undo only this attempt's own regular file, including a lock or rule copied onto it.
+    private static func removeOwnCopy(_ path: String, matching owned: FileVersion) {
         var info = stat()
-        guard lstat(path, &info) == 0 else { return }
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, owned.isSameFile(as: FileVersion(info)) else { return }
         if info.st_flags & locks != 0 { lchflags(path, info.st_flags & ~locks) }
         if let rules = acl_get_link_np(path, ACL_TYPE_EXTENDED) {
             acl_free(UnsafeMutableRawPointer(rules))
@@ -625,19 +635,25 @@ enum Cleaner {
                 acl_free(UnsafeMutableRawPointer(none))
             }
         }
-        try? FileManager.default.removeItem(atPath: path)
+        unlink(path)
     }
 
     /// Why the call just before this failed, as the system gave it.
     private static func lastError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
 
-    private static func copyHashing(_ from: String, _ to: String, onChunk: (Int) -> Bool) throws -> SHA256Digest {
+    private static func copyHashing(_ from: String, _ to: String, owned: inout FileVersion?, onChunk: (Int) -> Bool) throws -> SHA256Digest {
         let source = open(from, O_RDONLY | O_NOFOLLOW)
         guard source >= 0 else { throw lastError() }
         defer { close(source) }
         let target = open(to, O_WRONLY | O_CREAT | O_EXCL, 0o644)
         guard target >= 0 else { throw lastError() }
-        defer { close(target) }
+        // On exFAT an empty file has a temporary inode. Its stable identity arrives with its first allocated
+        // cluster. Read it from our open descriptor on the way out, including on a stopped or failed copy.
+        defer {
+            var created = stat()
+            if fstat(target, &created) == 0 { owned = FileVersion(created) }
+            close(target)
+        }
         var hasher = SHA256()
         let size = 8 << 20
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 4096)

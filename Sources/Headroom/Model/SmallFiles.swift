@@ -30,26 +30,46 @@ enum SmallFiles {
         return url
     }()
 
-    static func namesURL(_ volume: String, in folder: URL = folder) -> URL {
-        folder.appendingPathComponent("small-" + History.safe(volume) + ".names")
+    static func namesURL(_ volume: String, id: String? = nil, in folder: URL = folder) -> URL {
+        folder.appendingPathComponent("small-" + (id.map(StorageKey.forDrive) ?? History.safe(volume)) + ".names")
     }
-    static func indexURL(_ volume: String, in folder: URL = folder) -> URL {
-        folder.appendingPathComponent("small-" + History.safe(volume) + ".index")
+    static func indexURL(_ volume: String, id: String? = nil, in folder: URL = folder) -> URL {
+        folder.appendingPathComponent("small-" + (id.map(StorageKey.forDrive) ?? History.safe(volume)) + ".index")
     }
 
-    /// Every disk's catalogue, when it's turned off.
+    /// A scan can still be finishing on another thread when search is turned off. Don't let an old scan publish
+    /// names again after the user asked to erase them. Only the two final renames need this lock.
+    private static let revision = Mutex<UInt64>(0)
+    static var generation: UInt64 { revision.withLock { $0 } }
+
+    static func publish(_ generation: UInt64, _ install: () -> Bool) -> Bool {
+        revision.withLock { $0 == generation && install() }
+    }
+
     static func removeAll(in folder: URL = folder) {
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.lastPathComponent.hasPrefix("small-") { try? FileManager.default.removeItem(at: file) }
+        revision.withLock { current in
+            current &+= 1
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            for file in files where file.lastPathComponent.hasPrefix("small-") {
+                var catalogue = file
+                if file.pathExtension == "new" {
+                    catalogue.deletePathExtension()
+                    if UUID(uuidString: catalogue.pathExtension) != nil { catalogue.deletePathExtension() }
+                }
+                guard catalogue.pathExtension == "names" || catalogue.pathExtension == "index" else { continue }
+                // A folder sharing the prefix can never be a catalogue. unlink cannot descend into one.
+                unlink(file.path)
+            }
+        }
     }
 
-    fileprivate static let namesMagic: UInt64 = 0x4852_534D_4C4E_3031
-    fileprivate static let indexMagic: UInt64 = 0x4852_534D_4C49_3031
+    static let namesMagic: UInt64 = 0x4852_534D_4C4E_3031
+    static let indexMagic: UInt64 = 0x4852_534D_4C49_3031
     /// The names file starts with its magic and its own random number, which the index names.
-    fileprivate static let namesHeader = 16
-    fileprivate static let indexHeader = 64
+    static let namesHeader = 16
+    static let indexHeader = 64
     /// What a map is known by: when it was finished, and how many nodes it has.
-    fileprivate static func stamp(_ tree: DiskTree) -> UInt64 { tree.finishedAt.timeIntervalSince1970.bitPattern }
+    static func stamp(_ tree: DiskTree) -> UInt64 { tree.finishedAt.timeIntervalSince1970.bitPattern }
 
     /// The top bit of each byte in a word.
     static let tops: UInt64 = 0x8080_8080_8080_8080
@@ -63,7 +83,7 @@ enum SmallFiles {
     }
 
     /// How many bytes a folder's block takes, from its first eight.
-    @inline(__always) fileprivate static func blockSize(_ p: UnsafeRawPointer) -> Int {
+    @inline(__always) static func blockSize(_ p: UnsafeRawPointer) -> Int {
         let count = Int(p.load(as: UInt32.self)), nameBytes = Int(p.load(fromByteOffset: 4, as: UInt32.self))
         return (8 + 2 * count + nameBytes + 7) & ~7
     }
@@ -211,11 +231,11 @@ private final class MappedFile: @unchecked Sendable {
     let length: Int
 
     init?(_ url: URL, minimum: Int) {
-        let fd = open(url.path, O_RDONLY | O_CLOEXEC)
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0, Int(info.st_size) >= minimum, info.st_size > 0,
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, Int(info.st_size) >= minimum, info.st_size > 0,
             let p = mmap(nil, Int(info.st_size), PROT_READ, MAP_SHARED, fd, 0), p != UnsafeMutableRawPointer(bitPattern: -1)
         else { return nil }
         base = UnsafeRawPointer(p)
@@ -228,12 +248,13 @@ private final class MappedFile: @unchecked Sendable {
 /// One map's catalogue of its small files, mapped from its two files.
 final class SmallFileCatalogue: @unchecked Sendable {
     let volume: String
-    fileprivate let names: MappedFile
-    fileprivate let index: MappedFile
-    fileprivate let storeID: UInt64
+    let volumeID: String?
+    private let names: MappedFile
+    private let index: MappedFile
+    let storeID: UInt64
     /// How far the names went when this was written, and how far they went at the last full read.
-    fileprivate let namesLength: UInt64
-    fileprivate let baseline: UInt64
+    let namesLength: UInt64
+    let baseline: UInt64
     private let stamp: UInt64
     /// Nodes in the map it was written for.
     let count: Int
@@ -242,32 +263,36 @@ final class SmallFileCatalogue: @unchecked Sendable {
     /// What it's known by: its names and its map.
     private var identity: UInt64 { storeID ^ stamp }
 
-    private init?(volume: String, names: MappedFile, index: MappedFile) {
+    private init?(volume: String, volumeID: String?, names: MappedFile, index: MappedFile) {
         let h = index.base
         guard index.length >= SmallFiles.indexHeader, h.load(as: UInt64.self) == SmallFiles.indexMagic else { return nil }
-        let count = Int(h.load(fromByteOffset: 16, as: UInt64.self))
+        guard let count = Int(exactly: h.load(fromByteOffset: 16, as: UInt64.self)) else { return nil }
+        let baseline = h.load(fromByteOffset: 40, as: UInt64.self)
         let namesLength = h.load(fromByteOffset: 32, as: UInt64.self)
         let storeID = h.load(fromByteOffset: 8, as: UInt64.self)
-        guard count > 0, count < DiskTree.capacity, index.length >= SmallFiles.indexHeader + count * 4, namesLength <= UInt64(names.length),
+        guard count > 0, count < DiskTree.capacity, index.length == SmallFiles.indexHeader + count * 4,
+            baseline >= SmallFiles.namesHeader, baseline <= namesLength, namesLength <= UInt64(names.length),
+            namesLength <= (UInt64(UInt32.max) + 1) * 8,
             names.length >= SmallFiles.namesHeader, names.base.load(as: UInt64.self) == SmallFiles.namesMagic,
             names.base.load(fromByteOffset: 8, as: UInt64.self) == storeID
         else { return nil }
         self.volume = volume
+        self.volumeID = volumeID
         self.names = names
         self.index = index
         self.storeID = storeID
         self.count = count
         self.namesLength = namesLength
         stamp = h.load(fromByteOffset: 24, as: UInt64.self)
-        baseline = h.load(fromByteOffset: 40, as: UInt64.self)
+        self.baseline = baseline
         files = h.load(fromByteOffset: 48, as: UInt64.self)
     }
 
     /// The catalogue written for this map, if there is one.
     static func load(volume: String, for tree: DiskTree, in folder: URL = SmallFiles.folder) -> SmallFileCatalogue? {
-        guard let index = MappedFile(SmallFiles.indexURL(volume, in: folder), minimum: SmallFiles.indexHeader),
-            let names = MappedFile(SmallFiles.namesURL(volume, in: folder), minimum: SmallFiles.namesHeader),
-            let catalogue = SmallFileCatalogue(volume: volume, names: names, index: index), catalogue.matches(tree)
+        guard let index = MappedFile(SmallFiles.indexURL(volume, id: tree.volumeID, in: folder), minimum: SmallFiles.indexHeader),
+            let names = MappedFile(SmallFiles.namesURL(volume, id: tree.volumeID, in: folder), minimum: SmallFiles.namesHeader),
+            let catalogue = SmallFileCatalogue(volume: volume, volumeID: tree.volumeID, names: names, index: index), catalogue.matches(tree)
         else { return nil }
         return catalogue
     }
@@ -275,7 +300,8 @@ final class SmallFileCatalogue: @unchecked Sendable {
     /// Whether it was written for this map: its node numbers are the map's.
     func matches(_ tree: DiskTree) -> Bool {
         // The saved map's time comes back from text, so to the millisecond.
-        tree.count == count && abs(Double(bitPattern: stamp) - tree.finishedAt.timeIntervalSince1970) < 0.001 && tree.volumeName == volume
+        tree.volumeID == volumeID && tree.count == count && abs(Double(bitPattern: stamp) - tree.finishedAt.timeIntervalSince1970) < 0.001
+            && tree.volumeName == volume
     }
 
     /// Has both files read into memory, so that a search about to start doesn't wait on the disk. It takes some
@@ -286,8 +312,19 @@ final class SmallFileCatalogue: @unchecked Sendable {
     }
 
     /// Where a folder's block starts in the names, in eighths, or 0.
-    @inline(__always) fileprivate func entry(_ id: Int) -> UInt32 {
+    @inline(__always) private func entry(_ id: Int) -> UInt32 {
         index.base.load(fromByteOffset: SmallFiles.indexHeader + id * 4, as: UInt32.self)
+    }
+
+    /// A refresh can adopt an old block only if its entire header, sizes and names fit the mapping.
+    func block(for id: UInt32) -> (at: UInt32, block: UnsafeRawPointer)? {
+        guard Int(id) < count else { return nil }
+        let at = entry(Int(id))
+        let offset = UInt64(at) * 8
+        guard offset >= SmallFiles.namesHeader, offset + 8 <= namesLength else { return nil }
+        let block = names.base + Int(offset)
+        guard offset + UInt64(SmallFiles.blockSize(block)) <= namesLength else { return nil }
+        return (at, block)
     }
 
     /// Names the text finds, biggest first: as on the map (`SearchQuery`), with the folder a file is in and those above it
@@ -341,7 +378,7 @@ final class SmallFileCatalogue: @unchecked Sendable {
             // for the rest. With an ending, that's the ending. Otherwise it's the longest word the folders don't have, or,
             // when they have every word, each word in turn, as the name has to hold one of them itself.
             let table = QueryPasses(query)
-            let held = Search.folderWords(table.bytes, in: tree, count: n)
+            let held = table.bytes.words == 0 ? [] : Search.folderWords(table.bytes, in: tree, count: n)
             let all = query.allWords, endings = query.endings.count, count = table.count
             // A word of a letter or two is in nearly every name, so reading a block for it finds them all and checks each
             // one: with one, the folders holding every word are read a name at a time instead (`searchEach`). Longer
@@ -355,7 +392,7 @@ final class SmallFileCatalogue: @unchecked Sendable {
                         let at = Int(entry(id)) * 8
                         if at == 0 || at + 8 > Int(namesLength) { continue }
                         if scope != 0, !tree.isInside(UInt32(id), scope) { continue }
-                        let above = held[id]
+                        let above = held.isEmpty ? 0 : held[id]
                         let need = all & ~above
                         // Words are longest first, so the lowest bit not held is the longest word the folders don't have.
                         if endings == 0, need == 0, count > 1, eachName {
@@ -385,7 +422,12 @@ final class SmallFileCatalogue: @unchecked Sendable {
         }
         results.top = listed(best, in: tree, dates: dates)
         if results.count <= SmallFiles.kept {
-            let hits = found.flatMap(\.kept)
+            var hits: [Hit] = []
+            hits.reserveCapacity(results.count)
+            for i in found.indices {
+                hits += found[i].kept
+                found[i].kept = []
+            }
             results.kept = KeptMatches(query: query, scope: scope, catalogue: identity, hits: hits)
         }
         return results
@@ -681,333 +723,4 @@ final class SmallFileCatalogue: @unchecked Sendable {
             at = max(at &+ 16, skip)
         }
     }
-}
-
-/// Writes one scan's catalogue. Each scan worker has a lane of its own, which gathers a folder's names as they're read and
-/// sends blocks to the file a megabyte at a time, so workers never wait on each other and the file is written in a few
-/// hundred calls. A refresh adds to the names its map's catalogue has, unless they've grown to twice what a full read left:
-/// then it starts new ones, copying the blocks of the folders it doesn't read.
-final class SmallFileWriter: @unchecked Sendable {
-    private let volume: String
-    private let folder: URL
-    private let base: SmallFileCatalogue?
-    private let appending: Bool
-    private let storeID: UInt64
-    private let fd: Int32
-    private let target: URL
-    private let end: Atomic<UInt64>
-    private let failed = Atomic<Bool>(false)
-    private let files = Atomic<UInt64>(0)
-    /// For each node, where its folder's block starts, in eighths. Mapped, as the tree's own tables are: only what's used
-    /// takes memory, and all of it goes when the scan does.
-    private var index: UnsafeMutablePointer<UInt32>?
-    private var closed = false
-
-    /// A new catalogue, or, with the one written for the map a refresh starts from, the next one after it.
-    init?(volume: String, refreshing base: SmallFileCatalogue?, in folder: URL = SmallFiles.folder) {
-        self.volume = volume
-        self.folder = folder
-        let names = SmallFiles.namesURL(volume, in: folder)
-        // Added to since the last full read by as much as that read wrote: start again, keeping only what's still used.
-        if let base, base.namesLength <= 2 * base.baseline + (16 << 20), let (fd, length) = Self.openToAdd(names, id: base.storeID) {
-            self.fd = fd
-            self.base = base
-            appending = true
-            storeID = base.storeID
-            target = names
-            end = Atomic((length + 7) & ~7)
-        } else {
-            target = names.appendingPathExtension("new")
-            let fd = open(target.path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o644)
-            guard fd >= 0 else { return nil }
-            var header: [UInt64] = [SmallFiles.namesMagic, UInt64.random(in: 1...UInt64.max)]
-            guard header.withUnsafeMutableBytes({ pwrite(fd, $0.baseAddress, 16, 0) }) == 16 else {
-                close(fd)
-                unlink(target.path)
-                return nil
-            }
-            self.fd = fd
-            self.base = base
-            appending = false
-            storeID = header[1]
-            end = Atomic(UInt64(SmallFiles.namesHeader))
-        }
-        index = vmAlloc(UInt32.self, DiskTree.capacity)
-    }
-
-    deinit { abandon() }
-
-    /// The names the map's catalogue was mapped from, to add to, and how long they are. Nil if the file there isn't that one.
-    private static func openToAdd(_ url: URL, id: UInt64) -> (Int32, UInt64)? {
-        let fd = open(url.path, O_RDWR | O_CLOEXEC)
-        guard fd >= 0 else { return nil }
-        var header = [UInt64](repeating: 0, count: 2)
-        var info = stat()
-        guard header.withUnsafeMutableBytes({ pread(fd, $0.baseAddress, 16, 0) }) == 16, header[0] == SmallFiles.namesMagic, header[1] == id,
-            fstat(fd, &info) == 0
-        else {
-            close(fd)
-            return nil
-        }
-        return (fd, UInt64(info.st_size))
-    }
-
-    /// A lane for one worker. Everything it gathered is written when it's let go of.
-    func lane() -> Lane { Lane(self) }
-
-    /// Where the folder a refresh started from had its block, if it had one and these names are added to.
-    fileprivate func earlierBlock(_ old: UInt32) -> (at: UInt32, block: UnsafeRawPointer)? {
-        guard appending, let base, Int(old) < base.count else { return nil }
-        let at = base.entry(Int(old))
-        guard at != 0, UInt64(at) * 8 + 8 <= base.namesLength else { return nil }
-        let block = base.names.base + Int(at) * 8
-        guard UInt64(at) * 8 + UInt64(SmallFiles.blockSize(block)) <= base.namesLength else { return nil }
-        return (at, block)
-    }
-
-    /// A folder a refresh read again with the same files in it keeps the block it had.
-    fileprivate func reuse(_ id: UInt32, at: UInt32, files: Int) {
-        index?[Int(id)] = at
-        counted(files)
-    }
-
-    /// A folder a refresh copies from the map it started from keeps its block.
-    func keep(_ id: UInt32, was old: UInt32, lane: Lane?) {
-        guard let base, Int(old) < base.count, Int(id) < DiskTree.capacity else { return }
-        let at = base.entry(Int(old))
-        guard at != 0, UInt64(at) * 8 + 8 <= base.namesLength else { return }
-        if appending {
-            index?[Int(id)] = at
-            counted(Int(base.names.base.load(fromByteOffset: Int(at) * 8, as: UInt32.self)))
-        } else {
-            let block = base.names.base + Int(at) * 8
-            let size = SmallFiles.blockSize(block)
-            guard UInt64(at) * 8 + UInt64(size) <= base.namesLength else { return }
-            lane?.copy(block, size: size, folder: id)
-        }
-    }
-
-    /// Writes the index for the map the scan made, and maps both files. Nil when anything couldn't be written.
-    func finish(_ tree: DiskTree) -> SmallFileCatalogue? {
-        guard !closed, let index, !failed.load(ordering: .relaxed), tree.count > 0, tree.count < DiskTree.capacity else {
-            abandon()
-            return nil
-        }
-        let length = end.load(ordering: .relaxed)
-        let header: [UInt64] = [
-            SmallFiles.indexMagic, storeID, UInt64(tree.count), SmallFiles.stamp(tree), length, appending ? base?.baseline ?? length : length,
-            files.load(ordering: .relaxed), 0,
-        ]
-        let indexURL = SmallFiles.indexURL(volume, in: folder)
-        let temporary = indexURL.appendingPathExtension("new")
-        let out = open(temporary.path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o644)
-        var wrote = out >= 0
-        if wrote {
-            wrote = header.withUnsafeBytes { Self.write(out, $0.baseAddress, $0.count, at: 0) }
-            wrote = wrote && Self.write(out, index, tree.count * 4, at: UInt64(SmallFiles.indexHeader))
-            close(out)
-        }
-        // A block written straight from where it was gathered leaves its last few bytes to the file's end.
-        var info = stat()
-        if fstat(fd, &info) == 0, UInt64(info.st_size) < length, ftruncate(fd, off_t(length)) != 0 { wrote = false }
-        close(fd)
-        closed = true
-        vmFree(index, DiskTree.capacity)
-        self.index = nil
-        // The names go in place first: an index naming names that aren't there yet is simply not used.
-        guard wrote, appending || rename(target.path, SmallFiles.namesURL(volume, in: folder).path) == 0, rename(temporary.path, indexURL.path) == 0
-        else {
-            unlink(temporary.path)
-            if !appending { unlink(target.path) }
-            return nil
-        }
-        return SmallFileCatalogue.load(volume: volume, for: tree, in: folder)
-    }
-
-    /// The scan stopped, or the catalogue was turned off: what was being written goes.
-    func abandon() {
-        guard !closed else { return }
-        closed = true
-        close(fd)
-        if !appending { unlink(target.path) }
-        if let index { vmFree(index, DiskTree.capacity) }
-        index = nil
-    }
-
-    // MARK: Writing
-
-    /// Room in the names for this many bytes, which a lane fills.
-    fileprivate func reserve(_ bytes: Int) -> UInt64 { end.add(UInt64(bytes), ordering: .relaxed).oldValue }
-
-    fileprivate func put(_ p: UnsafeRawPointer, _ count: Int, at: UInt64) {
-        if !Self.write(fd, p, count, at: at) { failed.store(true, ordering: .relaxed) }
-    }
-
-    fileprivate func point(_ id: UInt32, at: UInt64) {
-        // Past what four bytes can number in eighths, 32 GB of names: not a real disk's.
-        guard at >> 3 <= UInt64(UInt32.max) else {
-            failed.store(true, ordering: .relaxed)
-            return
-        }
-        index?[Int(id)] = UInt32(at >> 3)
-    }
-
-    fileprivate func counted(_ n: Int) { files.add(UInt64(n), ordering: .relaxed) }
-
-    private static func write(_ fd: Int32, _ p: UnsafeRawPointer?, _ count: Int, at: UInt64) -> Bool {
-        guard let p else { return count == 0 }
-        var done = 0
-        while done < count {
-            let n = pwrite(fd, p + done, count - done, off_t(at) + off_t(done))
-            if n <= 0 { return false }
-            done += n
-        }
-        return true
-    }
-
-    /// One worker's share of the writing. Only that worker uses it.
-    final class Lane {
-        private let writer: SmallFileWriter
-        // The folder being read: its names, each ended by a zero, and their sizes. Room for a folder of millions of files.
-        private var names = Buffer<UInt8>(1 << 28)
-        private var sizes = Buffer<UInt16>(1 << 24)
-        // Blocks waiting to be written, and the folders they're for with where each starts in them. A bigger block than
-        // this goes to the file on its own.
-        private var out = Buffer<UInt8>(2 * Lane.flushAt)
-        private var pending = Buffer<UInt64>(1 << 16)
-        private static let flushAt = 64 << 10
-
-        fileprivate init(_ writer: SmallFileWriter) { self.writer = writer }
-
-        deinit {
-            flush()
-            // Mapped, so all of it goes back to the system now, not to a heap that keeps it.
-            names.free()
-            sizes.free()
-            out.free()
-            pending.free()
-        }
-
-        /// A file in the folder being read.
-        @inline(__always) func add(_ name: UnsafePointer<UInt8>, _ length: Int, _ bytes: UInt64) {
-            guard names.has(room: length + 1), sizes.has(room: 1) else { return }
-            (names.p + names.count).update(from: name, count: length)
-            names.p[names.count + length] = 0
-            names.count += length + 1
-            sizes.p[sizes.count] = UInt16(min((bytes + 1023) >> 10, UInt64(UInt16.max)))
-            sizes.count += 1
-        }
-
-        /// The folder's been read: its names become a block. `old` is the same folder in the map a refresh started from.
-        func close(_ folder: UInt32, was old: UInt32) {
-            let count = sizes.count, nameBytes = names.count
-            guard count > 0 else { return }
-            defer {
-                names.empty()
-                sizes.empty()
-            }
-            let size = (8 + 2 * count + nameBytes + 7) & ~7
-            // How many, then how many bytes of names, as the block starts.
-            var head = UInt64(nameBytes) << 32 | UInt64(count)
-            // Read again for something else (it has linked files, or changed in the last day), with nothing new: no need
-            // to add the same block twice.
-            if let earlier = writer.earlierBlock(old), SmallFiles.blockSize(earlier.block) == size, earlier.block.load(as: UInt64.self) == head,
-                memcmp(earlier.block + 8, sizes.p, 2 * count) == 0, memcmp(earlier.block + 8 + 2 * count, names.p, nameBytes) == 0
-            {
-                writer.reuse(folder, at: earlier.at, files: count)
-                return
-            }
-            writer.counted(count)
-            // A folder of many files goes to the file straight from where it was gathered. The few bytes that round it up
-            // are never written, so they read as the zeros they are.
-            if size > Self.flushAt {
-                flush()
-                let at = writer.reserve(size)
-                withUnsafeBytes(of: &head) { if let start = $0.baseAddress { writer.put(start, 8, at: at) } }
-                writer.put(sizes.p, 2 * count, at: at + 8)
-                writer.put(names.p, nameBytes, at: at + 8 + UInt64(2 * count))
-                writer.point(folder, at: at)
-                return
-            }
-            guard makeRoom(size) else { return }
-            let block = UnsafeMutableRawPointer(out.p + out.count)
-            block.storeBytes(of: head, as: UInt64.self)
-            (block + 8).copyMemory(from: sizes.p, byteCount: 2 * count)
-            (block + 8 + 2 * count).copyMemory(from: names.p, byteCount: nameBytes)
-            let used = 8 + 2 * count + nameBytes
-            (block + used).initializeMemory(as: UInt8.self, repeating: 0, count: size - used)
-            placed(folder, size)
-        }
-
-        /// A block as another catalogue has it, for a folder a refresh copies.
-        fileprivate func copy(_ block: UnsafeRawPointer, size: Int, folder: UInt32) {
-            writer.counted(Int(block.load(as: UInt32.self)))
-            if size > Self.flushAt {
-                flush()
-                let at = writer.reserve(size)
-                writer.put(block, size, at: at)
-                writer.point(folder, at: at)
-                return
-            }
-            guard makeRoom(size) else { return }
-            UnsafeMutableRawPointer(out.p + out.count).copyMemory(from: block, byteCount: size)
-            placed(folder, size)
-        }
-
-        /// Room for a block of this size, writing what's waiting first if need be.
-        private func makeRoom(_ size: Int) -> Bool {
-            if !out.has(room: size) || !pending.has(room: 1) { flush() }
-            return out.has(room: size)
-        }
-
-        private func placed(_ folder: UInt32, _ size: Int) {
-            pending.p[pending.count] = UInt64(folder) << 32 | UInt64(out.count)
-            pending.count += 1
-            out.count += size
-            if out.count >= Self.flushAt { flush() }
-        }
-
-        /// Sends what's gathered to the file, in a stretch of its own.
-        func flush() {
-            guard out.count > 0 else { return }
-            let at = writer.reserve(out.count)
-            writer.put(out.p, out.count, at: at)
-            for k in 0..<pending.count {
-                let entry = pending.p[k]
-                writer.point(UInt32(entry >> 32), at: at + (entry & 0xFFFF_FFFF))
-            }
-            out.count = 0
-            pending.count = 0
-        }
-    }
-}
-
-/// A run of values in memory mapped for it, as the tree's own tables are: only what's written to takes memory, it never
-/// moves as it grows, and all of it goes back to the system when it's let go of.
-private struct Buffer<T> {
-    let p: UnsafeMutablePointer<T>
-    var count = 0
-    private let capacity: Int
-
-    init(_ capacity: Int) {
-        self.capacity = capacity
-        p = vmAlloc(T.self, capacity)
-    }
-
-    @inline(__always) func has(room more: Int) -> Bool { count + more <= capacity }
-
-    /// Empty again. What a folder of thousands of files took past the first 64 KB goes back to the system, so ten workers
-    /// don't each keep what their biggest folder needed.
-    mutating func empty() {
-        let used = count * MemoryLayout<T>.stride
-        count = 0
-        let page = Int(getpagesize())
-        let from = ((64 << 10) + page - 1) & ~(page - 1)
-        let to = (used + page - 1) & ~(page - 1)
-        guard to > from else { return }
-        // New pages in place of the old: nothing is kept, and the room is still there.
-        _ = mmap(UnsafeMutableRawPointer(p) + from, to - from, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0)
-    }
-
-    func free() { vmFree(p, capacity) }
 }

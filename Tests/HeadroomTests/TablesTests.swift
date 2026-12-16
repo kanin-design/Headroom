@@ -35,6 +35,39 @@ final class TablesTests: XCTestCase {
         XCTAssertEqual(rows(disk.tree), before)
     }
 
+    func testPackingPreservesEveryColumnIncludingTheUnpairedWord() {
+        let tree = DiskTree()
+        tree.count = 40_000
+        let width = DiskTree.statStride
+        for i in 0..<tree.count {
+            tree.statTable[i * width + width - 1] = UInt32(i % 1_000)
+        }
+        tree.compactStats()
+        for i in 0..<tree.count where tree.statRow(i)[width - 1] != UInt32(i % 1_000) {
+            XCTFail("Lost the final field in row \(i)")
+            return
+        }
+        XCTAssertEqual(tree.packedStats?.rowCount, 1000)
+    }
+
+    func testRootLastPackingAndAPrivateRowForEveryNode() {
+        for count in [1, 2, 137, 24_705] {
+            let tree = DiskTree()
+            tree.count = count
+            for i in 0..<count { tree.statTable[i * DiskTree.statStride] = UInt32(i + 1) }
+            tree.compactStats()
+            XCTAssertEqual(tree.packedStats?.rowCount, count + 1)
+            XCTAssertEqual(tree.packedStats?.rows[0], 0)
+            let edited = tree.copy()
+            for i in 0..<count { edited.changeableStatRow(UInt32(i))[0] += 1 }
+            for i in 0..<count {
+                guard tree.statRow(i)[0] == UInt32(i + 1), edited.statRow(i)[0] == UInt32(i + 2) else {
+                    return XCTFail("A packed row was changed in the wrong map")
+                }
+            }
+        }
+    }
+
     func testChangingOneRowLeavesTheOthersAlone() {
         let disk = aDisk()
         disk.finish()

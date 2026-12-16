@@ -7,6 +7,7 @@ import Foundation
 enum TreeCache {
     private struct Meta: Codable {
         var volumeName: String
+        var volumeID: String?
         var capacity: UInt64
         var free: UInt64
         var rootPath: String
@@ -27,24 +28,26 @@ enum TreeCache {
 
     /// Changes whenever the layout of a saved scan does, so an old file is simply ignored.
     private static let magic: UInt64 = 0x4852_4F4F_4D30_3038
-    /// The file starts with this. After it: how long the head is, as it is and packed, how many parts follow and how
-    /// long each is packed, then the head and the parts.
-    private static let fileMagic: UInt64 = 0x4852_4F4F_4D5A_3033
-    /// The tables are packed a piece of this many bytes at a time, each on its own, so the pieces are packed and
-    /// unpacked on every core at once: in one stream, saving took 100 ms and reading 15, on one core.
-    private static let pieceBytes = 1 << 20
+    /// Each format fixes the uncompressed piece size. Smaller independent pieces keep the cores busy
+    /// on medium-sized maps. Existing 1 MiB caches can still be opened without rescanning.
+    enum Format: UInt64 {
+        case v3 = 0x4852_4F4F_4D5A_3033
+        case v4 = 0x4852_4F4F_4D5A_3034
+
+        var pieceBytes: Int { self == .v3 ? 1 << 20 : 1 << 19 }
+
+        func pieces(of base: UnsafeRawPointer?, _ bytes: Int) -> [UnsafeRawBufferPointer] {
+            guard let base, bytes > 0 else { return [] }
+            return stride(from: 0, to: bytes, by: pieceBytes).map { UnsafeRawBufferPointer(start: base + $0, count: min(pieceBytes, bytes - $0)) }
+        }
+    }
+
     /// In a part's length: it's kept as it is, because packing didn't make it smaller.
     private static let asIs: UInt64 = 1 << 63
     static var build: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "" }
 
     static func url(for facts: VolumeFacts, in folder: URL = AppData.folder) -> URL {
         folder.appendingPathComponent("last-" + DiskFiles.name(for: facts.name, id: facts.id, in: folder) + ".scan")
-    }
-
-    /// One table cut into pieces, each a part of the file.
-    private static func pieces(of base: UnsafeRawPointer?, _ bytes: Int) -> [UnsafeRawBufferPointer] {
-        guard let base, bytes > 0 else { return [] }
-        return stride(from: 0, to: bytes, by: pieceBytes).map { UnsafeRawBufferPointer(start: base + $0, count: min(pieceBytes, bytes - $0)) }
     }
 
     /// What's packed, to be let go once it's written.
@@ -77,13 +80,14 @@ enum TreeCache {
         return got == target.count
     }
 
-    static func save(_ tree: DiskTree, for facts: VolumeFacts, rules: RuleBook, in folder: URL = AppData.folder) {
+    static func save(_ tree: DiskTree, for facts: VolumeFacts, rules: RuleBook, in folder: URL = AppData.folder, format: Format = .v4) {
         let n = tree.count
         guard n > 0, let stats = tree.packedStats else { return }
         var display: [String: String] = [:]
         for (id, name) in tree.displayNames { display[String(id)] = name }
         let meta = Meta(
-            volumeName: tree.volumeName, capacity: tree.capacityBytes, free: tree.freeBytes, rootPath: tree.rootPath, home: tree.home,
+            volumeName: tree.volumeName, volumeID: facts.id, capacity: tree.capacityBytes, free: tree.freeBytes, rootPath: tree.rootPath,
+            home: tree.home,
             freeNode: tree.free, hiddenNode: tree.hidden, scanSeconds: tree.scanSeconds, finishedAt: tree.finishedAt,
             displayNames: display, journal: tree.journal, fullReadAt: tree.fullReadAt, readGuarded: tree.readGuarded, build: build,
             ruleBook: rules.fingerprint)
@@ -98,10 +102,10 @@ enum TreeCache {
         tree.links.withUnsafeBytes { links in
             tree.singleLinks.withUnsafeBytes { singles in
                 let parts =
-                    pieces(of: tree.nodes, n * MemoryLayout<Node>.stride) + pieces(of: stats.index, n * MemoryLayout<UInt32>.stride)
-                    + pieces(of: stats.rows, stats.rowCount * DiskTree.statStride * MemoryLayout<UInt32>.stride)
-                    + pieces(of: tree.names, tree.nameBytes) + pieces(of: links.baseAddress, links.count)
-                    + pieces(of: singles.baseAddress, singles.count)
+                    format.pieces(of: tree.nodes, n * MemoryLayout<Node>.stride) + format.pieces(of: stats.index, n * MemoryLayout<UInt32>.stride)
+                    + format.pieces(of: stats.rows, stats.rowCount * DiskTree.statStride * MemoryLayout<UInt32>.stride)
+                    + format.pieces(of: tree.names, tree.nameBytes) + format.pieces(of: links.baseAddress, links.count)
+                    + format.pieces(of: singles.baseAddress, singles.count)
                 let packedHead = head.withUnsafeBytes { pack($0) }
                 let packed = UnsafeMutablePointer<Packed>.allocate(capacity: max(parts.count, 1))
                 defer {
@@ -115,15 +119,22 @@ enum TreeCache {
                     nonisolated(unsafe) let parts = parts
                     DispatchQueue.concurrentPerform(iterations: parts.count) { i in places[i] = pack(parts[i]) }
                 }
-                var table: [UInt64] = [fileMagic, UInt64(head.count), UInt64(packedHead.count) | (packedHead.asIs ? asIs : 0), UInt64(parts.count)]
+                var table: [UInt64] = [
+                    format.rawValue, UInt64(head.count), UInt64(packedHead.count) | (packedHead.asIs ? asIs : 0), UInt64(parts.count),
+                ]
                 for i in 0..<parts.count { table.append(UInt64(packed[i].count) | (packed[i].asIs ? asIs : 0)) }
 
                 // It only replaces the old one once it's all there.
                 DiskFiles.claim(facts.name, id: facts.id, in: folder)
                 let target = url(for: facts, in: folder)
-                let temporary = target.appendingPathExtension("new")
-                guard FileManager.default.createFile(atPath: temporary.path, contents: nil), let file = try? FileHandle(forWritingTo: temporary)
-                else { return }
+                // A save can overlap another volume update. A unique name means a failed save can only
+                // remove its own incomplete file, never the other writer's.
+                let temporary = target.appendingPathExtension("new-" + UUID().uuidString)
+                let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+                guard fd >= 0 else { return }
+                let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                var renamed = false
+                defer { if !renamed { try? FileManager.default.removeItem(at: temporary) } }
                 var ok = true
                 func write(_ bytes: UnsafeRawBufferPointer) {
                     guard ok else { return }
@@ -132,9 +143,8 @@ enum TreeCache {
                 table.withUnsafeBytes(write)
                 write(UnsafeRawBufferPointer(start: packedHead.bytes, count: packedHead.count))
                 for i in 0..<parts.count { write(UnsafeRawBufferPointer(start: packed[i].bytes, count: packed[i].count)) }
-                try? file.close()
-                if ok, rename(temporary.path, target.path) == 0 { return }
-                try? FileManager.default.removeItem(at: temporary)
+                guard (try? file.close()) != nil else { return }
+                if ok, rename(temporary.path, target.path) == 0 { renamed = true }
             }
         }
     }
@@ -142,14 +152,14 @@ enum TreeCache {
     static func load(for facts: VolumeFacts, rules: RuleBook, in folder: URL = AppData.folder) -> DiskTree? {
         guard let data = try? Data(contentsOf: url(for: facts, in: folder), options: .alwaysMapped), data.count > 32 else { return nil }
         let tree = data.withUnsafeBytes { file -> DiskTree? in
-            guard file.loadUnaligned(fromByteOffset: 0, as: UInt64.self) == fileMagic else { return nil }
-            return read(file, rules: rules)
+            guard let format = Format(rawValue: file.loadUnaligned(fromByteOffset: 0, as: UInt64.self)) else { return nil }
+            return read(file, format: format, volumeID: facts.id, rules: rules)
         }
         tree?.volumeID = facts.id
         return tree
     }
 
-    private static func read(_ file: UnsafeRawBufferPointer, rules: RuleBook) -> DiskTree? {
+    private static func read(_ file: UnsafeRawBufferPointer, format: Format, volumeID: String?, rules: RuleBook) -> DiskTree? {
         func word(_ at: Int) -> UInt64 { file.loadUnaligned(fromByteOffset: at * 8, as: UInt64.self) }
         let headBytes = word(1), headPacked = word(2), partCount = word(3)
         // Sizes past these aren't a map's: a file cut short, or not one of these, is left at once.
@@ -164,51 +174,38 @@ enum TreeCache {
         let header = head.withUnsafeBytes { raw in (0..<7).map { raw.loadUnaligned(fromByteOffset: $0 * 8, as: UInt64.self) } }
         guard header[0] == magic else { return nil }
         // Sizes past this aren't a map's, and couldn't even be made into numbers here.
-        guard header.dropFirst().allSatisfy({ $0 < 1 << 40 }) else { return nil }
+        guard header.dropFirst().allSatisfy({ $0 < 1 << 40 }), header.dropFirst().allSatisfy({ $0 <= UInt64(Int.max) }) else { return nil }
         let count = Int(header[1]), rowCount = Int(header[2]), nameBytes = Int(header[3]), linkCount = Int(header[4])
         let singleCount = Int(header[5]), metaBytes = Int(header[6])
         // A row of numbers can be one node's own after the tree was changed by hand, so there can be up to twice as many.
-        guard count > 0, count < DiskTree.capacity, rowCount <= 2 * count + 1, nameBytes < DiskTree.namesCapacity, linkCount < DiskTree.capacity,
+        guard count > 0, count < DiskTree.capacity, rowCount > 0, rowCount <= 2 * count + 1, nameBytes < DiskTree.namesCapacity,
+            linkCount < DiskTree.capacity,
             singleCount < DiskTree.capacity, metaBytes < 1 << 26, metaBytes == head.count - 56
         else { return nil }
-        guard let meta = try? JSONDecoder().decode(Meta.self, from: Data(head[56...])), meta.ruleBook == rules.fingerprint
+        guard let meta = try? JSONDecoder().decode(Meta.self, from: Data(head[56...])), meta.ruleBook == rules.fingerprint,
+            meta.volumeID == nil || meta.volumeID == volumeID
         else { return nil }
         let tree = DiskTree()
         let stats = tree.roomForPackedStats(rowCount: rowCount, nodes: count)
-        let links = UnsafeMutablePointer<LinkRecord>.allocate(capacity: max(linkCount, 1))
-        let singles = UnsafeMutablePointer<LinkRecord>.allocate(capacity: max(singleCount, 1))
-        defer {
-            links.deallocate()
-            singles.deallocate()
-        }
-        // The same pieces as were saved, each read straight into where it goes.
-        let targets =
-            pieces(of: tree.nodes, count * MemoryLayout<Node>.stride) + pieces(of: stats.index, count * MemoryLayout<UInt32>.stride)
-            + pieces(of: stats.rows, rowCount * DiskTree.statStride * MemoryLayout<UInt32>.stride)
-            + pieces(of: tree.readNames(nameBytes), nameBytes) + pieces(of: links, linkCount * MemoryLayout<LinkRecord>.stride)
-            + pieces(of: singles, singleCount * MemoryLayout<LinkRecord>.stride)
-        guard targets.count == Int(partCount) else { return nil }
-        var starts = [Int](repeating: partsAt, count: targets.count + 1)
-        for i in 0..<targets.count {
-            let length = word(4 + i) & ~asIs
-            guard length <= UInt64(pieceBytes) else { return nil }
-            starts[i + 1] = starts[i] + Int(length)
-        }
-        guard starts[targets.count] <= file.count else { return nil }
-        let failed = LockedFlag()
-        targets.withUnsafeBufferPointer { targets in
-            starts.withUnsafeBufferPointer { starts in
-                nonisolated(unsafe) let targets = targets, starts = starts, file = file
-                DispatchQueue.concurrentPerform(iterations: targets.count) { i in
-                    let packed = UnsafeRawBufferPointer(rebasing: file[starts[i]..<starts[i + 1]])
-                    let kept = file.loadUnaligned(fromByteOffset: (4 + i) * 8, as: UInt64.self) & asIs != 0
-                    if !unpack(packed, asIs: kept, into: UnsafeMutableRawBufferPointer(mutating: targets[i])) { failed.value = true }
-                }
+        let common =
+            format.pieces(of: tree.nodes, count * MemoryLayout<Node>.stride) + format.pieces(of: stats.index, count * MemoryLayout<UInt32>.stride)
+            + format.pieces(of: stats.rows, rowCount * DiskTree.statStride * MemoryLayout<UInt32>.stride)
+            + format.pieces(of: tree.readNames(nameBytes), nameBytes)
+        // Link records contain only fixed-width values. Decode directly into both final arrays. No storage
+        // escapes the initializers until all parallel writes have completed successfully.
+        var complete = false
+        tree.links = Array(unsafeUninitializedCapacity: linkCount) { links, linkEnd in
+            tree.singleLinks = Array(unsafeUninitializedCapacity: singleCount) { singles, singleEnd in
+                let targets =
+                    common + format.pieces(of: links.baseAddress, linkCount * MemoryLayout<LinkRecord>.stride)
+                    + format.pieces(of: singles.baseAddress, singleCount * MemoryLayout<LinkRecord>.stride)
+                guard unpackParts(file, format: format, partCount: Int(partCount), partsAt: partsAt, targets: targets) else { return }
+                linkEnd = linkCount
+                singleEnd = singleCount
+                complete = true
             }
         }
-        guard !failed.value else { return nil }
-        tree.links = Array(UnsafeBufferPointer(start: links, count: linkCount))
-        tree.singleLinks = Array(UnsafeBufferPointer(start: singles, count: singleCount))
+        guard complete else { return nil }
         tree.count = count
         tree.volumeName = meta.volumeName
         tree.capacityBytes = meta.capacity
@@ -226,8 +223,32 @@ enum TreeCache {
         tree.isWhole = true
         for (key, name) in meta.displayNames { if let id = UInt32(key) { tree.displayNames[id] = name } }
         guard isSound(tree, count: count, rowCount: rowCount, nameBytes: nameBytes, index: stats.index) else { return nil }
-        tree.restoreSums()
-        return tree
+        return tree.restoreSums() ? tree : nil
+    }
+
+    private static func unpackParts(
+        _ file: UnsafeRawBufferPointer, format: Format, partCount: Int, partsAt: Int, targets: [UnsafeRawBufferPointer]
+    ) -> Bool {
+        guard targets.count == partCount else { return false }
+        var starts = [Int](repeating: partsAt, count: targets.count + 1)
+        for i in 0..<targets.count {
+            let length = file.loadUnaligned(fromByteOffset: (4 + i) * 8, as: UInt64.self) & ~asIs
+            guard length > 0, length <= UInt64(format.pieceBytes) else { return false }
+            starts[i + 1] = starts[i] + Int(length)
+        }
+        guard starts[targets.count] <= file.count else { return false }
+        let failed = LockedFlag()
+        targets.withUnsafeBufferPointer { targets in
+            starts.withUnsafeBufferPointer { starts in
+                nonisolated(unsafe) let targets = targets, starts = starts, file = file
+                DispatchQueue.concurrentPerform(iterations: targets.count) { i in
+                    let packed = UnsafeRawBufferPointer(rebasing: file[starts[i]..<starts[i + 1]])
+                    let kept = file.loadUnaligned(fromByteOffset: (4 + i) * 8, as: UInt64.self) & asIs != 0
+                    if !unpack(packed, asIs: kept, into: UnsafeMutableRawBufferPointer(mutating: targets[i])) { failed.value = true }
+                }
+            }
+        }
+        return !failed.value
     }
 
     /// A damaged file can hold any numbers at all. Everything that points at something else has to point inside the map,
@@ -236,23 +257,29 @@ enum TreeCache {
         let nodes = tree.nodes
         for i in 0..<count {
             let n = nodes[i]
-            guard i == 0 || Int(n.parent) < i, Int(n.firstChild) < count, Int(n.nextSibling) < count,
+            let validParent = i == 0 ? n.parent == 0 : Int(n.parent) < i
+            guard validParent, Int(n.firstChild) < count, Int(n.nextSibling) < count,
                 Int(n.nameOffset) + Int(n.nameLength) <= nameBytes, Int(index[i] & ~DiskTree.ownRow) < rowCount
             else { return false }
         }
-        // Each folder's list holds only what's in it, each thing once and after the folder, so walking down ends too.
-        let listed = Mapped<UInt8>(count: count)
-        for folder in 0..<count {
-            var c = Int(nodes[folder].firstChild)
-            while c != 0 {
-                guard c > folder, Int(nodes[c].parent) == folder, listed[c] == 0 else { return false }
-                listed[c] = 1
-                c = Int(nodes[c].nextSibling)
-            }
-        }
+        // restoreSums checks each folder's child list as it assigns traversal positions.
         guard Int(tree.home) < count, Int(tree.free) < count, Int(tree.hidden) < count else { return false }
-        for link in tree.links where Int(link.dir) >= count || Int(link.file) >= count { return false }
-        for link in tree.singleLinks where Int(link.dir) >= count || Int(link.file) >= count { return false }
+        guard let flag = MemoryLayout<LinkRecord>.offset(of: \.counted) else { return false }
+        for records in [tree.links, tree.singleLinks] {
+            let valid = records.withUnsafeBytes { raw in
+                for i in records.indices {
+                    // An arbitrary byte is not a valid Swift Bool. Validate its representation first.
+                    guard raw[i * MemoryLayout<LinkRecord>.stride + flag] <= 1 else { return false }
+                    let link = records[i]
+                    guard Int(link.dir) < count, Int(link.file) < count, Int(link.kind) < Kind.count,
+                        nodes[Int(link.dir)].has(NodeFlag.directory)
+                    else { return false }
+                    if link.counted, link.file != 0, nodes[Int(link.file)].parent != link.dir { return false }
+                }
+                return true
+            }
+            if !valid { return false }
+        }
         return true
     }
 }

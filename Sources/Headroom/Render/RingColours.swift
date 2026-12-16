@@ -5,6 +5,7 @@ import Foundation
 final class ColourMemory {
     private var views: [String: [String: Int]]
     private var unsaved = false
+    private let writes = Saves.Latest()
     private let file: URL
 
     init() {
@@ -24,7 +25,7 @@ final class ColourMemory {
         guard unsaved else { return }
         unsaved = false
         let copy = views, target = file
-        Saves.write(copy, to: target)
+        writes.writeCache(copy, to: target)
     }
 }
 

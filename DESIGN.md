@@ -531,7 +531,7 @@ The middle answers one thing at a glance: how much, of what. It's a number, a na
 icon. Nothing in it moves when what it says changes, or as the pointer does.
 
 Everything is measured in `u`, the side of the square the middle is drawn in: 0.86 of the hole across, where the hole
-is 0.34 of the ring's radius (`CentreGrid` in `MapLabels.swift`). In a 1440 × 900 window `u` is about 222 points with the
+is 0.34 of the ring's radius (`CentreGrid` in `CentreName.swift`). In a 1440 × 900 window `u` is about 222 points with the
 inspector closed and about 210 with it open.
 Positions are of each part's middle, from the ring's middle, downward positive.
 

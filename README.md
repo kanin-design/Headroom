@@ -229,7 +229,12 @@ How Headroom is designed, with every measurement, is in [DESIGN.md](DESIGN.md).
 | `Model/Scanner.swift` | The scan: `getattrlistbulk` on a thread pool, folders with few entries first. A refresh reads only what changed |
 | `Model/ChangeJournal.swift` | Which folders changed since a scan, from the FSEvents journal |
 | `Advice/Walker.swift` | One folder in detail: its size, newest change, largest file and hardlinked files |
-| `Advice/Cleaner.swift` | Everything that touches files, behind one set of checks |
+| `Advice/Cleaner.swift` | Checks for cleanup, Trash and Undo |
+| `Backup/` | Drive comparison, verified copies, moves and restores |
+| `Storage/` | SQLite drive listings, typed JSON saves, file versions, small-file indexes and preferences |
+| `Model/AppModel.swift` and `AppModel+…` | The window’s state and the workflows that update it |
+| `Model/Search.swift`, `Model/SmallFiles.swift` | Search over the map and the separate small-file catalogue |
+| `App/Script/` | Commands for repeatable app checks, grouped by feature |
 | `Advice/Sections.swift` | The Free Up categories |
 | `Model/Duplicates.swift` | Duplicate detection: files of the same size, then compared in growing chunks |
 | `Model/Copies.swift` | Duplicate sets, hardlinks, clones and symlinks, which copy to keep, and their colours |
@@ -240,6 +245,8 @@ How Headroom is designed, with every measurement, is in [DESIGN.md](DESIGN.md).
 `swift test` runs the tests, on made-up disks; `swift test --package-path Packages/SunburstKit` runs the chart's.
 `benchmarks/run.py` measures launch, scans, memory, search, typing and the chart, and keeps each run in
 `benchmarks/results.jsonl`; `--view` charts them over time. What each number means is in [BENCHMARKS.md](BENCHMARKS.md).
+The [December review](docs/REVIEW-2026-12-16.md) explains the storage migration and how to repeat the speed
+and memory measurements on generated data.
 
 `./release.sh` makes the release disk image, signed with the certificate named Headroom, and a JSON file with its
 version and build number. Both go on the GitHub release. Installed copies compare build numbers, so a rebuilt release of

@@ -12,7 +12,8 @@ final class ShaderTests: XCTestCase {
 
     /// A GPU to draw with, or the test is skipped: some machines that build and test have none.
     private func device() throws -> MTLDevice {
-        try XCTUnwrap(MTLCreateSystemDefaultDevice() ?? { throw XCTSkip("no GPU here") }())
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no GPU here") }
+        return device
     }
 
     func testTheBuiltInShadersAreTheSourceFile() throws {

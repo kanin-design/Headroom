@@ -36,6 +36,23 @@ struct VolumeFacts {
         return buffer.withUnsafeBytes { UInt64(max(0, $0.loadUnaligned(fromByteOffset: 4, as: Int64.self))) }
     }
 
+    /// Reusing a mount path doesn't turn a newly connected drive into the one the current map belongs to.
+    func isSameVolume(as other: VolumeFacts) -> Bool {
+        mountPath == other.mountPath && id == other.id && (id != nil || name == other.name)
+    }
+
+    func owns(_ map: DiskTree) -> Bool {
+        map.rootPath == mountPath && map.volumeID == id && (id != nil || map.volumeName == name)
+    }
+
+    var isStillMounted: Bool {
+        var info = statfs()
+        guard statfs(mountPath, &info) == 0, isBoot || info.mountedOn == mountPath || Demo.disks != nil,
+            let current = Self.read(path: mountPath)
+        else { return false }
+        return isSameVolume(as: current)
+    }
+
     static func read(path: String) -> VolumeFacts? {
         var info = statfs()
         guard statfs(path, &info) == 0 else { return nil }

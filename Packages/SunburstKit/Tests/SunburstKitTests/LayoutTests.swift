@@ -103,6 +103,33 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(widths[3], RingLayout.thinnest, accuracy: 0.0001)
     }
 
+    func testWidthsMatchThePreviousFormula() {
+        let cases: [([Float], Float)] = [
+            ([1, 0.5, 0.01, 0.001], 0.6),
+            ([1, 0.5, 0.01, 0.001, 0.0001, 0.00001], 0.4),
+            ([0, 0, 0], 0.6),
+            ([], 0.6),
+        ]
+        for (shares, room) in cases {
+            XCTAssertEqual(RingLayout.widths(shares, filling: room), previousWidths(shares, filling: room))
+        }
+    }
+
+    private func previousWidths(_ shares: [Float], filling room: Float) -> [Float] {
+        guard !shares.isEmpty else { return [] }
+        let total = shares.reduce(0, +)
+        guard total > 0 else { return [Float](repeating: room / Float(shares.count), count: shares.count) }
+        var thin = [Bool](repeating: false, count: shares.count)
+        while true {
+            let rest = zip(shares, thin).filter { !$0.1 }.map(\.0).reduce(0, +)
+            let scale = (room - RingLayout.thinnest * Float(thin.filter { $0 }.count)) / max(rest, .leastNonzeroMagnitude)
+            let widths = zip(shares, thin).map { $0.1 ? RingLayout.thinnest : $0.0 * scale }
+            let tooThin = widths.indices.filter { !thin[$0] && widths[$0] < RingLayout.thinnest }
+            if tooThin.isEmpty || tooThin.count == thin.filter({ !$0 }).count { return widths }
+            for i in tooThin { thin[i] = true }
+        }
+    }
+
     func testBandsPastWhatThereIsRoomForAreLeftOut() throws {
         let tree = TestTree([("a/b/c/d", 100 * mb), ("e/f", 50 * mb)])
         let layout = RingLayout.build(

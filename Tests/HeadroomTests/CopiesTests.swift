@@ -90,6 +90,56 @@ final class CopiesTests: XCTestCase {
         return found
     }
 
+    func testDuplicateSearchDeliversCompletedSetsAndReusesThem() async throws {
+        let (tree, rules) = scanned()
+        let memory = DuplicateMemory(file: nil)
+        let stop = LockedFlag()
+        let first = try XCTUnwrap(DuplicateSearch(tree: tree, rules: rules, memory: memory, aliases: [], stop: stop))
+        XCTAssertFalse(first.unread.isEmpty)
+        var last: DuplicateSearch.Update?
+        for await update in first.read(threads: 3, memory: memory, stop: stop) { last = update }
+        let completed = try XCTUnwrap(last)
+        XCTAssertTrue(completed.done)
+        XCTAssertEqual(completed.groups, first.unread.count)
+        XCTAssertGreaterThan(completed.bytes, 0)
+        XCTAssertEqual(completed.sets.count, 1)
+        let warm = try XCTUnwrap(DuplicateSearch(tree: tree, rules: rules, memory: memory, aliases: [], stop: stop))
+        XCTAssertTrue(warm.unread.isEmpty)
+        XCTAssertEqual(warm.known.first?.nodes, completed.sets.first?.nodes)
+        XCTAssertEqual(warm.remembered, first.unread.count)
+        stop.value = true
+        XCTAssertNil(DuplicateSearch(tree: tree, rules: rules, memory: memory, aliases: [], stop: stop))
+        for await update in first.read(threads: 2, memory: memory, stop: stop) { XCTAssertFalse(update.done) }
+    }
+
+    func testUnreadableGroupIsRetriedInsteadOfRememberedAsUnique() async throws {
+        let (tree, rules) = scanned()
+        let memory = DuplicateMemory(file: nil)
+        let stop = LockedFlag()
+        let first = try XCTUnwrap(DuplicateSearch(tree: tree, rules: rules, memory: memory, aliases: [], stop: stop))
+        let file = try XCTUnwrap(first.unread.first?.files.first?.path)
+        try FileManager.default.moveItem(atPath: file, toPath: file + ".held")
+        for await _ in first.read(threads: 2, memory: memory, stop: stop) {}
+        try FileManager.default.moveItem(atPath: file + ".held", toPath: file)
+        let retry = try XCTUnwrap(DuplicateSearch(tree: tree, rules: rules, memory: memory, aliases: [], stop: stop))
+        XCTAssertTrue(retry.unread.contains { $0.files.contains { $0.path == file } })
+    }
+
+    func testLargeLateDifferencesStillRequireAnExactMatch() throws {
+        let size = 6 * megabyte
+        var files: [Duplicates.File] = []
+        for (i, byte) in [1, 2, 3, 2, 4, 1, 2, 3, 4].enumerated() {
+            var data = Data(count: size)
+            data[2 * megabyte] = UInt8(byte)
+            if i == 8 { data[5 * megabyte] = 1 }
+            let name = "late/\(i)"
+            try write(name, data)
+            files.append(.init(node: UInt32(i + 1), path: root + "/" + name, modTime: 0))
+        }
+        let found = Duplicates.split(files, stop: LockedFlag(), progress: Duplicates.Progress(groupsTotal: 1))
+        XCTAssertEqual(Set(found.map(\.nodes)), Set([[1, 6], [2, 4, 7], [3, 8]] as [[UInt32]]))
+    }
+
     func testFindsTheRealCopiesAndNothingElse() {
         let (tree, rules) = scanned()
         let found = duplicates(tree, rules)
@@ -338,19 +388,21 @@ final class DuplicatesBench: XCTestCase {
         try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         for t in 0..<times {
             let full = times == 1 ? path : path + " \(t)"
-            let fd = open(full, O_CREAT | O_WRONLY | O_TRUNC, 0o644)
+            let fd = open(full, O_CREAT | O_WRONLY | O_EXCL, 0o644)
             guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+            defer { close(fd) }
             _ = fcntl(fd, F_NOCACHE, 1)
             var at = 0
             while at < data.count {
-                let n = min(8 << 20, data.count - at)
-                at += Darwin.write(fd, data.baseAddress! + at, n)
+                let n = Darwin.write(fd, data.baseAddress! + at, min(8 << 20, data.count - at))
+                if n < 0, errno == EINTR { continue }
+                guard n > 0 else { throw CocoaError(errno == ENOSPC ? .fileWriteOutOfSpace : .fileWriteUnknown) }
+                at += n
             }
             if let tweakLast {
                 var byte = tweakLast
-                _ = pwrite(fd, &byte, 1, off_t(data.count - 1))
+                guard pwrite(fd, &byte, 1, off_t(data.count - 1)) == 1 else { throw CocoaError(.fileWriteUnknown) }
             }
-            close(fd)
         }
     }
 
@@ -360,32 +412,33 @@ final class DuplicatesBench: XCTestCase {
         }
         let root = URL(fileURLWithPath: base).resolvingSymlinksInPath().path + "/headroom-bench-" + UUID().uuidString
         defer { try? FileManager.default.removeItem(atPath: root) }
-        func random(_ bytes: Int) -> UnsafeMutableRawBufferPointer {
-            let b = UnsafeMutableRawBufferPointer.allocate(byteCount: bytes, alignment: 16384)
-            arc4random_buf(b.baseAddress!, bytes)
-            return b
+        func withRandomBytes(_ bytes: Int, perform: (UnsafeRawBufferPointer) throws -> Void) rethrows {
+            let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: bytes, alignment: 16384)
+            defer { buffer.deallocate() }
+            arc4random_buf(buffer.baseAddress!, bytes)
+            try perform(UnsafeRawBufferPointer(buffer))
         }
         let made = Date()
-        let film = random(1024 * mb)
-        try write(root + "/Films/trip.mov", UnsafeRawBufferPointer(film))
-        try write(root + "/Exports/trip final.mov", UnsafeRawBufferPointer(film))
-        try write(root + "/Downloads/trip.mov", UnsafeRawBufferPointer(film))
-        film.deallocate()
-        let installer = random(512 * mb)
-        try write(root + "/Downloads/Installer.dmg", UnsafeRawBufferPointer(installer))
-        try write(root + "/Backup/Installer.dmg", UnsafeRawBufferPointer(installer))
-        installer.deallocate()
+        try withRandomBytes(1024 * mb) { film in
+            try write(root + "/Films/trip.mov", film)
+            try write(root + "/Exports/trip final.mov", film)
+            try write(root + "/Downloads/trip.mov", film)
+        }
+        try withRandomBytes(512 * mb) { installer in
+            try write(root + "/Downloads/Installer.dmg", installer)
+            try write(root + "/Backup/Installer.dmg", installer)
+        }
         // 450 photos of exactly one size: 300 different ones, and copies of 150 of them, all in one group to sort out.
         for i in 0..<300 {
-            let photo = random(4 * mb)
-            try write(root + "/Photos/IMG_\(i).jpg", UnsafeRawBufferPointer(photo))
-            if i < 150 { try write(root + "/Export/IMG_\(i).jpg", UnsafeRawBufferPointer(photo)) }
-            photo.deallocate()
+            try withRandomBytes(4 * mb) { photo in
+                try write(root + "/Photos/IMG_\(i).jpg", photo)
+                if i < 150 { try write(root + "/Export/IMG_\(i).jpg", photo) }
+            }
         }
         // Ten files that are the same but for their last byte: the end is read second, so each costs two small reads.
-        let near = random(128 * mb)
-        for i in 0..<10 { try write(root + "/Renders/take-\(i).mov", UnsafeRawBufferPointer(near), tweakLast: UInt8(i)) }
-        near.deallocate()
+        try withRandomBytes(128 * mb) { near in
+            for i in 0..<10 { try write(root + "/Renders/take-\(i).mov", near, tweakLast: UInt8(i)) }
+        }
         print(String(format: "bench: wrote the files in %.1f s", Date().timeIntervalSince(made)))
 
         let facts = VolumeFacts(name: "Bench", mountPath: root, capacity: 1 << 40, free: 1 << 39, isBoot: false)

@@ -26,8 +26,8 @@ struct ArcTextTests {
     func sharedOutlines() throws {
         let one = GlyphLine.make("oxo", font: font), other = GlyphLine.make("xo", font: font)
         let last = try #require(one.glyphs[2].outline)
-        #expect(try #require(other.glyphs[1].outline) === last, "the o that ends each line is the same outline")
-        #expect(try #require(GlyphLine.make("o", font: font).glyphs[0].outline) === last)
+        #expect(other.glyphs[1].outline === last, "the o that ends each line is the same outline")
+        #expect(GlyphLine.make("o", font: font).glyphs[0].outline === last)
         let x = try #require(one.glyphs[1].outline)
         #expect(x !== last && x.boundingBoxOfPath != last.boundingBoxOfPath, "an x is another outline")
         #expect(abs(last.boundingBoxOfPath.midX) < 1.5, "and each still sits around its own middle")

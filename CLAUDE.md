@@ -6,7 +6,7 @@
 the middle of the ring, the path bar, the window's title, switching between Free Up and Backup, names (on the ring and
 in lists), pointing at a piece, and colours. Each part has a decision log
 of what the owner decided, when and why. The values live in code in one place each (the middle's in `CentreGrid`,
-`Sources/Headroom/UI/MapLabels.swift`).
+`Sources/Headroom/UI/CentreName.swift`).
 
 - Before changing anything in one of these parts, read its spec and its decision log. Where a part has no spec, read
   its file's commit history for decisions before changing it.

@@ -134,17 +134,12 @@ extension NodeSet: SunburstNodeSet {}
 extension RingSizes {
     /// Picked in View › Rings and kept for the next launch. For one run only: `--args -ringDepth 8 -ringStyle adaptive`.
     static var saved: RingSizes {
-        let defaults = UserDefaults.standard
-        let depth = defaults.integer(forKey: depthKey)
-        let style = defaults.string(forKey: styleKey).flatMap(RingStyle.init(rawValue:))
-        return RingSizes(depth: depth == 0 ? RingSizes().depth : min(max(depth, 1), most), style: style ?? RingSizes().style)
+        WindowPreferences().ringSizes()
     }
 
     /// Only what changed, so a setting given for one run isn't kept.
     func save(changedFrom old: RingSizes) {
-        if depth != old.depth { UserDefaults.standard.set(depth, forKey: Self.depthKey) }
-        if style != old.style { UserDefaults.standard.set(style.rawValue, forKey: Self.styleKey) }
+        WindowPreferences().save(ringSizes: self, changedFrom: old)
     }
 
-    private static let depthKey = "ringDepth", styleKey = "ringStyle"
 }

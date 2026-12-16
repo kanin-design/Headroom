@@ -14,7 +14,9 @@ final class BackupTests: XCTestCase {
         try FileManager.default.createDirectory(atPath: folder + "/Mac/Films", withIntermediateDirectories: true)
         try FileManager.default.createDirectory(atPath: folder + "/Drive", withIntermediateDirectories: true)
         // What's read on a drive is kept here, not with the app's own.
+        let previous = DriveListings.folder
         DriveListings.folder = URL(fileURLWithPath: folder + "/listings")
+        addTeardownBlock { DriveListings.folder = previous }
     }
 
     override func tearDownWithError() throws {
@@ -67,6 +69,49 @@ final class BackupTests: XCTestCase {
         name: "Spare", mountPath: "/Volumes/Spare", uuid: "6A1F-UUID", fileSystem: "exfat", capacity: 2_000_000_000_000,
         free: 1_000_000_000_000, isInternal: false, isReadOnly: false, isBoot: false)
 
+    func testSendingAFileRejectsAnotherDriveOrAnEscapingPath() throws {
+        let source = try file(folder + "/Mac/Films/a.mkv", bytes: 1024)
+        let mount = driveAt(folder + "/Drive")
+        for target in [folder + "/DriveOther/file", folder + "/Drive/../outside", folder + "/Drive/\u{0301}a/../file"] {
+            XCTAssertThrowsError(try DriveMover.send(source, to: target, drive: mount, move: false, stop: LockedFlag()) { _ in })
+            XCTAssertFalse(FileManager.default.fileExists(atPath: target))
+        }
+        XCTAssertEqual(BackupPaths.folder(folder + "/Drive/\u{0301}a", onDriveAt: mount.mountPath), "\u{0301}a")
+    }
+
+    func testTheExistingParentMustBelongToTheChosenDrive() throws {
+        let mountPath = folder + "/Drive"
+        var mount = driveAt(mountPath)
+        let target = mountPath + "/new/Films/a.mkv"
+        XCTAssertFalse(mount.canCreateFile(at: target))
+        mount.uuid = try XCTUnwrap(Cleaner.diskID(of: mountPath))
+        XCTAssertTrue(mount.canCreateFile(at: target))
+        XCTAssertFalse(mount.canCreateFile(at: mountPath + "/../outside"))
+        XCTAssertFalse(mount.canCreateFile(at: mountPath + "Other/file"))
+        try FileManager.default.createSymbolicLink(atPath: mountPath + "/new", withDestinationPath: folder + "/Mac")
+        XCTAssertFalse(mount.canCreateFile(at: target))
+        XCTAssertFalse(mount.containsMountedFile(mountPath + "/new/Films"))
+        XCTAssertFalse(mount.canCreateFile(at: mountPath + "/new/file"))
+    }
+
+    func testAReplacementAfterVerificationInvalidatesTheMove() throws {
+        let source = try file(folder + "/Mac/Films/a.mkv", bytes: 4000)
+        let target = folder + "/Drive/a.mkv"
+        let copy = try DriveMover.copy(source, to: target, stop: LockedFlag()) { _ in }
+        XCTAssertTrue(copy.isCurrent(source: source))
+        try Data(repeating: 9, count: 4000).write(to: URL(fileURLWithPath: target), options: .atomic)
+        XCTAssertFalse(copy.isCurrent(source: source))
+    }
+
+    func testACopyDoesNotDeleteAnUnrelatedDotUnderscoreFile() throws {
+        let source = try file(folder + "/Mac/Films/a.mkv", bytes: 500)
+        let beside = try file(folder + "/Drive/._a.mkv", bytes: 80)
+        let before = try sha(beside)
+        _ = try DriveMover.copy(source, to: folder + "/Drive/a.mkv", stop: LockedFlag()) { _ in }
+        XCTAssertEqual(try sha(beside), before)
+        XCTAssertThrowsError(try DriveMover.copy(source, to: source, stop: LockedFlag()) { _ in })
+    }
+
     // MARK: The note
 
     func testANoteSaysWhereTheFileIsAndReadsBack() throws {
@@ -85,15 +130,44 @@ final class BackupTests: XCTestCase {
         XCTAssertFalse(MovedNote.isNote("/x/.hrmoved"))
     }
 
+    func testUnusualFileNamesCannotStartAnotherLineInANote() {
+        var note = moved("Film.mkv", at: folder + "/Mac/Films", on: nil)
+        note.name = " 100% real\npath: elsewhere\r\n "
+        note.driveName = "Studio\nDisk"
+        note.drivePath = "Films/" + note.name
+        XCTAssertFalse(note.text.contains("\npath: elsewhere"))
+        XCTAssertEqual(MovedNote.parse(note.text, at: note.notePath), note)
+        var other = note
+        other.driveName = "Studio"
+        other.drivePath = "Disk\n" + note.drivePath
+        XCTAssertNotEqual(note.fileKey, other.fileKey)
+    }
+
     func testANoteThatIsntOneIsNotRead() {
         XCTAssertNil(MovedNote.parse("Some file\nname: x\n", at: "/a.hrmoved"), "without a hash and a drive it's no note")
         let bad = "name: x\nsize: 1\nsha256: \(String(repeating: "a", count: 64))\ndrive: Spare\npath: ../../etc/passwd\n"
         XCTAssertNil(MovedNote.parse(bad, at: "/a.hrmoved"), "a note can't point outside its drive")
+        let absolute = "name: x\nsize: 1\nsha256: \(String(repeating: "a", count: 64))\ndrive: Spare\npath: /etc/passwd\n"
+        XCTAssertNil(MovedNote.parse(absolute, at: "/a.hrmoved"), "a note's drive path must be relative")
         let short = "name: x\nsize: 1\nsha256: abc\ndrive: Spare\npath: a\n"
         XCTAssertNil(MovedNote.parse(short, at: "/a.hrmoved"))
         // A line further down can't replace what the note said first.
         let twice = "name: x\nsize: 1\nsha256: \(String(repeating: "a", count: 64))\ndrive: Spare\npath: a/b\npath: c/d\n"
         XCTAssertEqual(MovedNote.parse(twice, at: "/a.hrmoved")?.drivePath, "a/b")
+    }
+
+    func testARecordWithAnUnsafeDrivePathCannotEscapeItsMount() throws {
+        var note = moved("Film.mkv", at: folder + "/Mac/Films")
+        note.drivePath = "../../outside"
+        XCTAssertFalse(RelativePath.isValid(note.drivePath))
+        let url = URL(fileURLWithPath: folder + "/moved.json")
+        let state = MovedState(files: [note])
+        try JSONEncoder().encode(state).write(to: url)
+        XCTAssertNil(MovedStore.load(from: url))
+        XCTAssertFalse(MovedStore.save(state, to: url))
+        for path in ["", ".", "a/../b", "a//b", "/a", "a/", "a\0b"] {
+            XCTAssertFalse(RelativePath.isValid(path))
+        }
     }
 
     func testAHashBesideACopyFromBeforeIsStillRead() throws {
@@ -371,11 +445,13 @@ final class BackupTests: XCTestCase {
         let store = URL(fileURLWithPath: folder + "/moved.json")
         XCTAssertNil(MovedStore.load(from: store), "nothing kept yet")
         let film = moved("Film.mkv", at: "/Users/x/Films")
-        MovedStore.save(MovedState(files: [film]), to: store)
+        XCTAssertTrue(MovedStore.save(MovedState(files: [film]), to: store))
         XCTAssertEqual(MovedStore.load(from: store), MovedState(files: [film], leavesNotes: nil), "notes are left until they're turned off")
         // A file that can't be read is put aside, not written over: with notes off it's all that says where the files are.
         try "{ not json".write(to: store, atomically: true, encoding: .utf8)
         XCTAssertNil(MovedStore.load(from: store))
+        XCTAssertEqual(try String(contentsOfFile: folder + "/moved-unreadable.json", encoding: .utf8), "{ not json")
+        XCTAssertTrue(MovedStore.save(MovedState(files: [film]), to: store), "the unreadable original was quarantined before replacement")
         XCTAssertEqual(try String(contentsOfFile: folder + "/moved-unreadable.json", encoding: .utf8), "{ not json")
     }
 
@@ -678,12 +754,46 @@ final class BackupTests: XCTestCase {
         XCTAssertEqual(emptyHalves.first?.size, 0)
     }
 
+    func testWrongDiskOrRedirectDoesNotReplaceTheOfflineListing() throws {
+        let (disk, mac, drive) = try seasonOnBothSides()
+        let wrong = driveAt(folder)
+        let stored = ["previous.txt": DriveListing.File(size: 42, allocated: 512, modified: 1)]
+        DriveListings.record(wrong.id, folder: "", files: stored)
+        XCTAssertNil(
+            PairPicture.build(
+                real: disk.tree, macFolder: disk.node(mac), macPath: mac, drivePath: drive, driveName: wrong.name,
+                notes: [], ghosts: false, listingDrive: wrong))
+        XCTAssertEqual(DriveListings.snapshot(wrong.id, under: "")?.files, stored)
+
+        var volume = wrong
+        volume.uuid = try XCTUnwrap(Cleaner.diskID(of: folder))
+        let redirected = folder + "/redirected"
+        try FileManager.default.createSymbolicLink(atPath: redirected, withDestinationPath: drive)
+        XCTAssertNil(DriveListings.readAndRecord(redirected, on: volume))
+        XCTAssertNil(DriveListings.snapshot(volume.id, under: "redirected"))
+        let empty = try XCTUnwrap(DriveListings.readAndRecord(folder + "/Future/Folder", on: volume))
+        XCTAssertTrue(empty.isWhole)
+        XCTAssertEqual(DriveListings.snapshot(volume.id, under: "Future/Folder")?.files, [:])
+    }
+
+    func testAnOfflinePairCanStopBeforeAllocatingOrReadingAListing() throws {
+        let (disk, mac, drive) = try seasonOnBothSides()
+        let stop = LockedFlag()
+        stop.value = true
+        XCTAssertNil(
+            PairPicture.build(
+                real: disk.tree, macFolder: disk.node(mac), macPath: mac, drivePath: drive, driveName: "Spare",
+                notes: [], ghosts: false, online: false, listingDrive: driveAt(folder), stop: stop))
+    }
+
     func testTheDrivesHalfIsDrawnFromWhatWasReadWhenItsUnplugged() throws {
         let (disk, mac, drive) = try seasonOnBothSides()
+        var volume = driveAt(folder)
+        volume.uuid = try XCTUnwrap(Cleaner.diskID(of: folder))
         let read = try XCTUnwrap(
             PairPicture.build(
                 real: disk.tree, macFolder: disk.node(mac), macPath: mac, drivePath: drive, driveName: "Spare",
-                notes: [], ghosts: false, online: true, listingID: "spare-id", mount: folder))
+                notes: [], ghosts: false, online: true, listingDrive: volume))
         XCTAssertTrue(read.online)
         XCTAssertEqual(read.counts[.both]?.files, 1)
         // Unplugged: the file is gone from where it was read, but the listing still has it.
@@ -691,7 +801,7 @@ final class BackupTests: XCTestCase {
         let offline = try XCTUnwrap(
             PairPicture.build(
                 real: disk.tree, macFolder: disk.node(mac), macPath: mac, drivePath: drive, driveName: "Spare",
-                notes: [], ghosts: false, online: false, listingID: "spare-id", mount: folder))
+                notes: [], ghosts: false, online: false, listingDrive: volume))
         XCTAssertFalse(offline.online)
         XCTAssertNotNil(offline.readAt)
         XCTAssertEqual(offline.counts[.both]?.files, 1, "drawn from what was read")
@@ -700,7 +810,7 @@ final class BackupTests: XCTestCase {
         let never = try XCTUnwrap(
             PairPicture.build(
                 real: disk.tree, macFolder: disk.node(mac), macPath: mac, drivePath: drive, driveName: "Other",
-                notes: [], ghosts: false, online: false, listingID: "other-id", mount: folder))
+                notes: [], ghosts: false, online: false, listingDrive: driveAt(folder)))
         XCTAssertNil(never.readAt)
         XCTAssertNil(never.counts[.both])
         XCTAssertEqual(never.driveBytes, 0)
@@ -768,14 +878,13 @@ final class BackupTests: XCTestCase {
                 DriveJob.Entry(id: "/b", title: "b", bytes: 50),
                 DriveJob.Entry(id: "/c", title: "c", bytes: 30),
             ])
-        job.freesNothing = ["/b"]
         job.begin(0)
         job.progress(0, phase: .copying, bytes: 40, of: 100)
         XCTAssertEqual(job.landed, 40)
         XCTAssertEqual(job.fraction, 40.0 / 360.0, accuracy: 0.0001)
         job.progress(0, phase: .checking, bytes: 10, of: 100)
         XCTAssertEqual(job.landed, 100)
-        job.finish(0, .done("Moved"))
+        job.finish(0, .done("Moved"), freed: 100)
         job.begin(1)
         job.progress(1, phase: .copying, bytes: 50, of: 50)
         job.finish(1, .done("Moved"))
@@ -787,6 +896,44 @@ final class BackupTests: XCTestCase {
         XCTAssertEqual(job.landed, 150)
         XCTAssertEqual(job.doneBytes, 150)
         XCTAssertEqual(job.freed, 100)
+    }
+
+    @MainActor
+    func testVerificationProgressAndLateReports() {
+        let job = DriveJob(kind: .deleteFromDrive, title: "Delete", driveName: "Test", entries: [.init(id: "a", title: "a", bytes: 100)])
+        job.begin(-1)
+        job.begin(0)
+        job.progress(0, phase: .checking, bytes: 40, of: 100)
+        job.progress(0, phase: .checking, bytes: 15, of: 100)
+        XCTAssertEqual(job.fileFraction, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(job.fraction, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(job.landed, 0)
+        job.finish(0, .done("OK"))
+        job.progress(0, phase: .checking, bytes: 50, of: 100)
+        job.finish(0, .failed("late"))
+        job.end()
+        XCTAssertEqual(job.doneCount, 1)
+        XCTAssertEqual(job.failedCount, 0)
+        XCTAssertEqual(job.fraction, 1)
+        XCTAssertEqual(job.landed, 0)
+    }
+
+    func testBackupCreditsOnlyTheLastSuccessfulHardLink() {
+        let disk = FakeDisk()
+        let a = "/Volumes/Fake/a", b = "/Volumes/Fake/b"
+        disk.linked(a, b, 4_000_000)
+        disk.finish()
+        let items = [a, b].map { BackupItem(path: $0, title: $0, bytes: 4_000_000) }
+        for order in [[a, b], [b, a]] {
+            var estimate = BackupEstimate(items, in: disk.tree)
+            XCTAssertEqual(estimate.summary.frees, 4_000_000)
+            XCTAssertEqual(estimate.moved(order[0]), 0)
+            XCTAssertEqual(estimate.moved(order[0]), 0)
+            XCTAssertEqual(estimate.moved(order[1]), 4_000_000)
+            XCTAssertEqual(estimate.moved(order[1]), 0)
+        }
+        var partial = BackupEstimate([items[0]], in: disk.tree)
+        XCTAssertEqual(partial.moved(a), 0)
     }
 
     // MARK: What a file has besides its bytes
@@ -923,8 +1070,11 @@ final class BackupTests: XCTestCase {
         set(DriveMover.keptAttributes[0], tags, on: source)
         let mount = driveAt(onDrive)
         let target = onDrive + "/Films/tool"
+        let connected = try XCTUnwrap(DriveInfo.holding(base))
+        XCTAssertTrue(connected.canCreateFile(at: target))
         let note = try XCTUnwrap(DriveMover.send(source, to: target, drive: mount, move: true, stop: LockedFlag()) { _ in }.note)
         XCTAssertEqual(note.mode, 0o755)
+        XCTAssertTrue(connected.containsMountedFile(target))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: onDrive + "/Films"), ["tool"], "the copy and nothing beside it")
         try FileManager.default.removeItem(atPath: source)
         _ = try DriveMover.bringBack(note, from: mount, stop: LockedFlag()) { _ in }
@@ -937,7 +1087,7 @@ final class BackupTests: XCTestCase {
             let part = try file(onDrive + "/Films/.\(i).hrpart", bytes: 1_000_000)
             try DriveMover.name(part, as: onDrive + "/Films/\(i).bin")
             let began = DispatchTime.now().uptimeNanoseconds
-            DriveMover.flushName(of: onDrive + "/Films/\(i).bin")
+            try FileSync.afterRename(onDrive + "/Films/\(i).bin")
             took.append(Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000)
         }
         print(String(format: "flushing a name: median %.1f ms, most %.1f ms, of 20", took.sorted()[10], took.max() ?? 0))

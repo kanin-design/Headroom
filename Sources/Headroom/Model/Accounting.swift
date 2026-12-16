@@ -45,14 +45,11 @@ enum Accounting {
                 a = up
             }
         }
-        var start = 0
-        while start < links.count {
-            var end = start + 1
-            while end < links.count && links[end].key == links[start].key { end += 1 }
-            defer { start = end }
+        tree.relatedLinks(to: node) { group in
+            let start = group.lowerBound
             var anyInside = false, countedInside = false
             var outside: UInt32?, counted: UInt32?
-            for i in start..<end {
+            for i in group {
                 let r = links[i]
                 if tree.isInside(r.dir, node) || r.file == node {
                     anyInside = true
@@ -62,7 +59,7 @@ enum Accounting {
                     if r.counted { counted = r.dir }
                 }
             }
-            guard anyInside else { continue }
+            guard anyInside else { return }
             let bytes = links[start].bytes
             if countedInside, let outside {
                 story.sharedOut &+= bytes
@@ -353,20 +350,10 @@ enum Accounting {
         for id in set.tops { total &+= tree.totals[Int(id)] }
         let links = tree.links
         guard !links.isEmpty else { return total }
-        var start = 0
-        while start < links.count {
-            var end = start + 1
-            while end < links.count && links[end].key == links[start].key { end += 1 }
-            defer { start = end }
-            var all = true, countedInside = false
-            for i in start..<end {
-                if set.holds(links[i]) {
-                    if links[i].counted { countedInside = true }
-                } else {
-                    all = false
-                }
+        set.countedLinks { group in
+            if group.contains(where: { !set.holds(links[$0]) }) {
+                total &-= min(total, links[group.lowerBound].bytes)
             }
-            if countedInside && !all { total = total &- min(total, links[start].bytes) }
         }
         return total
     }

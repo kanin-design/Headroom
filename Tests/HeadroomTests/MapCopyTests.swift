@@ -25,6 +25,21 @@ final class MapCopyTests: XCTestCase {
         }
     }
 
+    func testCopyingMappedPagesLeavesBothSidesIndependentAndTheTailUntouched() {
+        let count = 100_003
+        let source = Mapped<UInt32>(repeating: 42, count: count + 1)
+        let destination = Mapped<UInt32>(repeating: 88, count: count + 1)
+        copyMappedPages(from: source.base, to: destination.base, count: count)
+        XCTAssertEqual(destination[count], 88, "Do not write past the final record")
+        for i in [0, 4095, 4096, count - 2, count - 1] {
+            XCTAssertEqual(destination[i], 42)
+            source[i] = 4
+            XCTAssertEqual(destination[i], 42)
+            destination[i] = 5
+            XCTAssertEqual(source[i], 4)
+        }
+    }
+
     func testACopyReadsTheSame() {
         for packed in [true, false] {
             let disk = disk(packed: packed)

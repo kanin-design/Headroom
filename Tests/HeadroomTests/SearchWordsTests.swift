@@ -188,6 +188,13 @@ final class SearchWordsTests: XCTestCase {
         }
     }
 
+    func testFirstWithNoRequestedResultsIsEmpty() {
+        let d = disk()
+        let found = Search.run("a", in: d.tree)
+        XCTAssertEqual(Search.first(0, of: found, by: .name, in: d.tree), [])
+        XCTAssertEqual(Search.first(-1, of: found, by: .size, in: d.tree), [])
+    }
+
     func testWhatItTakesCountsAFolderAndWhatsInItOnce() {
         let d = disk()
         // Breaking Bad, and an episode inside it.

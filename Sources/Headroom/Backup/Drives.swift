@@ -186,12 +186,15 @@ enum BackupPaths {
     static func folder(_ path: String, onDriveAt top: String) -> String? {
         if path == top { return "" }
         let start = top == "/" ? "/" : top + "/"
+        // A combining mark at the beginning of a name can make its separator part of a Swift Character.
+        if path.utf8.starts(with: start.utf8) { return String(decoding: path.utf8.dropFirst(start.utf8.count), as: UTF8.self) }
         return path.hasPrefix(start) ? String(path.dropFirst(start.count)) : nil
     }
 
     /// The path from the drive's top, as a note keeps it.
-    static func fromDriveTop(_ absolute: String, mount: String) -> String {
-        mount == "/" ? String(absolute.dropFirst()) : String(absolute.dropFirst(mount.count + 1))
+    static func fromDriveTop(_ absolute: String, mount: String) -> String? {
+        guard let path = folder(absolute, onDriveAt: mount), RelativePath.isValid(path, allowRoot: true) else { return nil }
+        return path
     }
 }
 
@@ -284,16 +287,7 @@ struct BackupState: Codable, Equatable {
 }
 
 enum BackupStore {
-    private static var url: URL { AppData.folder.appendingPathComponent("backup.json") }
-
-    static func load() -> BackupState {
-        guard let data = try? Data(contentsOf: url), let state = try? JSONDecoder().decode(BackupState.self, from: data) else { return BackupState() }
-        return state
-    }
-
-    static func save(_ state: BackupState) {
-        guard let data = try? JSONEncoder().encode(state) else { return }
-        let target = url
-        Saves.queue.async { try? data.write(to: target, options: .atomic) }
-    }
+    private static let store = SavedJSON<BackupState>(AppData.folder.appendingPathComponent("backup.json"))
+    static func load() -> BackupState { store.load() ?? BackupState() }
+    static func save(_ state: BackupState, onFailure: SavedJSON<BackupState>.FailureHandler? = nil) { store.save(state, onFailure: onFailure) }
 }

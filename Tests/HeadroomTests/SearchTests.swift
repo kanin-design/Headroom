@@ -74,4 +74,48 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(found("zz"), [])
         XCTAssertEqual(found("økonomø"), [])
     }
+
+    func testNarrowFolderMatchesFilteringTheWholeDiskInStableOrder() {
+        let disk = FakeDisk()
+        let scope = "/Volumes/Fake/Source/Camera"
+        for i in 0..<8 { disk.file(scope + "/Café/take-\(i).PNG", 9_000_000) }
+        disk.file(scope + "/cafe\u{301}.png", 6_000_000)
+        disk.file(scope + "/favourite.png.bak", 10_000_000)
+        for i in 0..<600 { disk.file("/Volumes/Fake/Elsewhere/take-\(i).png", 6_000_000) }
+        disk.finish()
+        let tree = disk.tree
+        let folder = disk.node(scope)
+        XCTAssertLessThan(Int(tree.dfsSize[Int(folder)]), tree.count / 16)
+        for text in ["take", ".png", "take .png", "camera take", "source café .png", "cafe\u{301}", "take-2", "png", "camera", "absent"] {
+            let reference = Search.run(text, in: tree).filter { $0 != folder && tree.isInside($0, folder) }
+            XCTAssertEqual(Search.run(text, in: tree, within: folder), reference, text)
+        }
+        let stopped = StopFlag()
+        stopped.set()
+        XCTAssertTrue(Search.run("take", in: tree, within: folder, stop: stopped).isEmpty)
+        XCTAssertTrue(Search.run("take", in: tree, within: .max).isEmpty)
+    }
+
+    func testParallelMatchesRetainMapOrderForEveryTie() {
+        let large = FakeDisk()
+        var photo: [UInt32] = []
+        var all: [UInt32] = []
+        for i in 0..<34_000 {
+            let kind = i.isMultiple(of: 3) ? "photo" : "other"
+            let node = large.file("/Volumes/Fake/Group/\(kind)-\(i).bin", 8_000_000)
+            if kind == "photo" { photo.append(node) }
+            all.append(node)
+        }
+        large.finish()
+        XCTAssertEqual(Search.run("photo", in: large.tree), photo)
+        XCTAssertEqual(Search.run(".bin", in: large.tree), all)
+        XCTAssertEqual(Search.run("group photo .bin", in: large.tree), photo)
+    }
+
+    func testEmbeddedZeroCannotMatchBetweenFileNames() {
+        for query in ["\0", "file\0", "one \0 two", ".t\0xt"] {
+            XCTAssertTrue(SearchQuery(query).isEmpty)
+            XCTAssertTrue(found(query).isEmpty)
+        }
+    }
 }

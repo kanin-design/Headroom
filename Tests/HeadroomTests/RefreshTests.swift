@@ -71,15 +71,16 @@ final class RefreshTests: XCTestCase {
     }
 
     /// The map, a watcher started from it as the app starts one, then the changes, then the refresh.
-    private func refresh(after change: () throws -> Void, line: UInt = #line) throws -> (map: DiskTree, scan: DiskScan) {
+    private func refresh(
+        waitingFor folders: Set<String>, after change: () throws -> Void, line: UInt = #line
+    ) throws -> (map: DiskTree, scan: DiskScan) {
         ageEverything()
         let map = try fullRead()
         let place = try XCTUnwrap(map.journal)
         let watcher = try XCTUnwrap(ChangeJournal.Watcher(from: place, roots: ChangeJournal.roots(of: map)))
         XCTAssertTrue(watcher.waitForHistory(timeout: 10), line: line)
         try change()
-        Thread.sleep(forTimeInterval: 1)
-        let taken = try XCTUnwrap(watcher.take(from: place), "the journal kept track", line: line)
+        let taken = try watcher.take(from: place, waitingFor: folders, line: line)
         XCTAssertNil(watcher.take(from: place), "a lot is only taken once", line: line)
         watcher.stop()
         let scan = newScan()
@@ -127,7 +128,8 @@ final class RefreshTests: XCTestCase {
 
     func testARefreshComesOutTheSameAsReadingEverything() throws {
         let fm = FileManager.default
-        let (map, scan) = try refresh {
+        let changed: Set<String> = [root, root + "/folder-1", root + "/folder-2/inner", root + "/folder-6/inner", root + "/folder-7/inner/deeper"]
+        let (map, scan) = try refresh(waitingFor: changed) {
             try write("folder-1/new.txt", bytes: 4096)
             try write("folder-2/inner/new-big.bin", bytes: 2 * megabyte)
             try fm.removeItem(atPath: root + "/folder-3")
@@ -149,7 +151,7 @@ final class RefreshTests: XCTestCase {
     }
 
     func testOnlyWhatChangedIsRead() throws {
-        let (map, scan) = try refresh { try write("folder-1/new.txt", bytes: 4096) }
+        let (map, scan) = try refresh(waitingFor: [root + "/folder-1"]) { try write("folder-1/new.txt", bytes: 4096) }
         XCTAssertFalse(scan.surprised)
         // The folder that changed, and the two with the linked file in them.
         XCTAssertLessThanOrEqual(scan.foldersToRead, 3)
@@ -158,7 +160,7 @@ final class RefreshTests: XCTestCase {
     }
 
     func testANewHardLinkToAFileThatWasCopiedMeansReadingEverything() throws {
-        let (_, scan) = try refresh {
+        let (_, scan) = try refresh(waitingFor: [root + "/folder-9"]) {
             try FileManager.default.linkItem(atPath: root + "/folder-8/inner/big.bin", toPath: root + "/folder-9/link.bin")
         }
         XCTAssertTrue(scan.surprised, "the file is still counted in the folder that was copied")
@@ -167,9 +169,54 @@ final class RefreshTests: XCTestCase {
     func testAHardLinkWithAPathOffTheMapIsKnown() throws {
         try FileManager.default.createDirectory(atPath: outside, withIntermediateDirectories: true)
         try FileManager.default.linkItem(atPath: root + "/folder-0/inner/big.bin", toPath: outside + "/big.bin")
-        let (map, scan) = try refresh { try write("folder-0/inner/new.txt", bytes: 4096) }
+        let (map, scan) = try refresh(waitingFor: [root + "/folder-0/inner"]) { try write("folder-0/inner/new.txt", bytes: 4096) }
         XCTAssertEqual(map.singleLinks.count, 1, "the map keeps the file it has only one path of")
         XCTAssertFalse(scan.surprised, "it isn't new")
         assertSame(scan.tree, try fullRead())
+    }
+
+    func testRemovingAndRestoringFolderUpdatesAliasTotals() throws {
+        let disk = FakeDisk()
+        disk.linked("/Volumes/Fake/source/file.bin", "/Volumes/Fake/alias/file.bin", 3 * UInt64(megabyte))
+        disk.finish()
+        let alias = try XCTUnwrap(disk.tree.find(path: "/Volumes/Fake/alias"))
+        let before = disk.tree.aliasTotals[0]
+        XCTAssertGreaterThan(before, 0)
+
+        disk.tree.remove(alias)
+        XCTAssertEqual(disk.tree.aliasTotals[0], 0)
+
+        disk.tree.restore(alias)
+        XCTAssertEqual(disk.tree.aliasTotals[0], before)
+    }
+}
+
+extension ChangeJournal.Watcher {
+    /// FSEvents can deliver a group of writes in several batches, particularly across sleep. Only pass through
+    /// changes the journal actually reported, and fail if the expected notifications never arrive.
+    func take(
+        from place: ChangeJournal.Place, waitingFor folders: Set<String>, file: StaticString = #filePath, line: UInt = #line
+    ) throws
+        -> (changes: ChangeJournal.Changes, next: ChangeJournal.Place)
+    {
+        let deadline = DispatchTime.now() + 10
+        var changes = ChangeJournal.Changes()
+        var next = place
+        while true {
+            let batch = try XCTUnwrap(take(from: next), "the journal kept track", file: file, line: line)
+            next = batch.next
+            changes.folders.formUnion(batch.changes.folders)
+            changes.everythingUnder.formUnion(batch.changes.everythingUnder)
+            let missing = folders.subtracting(changes.folders).filter { folder in
+                !changes.everythingUnder.contains { folder == $0 || folder.hasPrefix($0 + "/") }
+            }
+            if missing.isEmpty { break }
+            if DispatchTime.now() >= deadline {
+                XCTFail("Missing change notifications for \(missing.sorted())", file: file, line: line)
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return (changes, next)
     }
 }

@@ -10,9 +10,7 @@ public struct Lab: Sendable {
 
     /// Lightness, chroma and hue in degrees.
     public init(lch l: Float, _ c: Float, _ h: Float) {
-        self.l = l
-        a = c * cos(h * .pi / 180)
-        b = c * sin(h * .pi / 180)
+        self = HueAxis(h).colour(l, chroma: c)
     }
 
     /// How colourful it is: the distance from grey.
@@ -91,10 +89,34 @@ extension Lab {
 
     /// The strongest colour a Display P3 screen can show at this lightness and hue.
     public static func strongestChroma(lightness l: Float, hue h: Float) -> Float {
+        HueAxis(h).strongestChroma(l)
+    }
+}
+
+/// A hue stays fixed through the nine gamut probes and the final colour. Reuse its direction.
+private struct HueAxis {
+    private let a: Float
+    private let b: Float
+
+    init(_ degrees: Float) {
+        let radians = degrees * .pi / 180
+        a = cos(radians)
+        b = Self.sine(radians)
+    }
+
+    // In optimized builds a neighbouring sin and cos can turn into one sincos call, which
+    // rounds some components differently from the reference colours. Keep the scalar operations.
+    @inline(never) private static func sine(_ radians: Float) -> Float { sin(radians) }
+
+    func colour(_ lightness: Float, chroma: Float) -> Lab {
+        Lab(l: lightness, a: chroma * a, b: chroma * b)
+    }
+
+    func strongestChroma(_ lightness: Float) -> Float {
         var low: Float = 0, high: Float = 0.4
         for _ in 0..<9 {
             let middle = (low + high) / 2
-            let c = Lab(lch: l, middle, h).unclampedP3
+            let c = colour(lightness, chroma: middle).unclampedP3
             if min(c.x, c.y, c.z) < 0 || max(c.x, c.y, c.z) > 1 { high = middle } else { low = middle }
         }
         return low
@@ -201,7 +223,8 @@ public struct BranchColours<Tree: SunburstTree> {
         }
         // Strength is measured at the hue's own lightness. Measured further out, where the screen has less room for
         // colour, the outer rings would fade to cream.
-        colours[id] = Lab(lch: min(lightness, 0.93), strength * Lab.strongestChroma(lightness: base, hue: hue), hue)
+        let axis = HueAxis(hue)
+        colours[id] = axis.colour(min(lightness, 0.93), chroma: strength * axis.strongestChroma(base))
 
         guard !isFile, tree.firstChild(of: id) != 0, depth < branchDrift.count else { return }
         let reach = branchDrift[depth]
@@ -334,12 +357,19 @@ public struct SunburstPalette: Sendable, Hashable, Identifiable {
         switch kind {
         case .dynamic:
             let h = hue(index), l = Lab.spectrumLightness(h)
-            return Lab(lch: l, 0.95 * Lab.strongestChroma(lightness: l, hue: h), h)
+            let axis = HueAxis(h)
+            return axis.colour(l, chroma: 0.95 * axis.strongestChroma(l))
         case .fixed(let colours):
             guard !colours.isEmpty else { return .slate }
-            let c = colours[((index % colours.count) + colours.count) % colours.count]
+            let c = colours[Self.place(index, in: colours.count)]
             return Lab(l: c.x, a: c.y, b: c.z)
         }
+    }
+
+    /// Normalize each stored index before comparing it. Their difference can overflow.
+    private static func place(_ index: Int, in count: Int) -> Int {
+        let remainder = index % count
+        return remainder < 0 ? remainder + count : remainder
     }
 
     /// Whether the colours at two places in the order are too alike to sit next to each other on the ring.
@@ -348,7 +378,7 @@ public struct SunburstPalette: Sendable, Hashable, Identifiable {
         case .dynamic(let from, let through):
             return SunburstHues.apart(hue(i), hue(j)) < min(SunburstHues.neighbourGap, (through - from) * 0.2)
         case .fixed(let colours):
-            return colours.count > 1 && (i - j) % colours.count == 0
+            return colours.count > 1 && Self.place(i, in: colours.count) == Self.place(j, in: colours.count)
         }
     }
 

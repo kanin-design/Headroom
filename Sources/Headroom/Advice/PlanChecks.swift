@@ -225,6 +225,7 @@ enum PlanChecks {
     ) -> [String: ItemCheck] {
         let open = OpenFiles.snapshot()
         var out: [String: ItemCheck] = [:]
+        var volumes: [dev_t: String] = [:]
         let fm = FileManager.default
         let maxAge: TimeInterval = fresh ? 0 : 60
         // Whether anything changed inside each planned folder: all of them read at once, before they're gone through.
@@ -256,9 +257,22 @@ enum PlanChecks {
             }
             var missing = 0
             var present: [String] = []
+            var differentDisk: String?
             for path in item.paths {
                 var info = stat()
-                if lstat(path, &info) == 0 { present.append(path) } else { missing += 1 }
+                guard lstat(path, &info) == 0 else {
+                    missing += 1
+                    continue
+                }
+                present.append(path)
+                // Check each device in multi-path selections. Asking the system for a UUID per file is costly.
+                if let wanted = item.diskID, differentDisk == nil {
+                    if volumes[info.st_dev] == nil {
+                        let location = info.st_mode & S_IFMT == S_IFLNK ? (path as NSString).deletingLastPathComponent : path
+                        volumes[info.st_dev] = Cleaner.diskID(of: location)
+                    }
+                    if volumes[info.st_dev] != wanted { differentDisk = path }
+                }
             }
             if present.isEmpty {
                 check.problems.append(.gone)
@@ -266,9 +280,8 @@ enum PlanChecks {
                 continue
             }
             if missing > 0 { check.problems.append(.someGone(missing)) }
-            // The same name doesn't make it the same disk.
-            if let wanted = item.diskID, let found = Cleaner.diskID(of: present[0]), wanted != found {
-                check.problems.append(.differentDisk(Cleaner.diskName(of: present[0])))
+            if let different = differentDisk {
+                check.problems.append(.differentDisk(Cleaner.diskName(of: different)))
                 out[item.id] = check
                 continue
             }

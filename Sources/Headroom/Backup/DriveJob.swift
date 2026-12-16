@@ -41,6 +41,12 @@ final class DriveJob {
     let passes: UInt64
     /// Everything that's read, for all the files.
     let work: UInt64
+    let totalBytes: UInt64
+    private(set) var doneCount = 0
+    private(set) var failedCount = 0
+    private(set) var doneBytes: UInt64 = 0
+    private(set) var freed: UInt64 = 0
+    private var completed = 0
     private(set) var workDone: UInt64 = 0
     /// Bytes a second, smoothed, so the time left doesn't jump about.
     private(set) var speed: Double = 0
@@ -52,8 +58,6 @@ final class DriveJob {
         var free: UInt64
     }
     var room: Room?
-    /// What frees nothing on the Mac when it's moved: a hard link or a clone whose other copy stays. By entry.
-    var freesNothing: Set<String> = []
     /// Who picked what's being moved, when an agent did.
     var agent: String?
     /// What's been written to where it goes so far: every file copied there, and as much as has gone of the one it's on.
@@ -68,21 +72,18 @@ final class DriveJob {
         self.driveName = driveName
         self.entries = entries
         passes = kind == .verify || kind == .deleteFromDrive ? 1 : 2
-        work = max(entries.reduce(0) { $0 &+ $1.bytes } * passes, 1)
+        totalBytes = entries.reduce(0) { $0.addingClamped($1.bytes) }
+        work = max(passes == 1 ? totalBytes : totalBytes.addingClamped(totalBytes), 1)
     }
 
     var isRunning: Bool { finished == nil }
     var fraction: Double { min(Double(workDone) / Double(work), 1) }
-    var doneCount: Int { entries.filter { if case .done = $0.step { true } else { false } }.count }
-    var failedCount: Int { entries.filter { if case .failed = $0.step { true } else { false } }.count }
-    var doneBytes: UInt64 { entries.reduce(0) { if case .done = $1.step { $0 &+ $1.bytes } else { $0 } } }
     private var wasStopped: Bool { stop.value }
-    /// What's been freed on the Mac so far: what's moved, less what had another copy that stays.
-    var freed: UInt64 {
-        guard kind == .move else { return 0 }
-        return entries.reduce(0) { sum, entry in
-            if case .done = entry.step, !freesNothing.contains(entry.id) { sum &+ entry.bytes } else { sum }
-        }
+
+    var fileFraction: Double {
+        guard let current else { return 0 }
+        let inFile = workDone - min(workDone, doneBeforeCurrent)
+        return min(Double(inFile) / max(Double(entries[current].bytes) * Double(passes), 1), 1)
     }
 
     /// Seconds left at the speed it's going, once there's a speed to go by.
@@ -92,30 +93,42 @@ final class DriveJob {
     }
 
     func begin(_ index: Int) {
-        guard index < entries.count else { return }
+        guard isRunning, entries.indices.contains(index), entries[index].step == .waiting else { return }
         current = index
         doneBeforeCurrent = workDone
-        entries[index].step = kind == .verify ? .checking : .copying
+        entries[index].step = passes == 1 ? .checking : .copying
     }
 
-    /// How far the file it's on has got: copying is the first read, checking the copy the second.
+    /// Reports are posted asynchronously and can arrive late or out of order.
     func progress(_ index: Int, phase: DriveMover.Progress.Phase, bytes: UInt64, of size: UInt64) {
-        guard index < entries.count, !entries[index].step.isOver else { return }
-        let inFile = kind == .verify ? bytes : (phase == .copying ? bytes : size &+ bytes)
-        workDone = doneBeforeCurrent &+ min(inFile, size &* passes)
-        if kind != .verify { landed = landedBefore &+ (phase == .copying ? min(bytes, size) : size) }
-        let step: Step = kind == .verify || phase == .checking ? .checking : .copying
-        if entries[index].step != step { entries[index].step = step }
+        guard current == index, !entries[index].step.isOver else { return }
+        let checking = passes == 1 || phase == .checking
+        if !checking && entries[index].step == .checking { return }
+        let read = min(bytes, size)
+        let inFile = passes == 2 && checking ? size.addingClamped(read) : read
+        workDone = max(workDone, doneBeforeCurrent.addingClamped(inFile))
+        if passes == 2 { landed = max(landed, landedBefore.addingClamped(checking ? size : read)) }
+        if checking, entries[index].step != .checking { entries[index].step = .checking }
         sample()
     }
 
-    func finish(_ index: Int, _ step: Step) {
-        guard index < entries.count else { return }
+    func finish(_ index: Int, _ step: Step, freed released: UInt64 = 0) {
+        guard current == index, !entries[index].step.isOver, step.isOver else { return }
+        let bytes = entries[index].bytes
         entries[index].step = step
-        workDone = doneBeforeCurrent &+ entries[index].bytes &* passes
+        completed += 1
+        workDone = doneBeforeCurrent.addingClamped(passes == 1 ? bytes : bytes.addingClamped(bytes))
         doneBeforeCurrent = workDone
+        current = nil
+        if case .done = step {
+            doneCount += 1
+            doneBytes = doneBytes.addingClamped(bytes)
+            if kind == .move { freed = freed.addingClamped(released) }
+            if passes == 2 { landedBefore = landedBefore.addingClamped(bytes) }
+        } else if case .failed = step {
+            failedCount += 1
+        }
         // A copy that failed is taken away again, so only what's done stays landed.
-        if case .done = step, kind != .verify { landedBefore &+= entries[index].bytes }
         landed = landedBefore
         sample()
     }
@@ -146,15 +159,19 @@ final class DriveJob {
             let seconds = finished.timeIntervalSince(started)
             var parts = [UIText.Inspector.Backup.took(Self.duration(seconds))]
             if kind != .deleteFromDrive, seconds >= 1, doneBytes > 0 {
-                parts.append(UIText.Inspector.Backup.perSecond(formatBytes(UInt64(Double(doneBytes) / seconds))))
+                parts.append(UIText.Inspector.Backup.perSecond(formatBytes(Self.rate(Double(doneBytes) / seconds))))
             }
             return parts.joined(separator: UIText.Shared.factsSeparator)
         }
-        let done = entries.filter(\.step.isOver).count
-        var parts = [UIText.Inspector.Backup.runProgress(done, of: entries.count)]
-        if speed > 0 { parts.append(UIText.Inspector.Backup.perSecond(formatBytes(UInt64(speed)))) }
+        var parts = [UIText.Inspector.Backup.runProgress(completed, of: entries.count)]
+        if speed > 0 { parts.append(UIText.Inspector.Backup.perSecond(formatBytes(Self.rate(speed)))) }
         if let left = timeLeft { parts.append(UIText.Inspector.Backup.timeLeft(Self.duration(left))) }
         return parts.joined(separator: UIText.Shared.factsSeparator)
+    }
+
+    private static func rate(_ value: Double) -> UInt64 {
+        guard value > 0 else { return 0 }
+        return value < Double(UInt64.max) ? UInt64(value) : .max
     }
 
     /// 12 s, 4 min, 1 h 5 min.
@@ -182,5 +199,12 @@ final class DriveJob {
         if failed > 0 { parts.append(UIText.Inspector.Backup.failedCount(failed)) }
         if wasStopped { parts.append(UIText.Inspector.Backup.wasStopped) }
         return parts.joined(separator: UIText.Shared.factsSeparator)
+    }
+}
+
+extension UInt64 {
+    fileprivate func addingClamped(_ other: UInt64) -> UInt64 {
+        let (sum, overflow) = addingReportingOverflow(other)
+        return overflow ? .max : sum
     }
 }

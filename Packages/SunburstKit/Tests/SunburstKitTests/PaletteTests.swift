@@ -3,6 +3,16 @@ import Testing
 
 @Suite("Palettes")
 struct PaletteTests {
+    @Test("Any stored index can be compared in a fixed palette")
+    func extremeIndices() {
+        let palette = SunburstPalette.fixed(id: "two", name: "Two", [Lab(l: 0.3, a: 0, b: 0), Lab(l: 0.7, a: 0, b: 0)])
+        #expect(palette.tooClose(0, .min))
+        #expect(palette.tooClose(-1, .max))
+        #expect(!palette.tooClose(.min, .max))
+        #expect(palette.colour(.min).l == 0.3)
+        #expect(palette.colour(.max).l == 0.7)
+    }
+
     @Test("Spectrum is the colours branches always had")
     func spectrumIsUnchanged() {
         for i in 0..<40 {

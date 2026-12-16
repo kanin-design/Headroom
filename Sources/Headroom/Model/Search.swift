@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// What was typed in the search field, read once. Words are found in a name or in the names of the folders above it, in
 /// any order, and the name itself has to hold at least one of them. Text in double quotes is one word, spaces and all.
@@ -14,6 +15,12 @@ struct SearchQuery: Equatable, Sendable {
     static let most = 16
 
     init(_ text: String) {
+        // File names never contain a zero. Passing it to the catalogue could search between two names.
+        guard !text.utf8.contains(0) else {
+            words = []
+            endings = []
+            return
+        }
         var words: [String] = [], endings: [String] = []
         func add(_ piece: String, quoted: Bool) {
             let folded = Search.fold(piece)
@@ -222,10 +229,21 @@ enum Search {
     }
 
     static func run(_ query: SearchQuery, in tree: DiskTree, within folder: UInt32 = 0, stop: StopFlag? = nil) -> [UInt32] {
-        guard !query.isEmpty else { return [] }
-        var found =
-            query.isOneWord
-            ? matches(query.words[0], in: tree, within: folder, stop: stop) : matchesAll(query, in: tree, within: folder, stop: stop)
+        guard !query.isEmpty, Int(folder) < tree.count, stop?.isSet != true else { return [] }
+        var found: [UInt32]
+        if folder != 0, Int(tree.dfsSize[Int(folder)]) < tree.count / 16 {
+            // Narrowing already knows how to match an arbitrary list, including the words in each ancestor.
+            // Child links follow display order. Restore map order among equal-size matches before the stable sort.
+            let candidates = tree.descendants(of: folder, stop: stop)
+            found = narrow(candidates, to: query, in: tree, stop: stop)
+            found.sort()
+        } else {
+            found =
+                query.isOneWord
+                ? matches(query.words[0], in: tree, within: folder, stop: stop)
+                : matchesAll(query, in: tree, within: folder, stop: stop)
+        }
+        guard stop?.isSet != true else { return [] }
         sortBySize(&found, in: tree)
         return found
     }
@@ -248,47 +266,77 @@ enum Search {
         return held
     }
 
+    /// Each worker sees an immutable map. Merge in node order so ties stay stable across runs.
+    private static func collect(_ count: Int, stop: StopFlag?, _ scan: @Sendable (Range<Int>) -> [UInt32]) -> [UInt32] {
+        guard count > 1 else { return [] }
+        let workers = min(6, count / 16_384)
+        guard workers > 1 else { return scan(1..<count) }
+        let result = Mutex([[UInt32]](repeating: [], count: workers))
+        DispatchQueue.concurrentPerform(iterations: workers) { worker in
+            if stop?.isSet == true { return }
+            let start = max(1, count * worker / workers)
+            let end = count * (worker + 1) / workers
+            let found = scan(start..<end)
+            result.withLock { $0[worker] = found }
+        }
+        if stop?.isSet == true { return [] }
+        var parts = result.withLock { slices in
+            defer { slices = [] }
+            return slices
+        }
+        var found: [UInt32] = []
+        found.reserveCapacity(parts.reduce(0) { $0 + $1.count })
+        for index in parts.indices {
+            found += parts[index]
+            parts[index] = []
+        }
+        return found
+    }
+
     /// More than one word, or an ending: the folders' words first, then each node for the words its folders don't have.
     @inline(never)
     private static func matchesAll(_ query: SearchQuery, in tree: DiskTree, within folder: UInt32, stop: StopFlag?) -> [UInt32] {
         let n = tree.count
         let bytes = SearchBytes(query)
-        let held = folderWords(bytes, in: tree, count: n)
-        let nodes = tree.nodes, names = tree.names
-        var found: [UInt32] = []
-        held.withUnsafeBufferPointer { held in
-            for i in 1..<max(n, 1) {
-                if i & 4095 == 0, stop?.isSet == true {
-                    found = []
-                    return
+        let masks = bytes.words == 0 ? [] : folderWords(bytes, in: tree, count: n)
+        return collect(n, stop: stop) { range in
+            let nodes = tree.nodes, names = tree.names
+            return masks.withUnsafeBufferPointer { held in
+                var found: [UInt32] = []
+                for i in range {
+                    if i & 4095 == 0, stop?.isSet == true { return [] }
+                    if folder != 0, i == Int(folder) || !tree.isInside(UInt32(i), folder) { continue }
+                    let node = nodes[i]
+                    if node.flags & (NodeFlag.anchor | NodeFlag.synthetic | NodeFlag.gone) != 0 { continue }
+                    if bytes.holds(
+                        UnsafePointer(names + Int(node.nameOffset)), Int(node.nameLength), above: held.isEmpty ? 0 : held[Int(node.parent)])
+                    {
+                        found.append(UInt32(i))
+                    }
                 }
-                if folder != 0, i == Int(folder) || !tree.isInside(UInt32(i), folder) { continue }
-                let node = nodes[i]
-                if node.flags & (NodeFlag.anchor | NodeFlag.synthetic | NodeFlag.gone) != 0 { continue }
-                if bytes.holds(UnsafePointer(names + Int(node.nameOffset)), Int(node.nameLength), above: held[Int(node.parent)]) {
-                    found.append(UInt32(i))
-                }
+                return found
             }
         }
-        return stop?.isSet == true ? [] : found
     }
 
     /// One word, in the map's own order. On its own, so nothing else is compiled into its loop over every node.
     @inline(never)
     private static func matches(_ query: String, in tree: DiskTree, within folder: UInt32, stop: StopFlag?) -> [UInt32] {
-        guard let matcher = Matcher(query, in: tree) else { return [] }
-        var found: [UInt32] = []
-        for i in 1..<max(tree.count, 1) {
-            if i & 4095 == 0, stop?.isSet == true { return [] }
-            if folder != 0, i == Int(folder) || !tree.isInside(UInt32(i), folder) { continue }
-            if matcher.holds(i) { found.append(UInt32(i)) }
+        collect(tree.count, stop: stop) { range in
+            guard let matcher = Matcher(query, in: tree) else { return [] }
+            var found: [UInt32] = []
+            for i in range {
+                if i & 4095 == 0, stop?.isSet == true { return [] }
+                if folder != 0, i == Int(folder) || !tree.isInside(UInt32(i), folder) { continue }
+                if matcher.holds(i) { found.append(UInt32(i)) }
+            }
+            return found
         }
-        return found
     }
 
     /// Biggest first, and among the same size in the map's own order. A few thousand are sorted as they are. With more,
     /// comparing two at a time has to look each one's size up again and again all over the table, so they're put in
-    /// order a byte of the size at a time, each size read once: a search for one letter took 15 ms, 10 of them sorting.
+    /// order a byte of the size at a time, usually reading each size once: a search for one letter took 15 ms, 10 of them sorting.
     /// Apart from the search's own loop: with this written into it, every search was a tenth slower.
     @inline(never)
     static func sortBySize(_ found: inout [UInt32], in tree: DiskTree) {
@@ -297,32 +345,44 @@ enum Search {
             found.sort { totals[Int($0)] > totals[Int($1)] }
             return
         }
-        typealias Sized = (size: UInt64, node: UInt32)
-        let a = UnsafeMutablePointer<Sized>.allocate(capacity: n), b = UnsafeMutablePointer<Sized>.allocate(capacity: n)
-        defer { a.deallocate(); b.deallocate() }
-        var all: UInt64 = 0, any: UInt64 = .max
+        // Keep the node and one half of the inverted size in eight bytes together. Swift's
+        // (UInt64, UInt32) occupies sixteen bytes. Most searches never need the upper size digits.
+        let a = vmAlloc(UInt64.self, n), b = vmAlloc(UInt64.self, n)
+        defer { vmFree(a, n); vmFree(b, n) }
+        let first = ~totals[Int(found[0])]
+        var changed: UInt64 = 0
         for i in 0..<n {
-            // The size turned over, so the biggest sorts first.
-            let size = ~totals[Int(found[i])]
-            a[i] = (size, found[i])
-            all |= size
-            any &= size
+            let node = found[i]
+            let size = ~totals[Int(node)]
+            a[i] = (size << 32) | UInt64(node)
+            changed |= size ^ first
         }
         var from = a, to = b
-        var starts = [Int](repeating: 0, count: 257)
-        for shift in stride(from: UInt64(0), to: 64, by: 8) where (all ^ any) >> shift & 0xFF != 0 {
-            // A byte they all have in common changes nothing.
-            for digit in 0..<257 { starts[digit] = 0 }
-            for i in 0..<n { starts[Int(from[i].size >> shift & 0xFF) + 1] += 1 }
-            for digit in 1..<257 { starts[digit] += starts[digit - 1] }
-            for i in 0..<n {
-                let digit = Int(from[i].size >> shift & 0xFF)
-                to[starts[digit]] = from[i]
-                starts[digit] += 1
+        // The counters are bounded by n and each digit is a byte, plus one slot for the prefix sum.
+        withUnsafeTemporaryAllocation(of: Int.self, capacity: 257) { buffer in
+            guard let starts = buffer.baseAddress else { return }
+            for half in 0...1 {
+                if half == 1 {
+                    guard changed >> 32 != 0 else { break }
+                    for i in 0..<n {
+                        let node = from[i] & 0xFFFF_FFFF
+                        from[i] = (~totals[Int(node)] & 0xFFFF_FFFF_0000_0000) | node
+                    }
+                }
+                for shift in stride(from: 32, to: 64, by: 8) where (changed >> (half * 32 + shift - 32)) & 0xFF != 0 {
+                    starts.initialize(repeating: 0, count: 257)
+                    for i in 0..<n { starts[Int(from[i] >> shift & 0xFF) + 1] &+= 1 }
+                    for digit in 1..<257 { starts[digit] &+= starts[digit - 1] }
+                    for i in 0..<n {
+                        let digit = Int(from[i] >> shift & 0xFF)
+                        to[starts[digit]] = from[i]
+                        starts[digit] &+= 1
+                    }
+                    swap(&from, &to)
+                }
             }
-            swap(&from, &to)
         }
-        for i in 0..<n { found[i] = from[i].node }
+        for i in 0..<n { found[i] = UInt32(truncatingIfNeeded: from[i]) }
     }
 
     /// Only among what an earlier search found, in its order, for text that `narrows` it, on the same map unchanged.
@@ -330,26 +390,35 @@ enum Search {
         narrow(earlier, to: SearchQuery(query), in: tree)
     }
 
-    static func narrow(_ earlier: [UInt32], to query: SearchQuery, in tree: DiskTree) -> [UInt32] {
+    static func narrow(_ earlier: [UInt32], to query: SearchQuery, in tree: DiskTree, stop: StopFlag? = nil) -> [UInt32] {
         guard !query.isEmpty else { return [] }
+        var found: [UInt32] = []
         if query.isOneWord {
             guard let matcher = Matcher(query.words[0], in: tree) else { return [] }
-            return earlier.filter { Int($0) < tree.count && matcher.holds(Int($0)) }
+            for (i, id) in earlier.enumerated() {
+                if i & 4095 == 0, stop?.isSet == true { return [] }
+                if Int(id) < tree.count && matcher.holds(Int(id)) { found.append(id) }
+            }
+        } else {
+            let bytes = SearchBytes(query)
+            var above = FolderWords(bytes, in: tree)
+            for (i, id) in earlier.enumerated() {
+                if i & 4095 == 0, stop?.isSet == true { return [] }
+                guard Int(id) < tree.count else { continue }
+                let node = tree.nodes[Int(id)]
+                if node.flags & (NodeFlag.anchor | NodeFlag.synthetic | NodeFlag.gone) != 0 { continue }
+                let mask = bytes.words > 0 ? above.of(node.parent) : 0
+                if bytes.holds(UnsafePointer(tree.names + Int(node.nameOffset)), Int(node.nameLength), above: mask) { found.append(id) }
+            }
         }
-        let bytes = SearchBytes(query)
-        var above = FolderWords(bytes, in: tree)
-        return earlier.filter { id in
-            guard Int(id) < tree.count else { return false }
-            let node = tree.nodes[Int(id)]
-            if node.flags & (NodeFlag.anchor | NodeFlag.synthetic | NodeFlag.gone) != 0 { return false }
-            return bytes.holds(UnsafePointer(tree.names + Int(node.nameOffset)), Int(node.nameLength), above: above.of(node.parent))
-        }
+        return found
     }
 
     /// The first `count` of what a search found, in the order chosen: biggest first as it was found, newest first, or by
     /// name. All of them are looked at, so by date the newest show however small, but only `count` are kept in order on
     /// the way: a search for one letter finds over 100,000.
     static func first(_ count: Int, of found: [UInt32], by order: SortBy, in tree: DiskTree) -> [UInt32] {
+        guard count > 0 else { return [] }
         guard order != .size else { return Array(found.prefix(count)) }
         let comesFirst: (UInt32, UInt32) -> Bool =
             order == .name
@@ -393,8 +462,28 @@ enum Search {
     }
 
     /// How much what a search found takes, with a folder and what was found inside it counted once.
-    static func bytes(of found: [UInt32], in tree: DiskTree) -> UInt64 {
-        NodeSet(found, in: tree).tops.reduce(UInt64(0)) { $0 &+ tree.totals[Int($1)] }
+    static func bytes(of found: [UInt32], in tree: DiskTree, stop: StopFlag? = nil) -> UInt64 {
+        guard !found.isEmpty, tree.count > 0, stop?.isSet != true else { return 0 }
+        // Sorting a large result by subtree position costs more than the search itself. A parent always comes
+        // before its children in the table, so a single forward pass can mark everything covered by a match.
+        let n = tree.count
+        guard found.count > max(512, n / 32) else {
+            return NodeSet(found, in: tree).tops.reduce(UInt64(0)) { $0 &+ tree.totals[Int($1)] }
+        }
+        var selected = [UInt8](repeating: 0, count: n)
+        return selected.withUnsafeMutableBufferPointer { covered in
+            for id in found { covered[Int(id)] = 1 }
+            var total: UInt64 = covered[0] != 0 ? tree.totals[0] : 0
+            for i in 1..<n {
+                if i & 8191 == 0, stop?.isSet == true { return 0 }
+                if covered[Int(tree.nodes[i].parent)] != 0 {
+                    covered[i] = 1
+                } else if covered[i] != 0 {
+                    total &+= tree.totals[i]
+                }
+            }
+            return total
+        }
     }
 
     /// Whether anything whose name holds the text also holds the earlier text, and so is among what that found. Plain

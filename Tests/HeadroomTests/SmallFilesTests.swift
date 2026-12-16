@@ -322,6 +322,51 @@ final class SmallFilesTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: caches.path), [])
     }
 
+    func testAnOlderWriterCannotEraseANewerWritersStagingFile() throws {
+        let (tree, _) = try fullRead()
+        let first = try XCTUnwrap(SmallFileWriter(volume: "Test", refreshing: nil, in: caches))
+        let next = try XCTUnwrap(SmallFileWriter(volume: "Test", refreshing: nil, in: caches))
+        first.abandon()
+        XCTAssertNotNil(next.finish(tree))
+    }
+
+    func testDisablingSearchWhileWritingLeavesNoCatalogueOrUnrelatedDamage() throws {
+        let (tree, _) = try fullRead()
+        let writer = try XCTUnwrap(SmallFileWriter(volume: "Test", refreshing: nil, in: caches))
+        let folder = caches.appendingPathComponent("small-other.names")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data([1]).write(to: caches.appendingPathComponent("small-document.txt"))
+        SmallFiles.removeAll(in: caches)
+        XCTAssertNil(writer.finish(tree))
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: caches.path)), ["small-document.txt", "small-other.names"])
+    }
+
+    func testSameNameAndScanTimeOnDifferentVolumesDoNotShareACatalogue() throws {
+        let (tree, _) = try fullRead()
+        tree.volumeID = "first-Disk"
+        let first = try XCTUnwrap(SmallFileWriter(volume: "Test", volumeID: tree.volumeID, refreshing: nil, in: caches))
+        let original = try XCTUnwrap(first.finish(tree))
+        tree.volumeID = "another-Disk"
+        XCTAssertFalse(original.matches(tree))
+        XCTAssertNil(SmallFileCatalogue.load(volume: "Test", for: tree, in: caches))
+        let second = try XCTUnwrap(SmallFileWriter(volume: "Test", volumeID: tree.volumeID, refreshing: nil, in: caches))
+        XCTAssertNotNil(second.finish(tree))
+        tree.volumeID = "first-Disk"
+        XCTAssertEqual(SmallFileCatalogue.load(volume: "Test", for: tree, in: caches)?.storeID, original.storeID)
+    }
+
+    func testOutOfRangeIndexCountsAreRejectedWithoutTrapping() throws {
+        let (tree, _) = try fullRead()
+        let file = SmallFiles.indexURL("Test", in: caches)
+        let data = try Data(contentsOf: file)
+        for offset in [16, 32, 40] {
+            var damaged = data
+            damaged.replaceSubrange(offset..<(offset + 8), with: Array(repeating: UInt8.max, count: 8))
+            try damaged.write(to: file, options: .atomic)
+            XCTAssertNil(SmallFileCatalogue.load(volume: "Test", for: tree, in: caches))
+        }
+    }
+
     // MARK: Refreshing
 
     /// Everything as if it was made days ago, so a refresh copies it rather than reading it for being new.
@@ -338,15 +383,16 @@ final class SmallFilesTests: XCTestCase {
     }
 
     /// A map and its catalogue, the changes, then a refresh of both, as the app does it.
-    private func refresh(newNames: Bool = false, after change: () throws -> Void) throws -> (DiskTree, SmallFileCatalogue, DiskScan) {
+    private func refresh(
+        waitingFor folders: Set<String>, newNames: Bool = false, after change: () throws -> Void
+    ) throws -> (DiskTree, SmallFileCatalogue, DiskScan) {
         ageEverything()
         let (map, base) = try fullRead(journal: true)
         let place = try XCTUnwrap(map.journal)
         let watcher = try XCTUnwrap(ChangeJournal.Watcher(from: place, roots: ChangeJournal.roots(of: map)))
         XCTAssertTrue(watcher.waitForHistory(timeout: 10))
         try change()
-        Thread.sleep(forTimeInterval: 1)
-        let taken = try XCTUnwrap(watcher.take(from: place))
+        let taken = try watcher.take(from: place, waitingFor: folders)
         watcher.stop()
         let scan = newScan()
         XCTAssertTrue(scan.refresh(from: map, changes: taken.changes, place: taken.next))
@@ -363,7 +409,7 @@ final class SmallFilesTests: XCTestCase {
         let fm = FileManager.default
         let names = SmallFiles.namesURL("Test", in: caches).path
         var before = 0
-        let (tree, catalogue, scan) = try refresh {
+        let (tree, catalogue, scan) = try refresh(waitingFor: [root, root + "/folder-1", root + "/folder-7/inner/deeper"]) {
             before = (try? fm.attributesOfItem(atPath: names)[.size] as? Int) ?? 0
             try write("folder-1/fresh-note.txt", bytes: 4096)
             try fm.removeItem(atPath: root + "/folder-3")
@@ -384,7 +430,7 @@ final class SmallFilesTests: XCTestCase {
     }
 
     func testARefreshThatStartsNewNamesCopiesTheBlocksItKeeps() throws {
-        let (tree, catalogue, _) = try refresh(newNames: true) {
+        let (tree, catalogue, _) = try refresh(waitingFor: [root + "/folder-2", root + "/folder-5"], newNames: true) {
             try write("folder-2/another.txt", bytes: 8192)
             try FileManager.default.removeItem(atPath: root + "/folder-5/small-5.txt")
         }
@@ -401,7 +447,7 @@ final class SmallFilesTests: XCTestCase {
         try FileManager.default.linkItem(atPath: root + "/linked/one.txt", toPath: root + "/linked/two.txt")
         let names = SmallFiles.namesURL("Test", in: caches).path
         var before = 0
-        let (tree, catalogue, _) = try refresh {
+        let (tree, catalogue, _) = try refresh(waitingFor: [root + "/folder-1"]) {
             before = (try? FileManager.default.attributesOfItem(atPath: names)[.size] as? Int) ?? 0
             try write("folder-1/new.txt", bytes: 4096)
         }

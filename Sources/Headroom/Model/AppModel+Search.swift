@@ -17,27 +17,6 @@ enum SearchRow: Hashable {
 /// Finding something and opening it: the rows the keys walk through, the lit row, Return, holding ⌘ for the card, a click
 /// that shows a file found and keeps the list, and a double-click that opens it.
 extension AppModel {
-    /// The small files found, as listed: the biggest, in the order chosen. The catalogue has no dates, so by date it's the
-    /// biggest put newest first, with the dates read for them (`SmallFile.modified`).
-    var listedSmallFiles: [SmallFile] {
-        guard searchesSmallFiles, smallFilesGap == nil, let found = smallFound else { return [] }
-        switch sortBy {
-        case .size: return found.top
-        case .name:
-            return found.top.sorted {
-                let order = NameOrder.compare($0.name, $1.name)
-                return order != 0 ? order < 0 : $0.folderPath < $1.folderPath
-            }
-        case .date:
-            return found.top.sorted {
-                $0.modified != $1.modified ? $0.modified > $1.modified : NameOrder.compare($0.name, $1.name) < 0
-            }
-        }
-    }
-
-    /// Every row listed, in the order shown: the map's, then the small files'.
-    var searchRows: [SearchRow] { searchListed.map(SearchRow.map) + listedSmallFiles.map(SearchRow.small) }
-
     /// The lit row after the finds changed. Typing lights the first row again, as Spotlight lights its top hit. Anything
     /// else (a zoom, a refresh, another order) keeps the same row lit while it's still listed.
     func placeCursor(fresh: Bool) {

@@ -127,14 +127,28 @@ public struct RingLayout: Sendable {
 
     /// Shares of the room turned into widths that fill it, none thinner than `thinnest`.
     public static func widths(_ shares: [Float], filling room: Float) -> [Float] {
+        guard !shares.isEmpty else { return [] }
+        let total = shares.reduce(0, +)
+        guard total > 0 else { return [Float](repeating: room / Float(shares.count), count: shares.count) }
         var thin = [Bool](repeating: false, count: shares.count)
         while true {
-            let rest = zip(shares, thin).filter { !$0.1 }.map(\.0).reduce(0, +)
-            let scale = (room - thinnest * Float(thin.filter { $0 }.count)) / max(rest, .leastNonzeroMagnitude)
-            let widths = zip(shares, thin).map { $0.1 ? thinnest : $0.0 * scale }
-            let tooThin = widths.indices.filter { !thin[$0] && widths[$0] < thinnest }
-            if tooThin.isEmpty || tooThin.count == thin.filter({ !$0 }).count { return widths }
-            for i in tooThin { thin[i] = true }
+            var rest: Float = 0
+            var thinCount = 0
+            for i in shares.indices {
+                if thin[i] { thinCount += 1 } else { rest += shares[i] }
+            }
+            let scale = (room - thinnest * Float(thinCount)) / max(rest, .leastNonzeroMagnitude)
+            var widths = [Float](repeating: thinnest, count: shares.count)
+            var tooThin = 0
+            for i in shares.indices where !thin[i] {
+                let width = shares[i] * scale
+                widths[i] = width
+                if width < thinnest {
+                    tooThin += 1
+                    thin[i] = true
+                }
+            }
+            if tooThin == 0 || tooThin == shares.count - thinCount { return widths }
         }
     }
 

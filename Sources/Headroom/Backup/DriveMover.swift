@@ -57,6 +57,11 @@ enum DriveMover {
         var size: UInt64
         /// It was on the drive already, the same to the last byte, so nothing was copied.
         var wasThere: Bool
+        let sourceVersion: FileVersion
+        let targetVersion: FileVersion
+
+        /// Saving the move record can take time. Both copies must still exist when the original is about to go.
+        func isCurrent(source: String) -> Bool { sourceVersion.stillMatches(source) && targetVersion.stillMatches(target) }
     }
 
     /// Where a scripted check may write. Real moves are never made by a script, except between Headroom's two test disks.
@@ -106,18 +111,6 @@ enum DriveMover {
         }
     }
 
-    /// A new name is on the drive once its folder is written there. Until then, a drive that's unplugged can come back with
-    /// the file still under its hidden name, which the next run takes for a half copy and removes. So the file and its
-    /// folder are sent to the drive itself before `copy` returns, and only after that may the original go to the Trash.
-    static func flushName(of path: String) {
-        for place in [path, (path as NSString).deletingLastPathComponent] {
-            let fd = open(place, O_RDONLY)
-            guard fd >= 0 else { continue }
-            if fcntl(fd, F_FULLFSYNC) != 0 { _ = fsync(fd) }
-            close(fd)
-        }
-    }
-
     /// Gives a finished file its name, never over something already there. Where the file system can't promise that in one
     /// step, as exFAT can't, it looks first: nothing else writes into the folder a run is copying to.
     static func name(_ part: String, as target: String) throws {
@@ -134,19 +127,30 @@ enum DriveMover {
     /// macOS gives everything an app makes a `com.apple.provenance` attribute, which the app can't take off, and on a drive
     /// that can't hold attributes, as exFAT can't, it keeps them in a `._name` file beside it: a whole cluster, 128 KB on a
     /// large drive. For what Backup has just made, a copy or a folder for it, that file goes. Nothing else's is touched.
-    private static func dropAppleDouble(of path: String) {
+    private static func appleDouble(for path: String) -> String? {
         let double = (path as NSString).deletingLastPathComponent + "/._" + (path as NSString).lastPathComponent
         var info = stat()
-        // Only a small file, which is what macOS writes there.
-        guard lstat(double, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= 64 << 10, mayWrite(double) else { return }
-        unlink(double)
+        guard lstat(double, &info) != 0, errno == ENOENT, mayWrite(double) else { return nil }
+        return double
+    }
+
+    private static func dropAppleDouble(_ path: String) {
+        guard let version = FileVersion(regularFile: path), version.size >= 26, version.size <= 64 << 10 else { return }
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        var signature: UInt32 = 0
+        guard read(fd, &signature, 4) == 4, signature.bigEndian == 0x0005_1607, version.stillMatches(path) else { return }
+        unlink(path)
     }
 
     /// Reads a whole file past the cache, hashing it, and says its hash and size.
     static func hash(_ path: String, stop: LockedFlag? = nil, progress: ((UInt64) -> Void)? = nil) throws -> (hash: String, size: UInt64) {
-        let fd = open(path, O_RDONLY)
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { throw errno == ENOENT ? Failure.notThere : Failure.io(String(cString: strerror(errno))) }
         defer { close(fd) }
+        var start = stat()
+        guard fstat(fd, &start) == 0, start.st_mode & S_IFMT == S_IFREG else { throw Failure.notAFile }
         _ = fcntl(fd, F_NOCACHE, 1)
         var hasher = SHA256()
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: chunk, alignment: 16384)
@@ -164,6 +168,8 @@ enum DriveMover {
             total &+= UInt64(got)
             progress?(total)
         }
+        guard stop?.value != true else { throw Failure.stopped }
+        guard total == start.st_size, start.stillMatches(path) else { throw Failure.changedWhileCopying }
         return (hex(hasher.finalize()), total)
     }
 
@@ -187,10 +193,13 @@ enum DriveMover {
         if lstat(target, &there) == 0 {
             // Already copied, perhaps by an earlier run that stopped before the end: it's that file only if every byte says so.
             guard there.st_mode & S_IFMT == S_IFREG, UInt64(there.st_size) == size else { throw Failure.differentFileThere(target) }
+            guard !FileVersion(info).isSameFile(as: FileVersion(there)) else { throw Failure.differentFileThere(target) }
             let mine = try hash(source, stop: stop) { progress(Progress(phase: .copying, bytes: $0, of: size)) }
             let theirs = try hash(target, stop: stop) { progress(Progress(phase: .checking, bytes: $0, of: size)) }
             guard mine.hash == theirs.hash, expected.map({ $0 == mine.hash }) ?? true else { throw Failure.differentFileThere(target) }
-            return Copied(target: target, hash: mine.hash, size: size, wasThere: true)
+            guard info.stillMatches(source), there.stillMatches(target) else { throw Failure.changedWhileCopying }
+            return Copied(
+                target: target, hash: mine.hash, size: size, wasThere: true, sourceVersion: FileVersion(info), targetVersion: FileVersion(there))
         }
         let folder = (target as NSString).deletingLastPathComponent
         // The folders made for it, from the first that wasn't there, so each one's `._` file can go too.
@@ -202,20 +211,22 @@ enum DriveMover {
         }
         // Room for it, before anything is written.
         if let free = DriveInfo.free(at: up), size > free { throw Failure.noRoom(needed: size, free: free, onMac: toMac) }
+        let keeps = DriveInfo.keepsAttributes(at: up)
+        let folderDoubles = keeps ? [] : made.compactMap { appleDouble(for: $0) }
+        let targetDouble = keeps ? nil : appleDouble(for: target)
         try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        for path in made { dropAppleDouble(of: path) }
+        for path in folderDoubles { dropAppleDouble(path) }
         // Hidden while it's being written, and removed if anything goes wrong: a half copy never has the real name.
-        let part = folder + "/." + (target as NSString).lastPathComponent + ".hrpart"
-        unlink(part)
-        var keep = false
-        defer { if !keep { unlink(part) } }
+        let part = folder + "/." + UUID().uuidString + ".hrpart"
 
-        let input = open(source, O_RDONLY)
+        let input = open(source, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard input >= 0 else { throw Failure.io(String(cString: strerror(errno))) }
         defer { close(input) }
         _ = fcntl(input, F_NOCACHE, 1)
         let output = open(part, O_WRONLY | O_CREAT | O_EXCL, 0o644)
         guard output >= 0 else { throw Failure.io(String(cString: strerror(errno))) }
+        var keep = false
+        defer { if !keep { unlink(part) } }
         var closedOutput = false
         defer { if !closedOutput { close(output) } }
         _ = fcntl(output, F_NOCACHE, 1)
@@ -240,38 +251,43 @@ enum DriveMover {
                     // A disk that filled up, or a drive that went away.
                     throw Failure.io(errno == ENOSPC ? fullText(toMac: toMac) : String(cString: strerror(errno)))
                 }
+                guard wrote > 0 else { throw Failure.io(String(cString: strerror(EIO))) }
                 written += wrote
             }
             done &+= UInt64(got)
             progress(Progress(phase: .copying, bytes: done, of: size))
         }
         // On the drive itself, not in a cache that would be lost if it's unplugged now.
-        if fcntl(output, F_FULLFSYNC) != 0 { _ = fsync(output) }
-        close(output)
+        if fcntl(output, F_FULLFSYNC) != 0, fsync(output) != 0 { throw Failure.io(String(cString: strerror(errno))) }
         closedOutput = true
+        guard close(output) == 0 else { throw Failure.io(String(cString: strerror(errno))) }
         let sourceHash = hex(hasher.finalize())
         if let expected, expected != sourceHash { throw Failure.mismatch }
         // The original mustn't have changed while it was read.
-        var after = stat()
-        guard lstat(source, &after) == 0, after.st_size == info.st_size, after.st_mtimespec.tv_sec == info.st_mtimespec.tv_sec,
-            after.st_mtimespec.tv_nsec == info.st_mtimespec.tv_nsec, done == size
-        else { throw Failure.changedWhileCopying }
+        guard done == size, info.stillMatches(source) else { throw Failure.changedWhileCopying }
         let copyHash = try hash(part, stop: stop) { progress(Progress(phase: .checking, bytes: $0, of: size)) }
         guard copyHash.hash == sourceHash, copyHash.size == size else { throw Failure.mismatch }
+        // The source could also change during the second pass, while the drive was being read back.
+        guard info.stillMatches(source) else { throw Failure.changedWhileCopying }
         // What it has besides its bytes, where this disk keeps such things: the attributes on record, and the permissions on
         // record or else the original's own, when its disk keeps them. Its dates, as the original had them, everywhere.
-        let keeps = DriveInfo.keepsAttributes(at: folder)
         if keeps { set(attributes, on: part) }
         var times = [info.st_atimespec, info.st_mtimespec]
         _ = utimensat(AT_FDCWD, part, &times, 0)
         if keeps, let permissions = mode ?? (DriveInfo.keepsAttributes(at: source) ? UInt16(info.st_mode & 0o777) : nil) {
             _ = chmod(part, mode_t(permissions))
         }
+        guard !stop.value else { throw Failure.stopped }
+        guard let partVersion = FileVersion(regularFile: part) else { throw Failure.mismatch }
         try name(part, as: target)
         keep = true
-        dropAppleDouble(of: target)
-        flushName(of: target)
-        return Copied(target: target, hash: sourceHash, size: size, wasThere: false)
+        if let targetDouble { dropAppleDouble(targetDouble) }
+        try FileSync.afterRename(target)
+        guard let version = FileVersion(regularFile: target), partVersion.isSameFile(as: version), version.size == size,
+            info.stillMatches(source)
+        else { throw Failure.changedWhileCopying }
+        return Copied(
+            target: target, hash: sourceHash, size: size, wasThere: false, sourceVersion: FileVersion(info), targetVersion: version)
     }
 
     /// What a full disk is called: this Mac, or the drive.
@@ -285,21 +301,23 @@ enum DriveMover {
     /// Writes a small file whole, or not at all, and never over something else.
     private static func writeNew(_ text: String, to path: String) throws {
         guard mayWrite(path) else { throw Failure.notAllowed }
-        if FileManager.default.fileExists(atPath: path) {
-            // The same words are the same note: writing it again changes nothing.
-            if FileManager.default.contents(atPath: path) == Data(text.utf8) { return }
+        var info = stat()
+        if lstat(path, &info) == 0 {
+            // A link to another file is never an existing note.
+            if info.st_mode & S_IFMT == S_IFREG, info.st_size == text.utf8.count, FileManager.default.contents(atPath: path) == Data(text.utf8) {
+                return
+            }
             throw Failure.alreadyThere(path)
         }
         let folder = (path as NSString).deletingLastPathComponent
-        let part = folder + "/." + (path as NSString).lastPathComponent + ".hrpart"
-        unlink(part)
-        guard FileManager.default.createFile(atPath: part, contents: Data(text.utf8)) else {
+        let part = folder + "/." + UUID().uuidString + ".hrpart"
+        do { try Data(text.utf8).write(to: URL(fileURLWithPath: part), options: .withoutOverwriting) } catch {
             throw Failure.io(UIText.Inspector.Backup.couldntWrite(DiskTree.friendly(path)))
         }
-        do { try name(part, as: path) } catch {
-            unlink(part)
-            throw error
-        }
+        defer { unlink(part) }
+        try FileSync.flush(part)
+        try name(part, as: path)
+        try FileSync.afterRename(path)
     }
 
     /// Sends one file to the drive: the copy, and for a move its record, which is also written where the file was as a
@@ -309,16 +327,20 @@ enum DriveMover {
         _ source: String, to target: String, drive: DriveInfo, move: Bool, leavingNote: Bool = true, stop: LockedFlag,
         progress: @escaping (Progress) -> Void
     ) throws -> (copied: Copied, note: MovedNote?) {
-        // What the drive may not hold, read before the copy: the copy is proved against bytes, not these.
+        guard let relative = BackupPaths.folder(target, onDriveAt: drive.mountPath), RelativePath.isValid(relative) else {
+            throw Failure.notAllowed
+        }
+        // Only a move needs metadata on record. A plain copy already preserves what the drive can hold.
+        if !move { return (try copy(source, to: target, stop: stop, progress: progress), nil) }
         var info = stat()
         let mode = lstat(source, &info) == 0 ? UInt16(info.st_mode & 0o777) : nil
         let attributes = attributes(of: source)
         let copied = try copy(source, to: target, stop: stop, progress: progress)
         // Nothing else goes on the drive: the hash is kept on the Mac.
-        guard move else { return (copied, nil) }
+        guard info.stillMatches(source) else { throw Failure.changedWhileCopying }
         let note = MovedNote(
             name: (source as NSString).lastPathComponent, size: copied.size, sha256: copied.hash, driveName: drive.name,
-            driveID: drive.uuid, drivePath: BackupPaths.fromDriveTop(target, mount: drive.mountPath),
+            driveID: drive.uuid, drivePath: relative,
             moved: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)),
             notePath: MovedNote.notePath(for: source), mode: mode, attributes: attributes.isEmpty ? nil : attributes)
         if leavingNote { try writeNote(note) }

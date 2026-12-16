@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// What Backup last read on a drive, so the drive's half can be drawn while it's unplugged. One per drive, by the drive's
 /// own ID, with every file's size and date and when each folder was read.
@@ -21,15 +22,19 @@ struct DriveListing: Codable, Equatable {
         while true {
             if let date = folders[path] { return date }
             if path.isEmpty { return nil }
-            path = (path as NSString).deletingLastPathComponent
+            path = RelativePath.parent(of: path)
         }
     }
 
     /// The files under a folder, by their path from it.
     func files(under folder: String) -> [String: File] {
-        let prefix = folder.isEmpty ? "" : folder + "/"
+        if folder.isEmpty { return files }
+        let depth = RelativePath.components(in: folder)
+        let prefix = (folder + "/").precomposedStringWithCanonicalMapping
         var out: [String: File] = [:]
-        for (path, file) in files where folder.isEmpty || path.hasPrefix(prefix) { out[String(path.dropFirst(prefix.count))] = file }
+        for (path, file) in files where path.precomposedStringWithCanonicalMapping.utf8.starts(with: prefix.utf8) {
+            if let relative = RelativePath.dropping(depth, from: path) { out[relative] = file }
+        }
         return out
     }
 
@@ -44,20 +49,11 @@ struct DriveListing: Codable, Equatable {
 }
 
 enum DriveListings {
-    private static let lock = NSLock()
     /// Where they're kept. Tests keep theirs somewhere of their own.
     nonisolated(unsafe) static var folder = AppData.folder.appendingPathComponent("drives", isDirectory: true)
 
-    private static func url(for drive: String) -> URL {
-        let safe = drive.map { $0.isLetter || $0.isNumber || $0 == "-" ? $0 : "_" }
-        return folder.appendingPathComponent(String(safe) + ".json")
-    }
-
-    static func load(_ drive: String) -> DriveListing? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let data = try? Data(contentsOf: url(for: drive)) else { return nil }
-        return try? JSONDecoder().decode(DriveListing.self, from: data)
+    static func snapshot(_ drive: String, under folder: String) -> DriveListingStore.Snapshot? {
+        DriveListingStore(drive: drive, directory: self.folder).snapshot(under: folder)
     }
 
     /// What reading a folder on a drive found.
@@ -66,6 +62,16 @@ enum DriveListings {
         /// Everything in it could be read. When something couldn't, as when the drive is unplugged halfway, this is less
         /// than what's there, and it mustn't take the place of what was known.
         var isWhole: Bool
+    }
+
+    /// Read and remember only a complete observation of the selected drive. Its mount may be reused while the
+    /// walk is in progress. A folder not yet created on this drive is a valid empty observation.
+    static func readAndRecord(_ folder: String, on drive: DriveInfo, stop: LockedFlag? = nil) -> Read? {
+        guard let relative = BackupPaths.fromDriveTop(folder, mount: drive.mountPath), drive.containsListingFolder(folder),
+            let read = read(folder, stop: stop), drive.containsListingFolder(folder), stop?.value != true
+        else { return nil }
+        if read.isWhole { record(drive.id, folder: relative, files: read.files) }
+        return read
     }
 
     /// Every file under a folder on a drive, by its path from the folder, leaving out what macOS and Headroom keep there for
@@ -77,7 +83,7 @@ enum DriveListings {
         // Something that has gone while its drive is still there is simply gone. Anything else that wouldn't read, or
         // anything at all once the drive isn't there, leaves the listing short.
         let isWhole = walk.couldntRead == 0 && (walk.gone == 0 || DriveMover.driveIsThere(for: folder))
-        return Read(files: walk.found, isWhole: isWhole)
+        return Read(files: walk.takeFiles(), isWhole: isWhole)
     }
 
     /// Reads a drive's folders on several threads: each takes a folder that's waiting, reads what's in it, and leaves the
@@ -97,11 +103,15 @@ enum DriveListings {
 
         init(top: String) { waiting = [(top, "")] }
 
-        /// What every thread found, together.
-        var found: [String: DriveListing.File] {
-            var all: [String: DriveListing.File] = [:]
-            all.reserveCapacity(parts.reduce(0) { $0 + $1.count })
-            for part in parts { all.merge(part) { first, _ in first } }
+        /// Called once after all workers finish. Reuse the largest table and let each other table go as
+        /// it is consumed. A flat folder normally needs no merge or second allocation at all.
+        func takeFiles() -> [String: DriveListing.File] {
+            guard let largest = parts.indices.max(by: { parts[$0].count < parts[$1].count }) else { return [:] }
+            var all = parts.remove(at: largest)
+            let remaining = parts.reduce(0) { $0 + $1.count }
+            if remaining == 0 { return all }
+            all.reserveCapacity(all.count + remaining)
+            while let part = parts.popLast() { all.merge(part) { first, _ in first } }
             return all
         }
 
@@ -179,12 +189,10 @@ enum DriveListings {
 
     /// Keeps what was read under a folder of a drive.
     static func record(_ drive: String, folder: String, files: [String: DriveListing.File], at date: Date = Date()) {
-        lock.lock()
-        defer { lock.unlock() }
-        let target = url(for: drive)
-        var listing = (try? Data(contentsOf: target)).flatMap { try? JSONDecoder().decode(DriveListing.self, from: $0) } ?? DriveListing()
-        listing.replace(under: folder, with: files, at: date)
-        try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(listing) { try? data.write(to: target, options: .atomic) }
+        do {
+            try DriveListingStore(drive: drive, directory: self.folder).record(files, under: folder, at: date)
+        } catch {
+            Logger(subsystem: "Headroom", category: "Drive listings").error("Could not save the drive listing: \(error.localizedDescription)")
+        }
     }
 }

@@ -64,36 +64,6 @@ extension PlanItem {
     var isOtherCopy: Bool { id.hasSuffix(":other-copy") }
 }
 
-/// Paths compare as text, and a folder covers what's inside it.
-enum PathMath {
-    @inline(__always) static func isInside(_ path: String, _ folder: String) -> Bool {
-        path == folder || path.hasPrefix(folder + "/")
-    }
-
-    /// Where the startup disk really keeps everything that isn't macOS itself. The map knows its folders by their place
-    /// here. Everything else (the plan, other apps, what's shown) writes them without it.
-    static let dataVolume = "/System/Volumes/Data"
-
-    /// The path as you'd write it, without the data volume's prefix that macOS keeps out of sight.
-    static func visible(_ path: String) -> String {
-        path.hasPrefix(dataVolume + "/") ? String(path.dropFirst(dataVolume.count)) : path
-    }
-
-    /// The path as the system spells it, every link followed: /tmp/x is /private/tmp/x. As it is when it isn't there.
-    static func canonical(_ path: String) -> String {
-        guard let real = realpath(path, nil) else { return path }
-        defer { free(real) }
-        return String(cString: real)
-    }
-
-    /// The top of the disk a path is on.
-    static func mount(of path: String) -> String {
-        guard path.hasPrefix("/Volumes/") else { return "/" }
-        let parts = path.split(separator: "/", maxSplits: 2)
-        return parts.count >= 2 ? "/\(parts[0])/\(parts[1])" : "/"
-    }
-}
-
 /// The planned actions. Nothing here touches a disk. This is only the list, and the rules for keeping it tidy:
 /// a folder takes in whatever was already planned inside it, taking something back from a planned folder leaves the rest
 /// of that folder planned, and something with a destination of its own always keeps it.
@@ -347,32 +317,10 @@ struct PlanFile: Codable {
     var oldTrashBytes: UInt64 = 0
 }
 
-/// Everything the app writes down for next time goes through here: one at a time and in order, so an older version of a
-/// file can never land on top of a newer one.
-enum Saves {
-    static let queue = DispatchQueue(label: "saves", qos: .utility)
-
-    static func write<T: Encodable & Sendable>(_ value: T, to file: URL) {
-        queue.async {
-            if let data = try? JSONEncoder().encode(value) { try? data.write(to: file, options: .atomic) }
-        }
-    }
-}
-
 enum PlanStore {
-    private static var url: URL { AppData.folder.appendingPathComponent("plan.json") }
-
-    static func load() -> PlanFile {
-        guard let data = try? Data(contentsOf: url), let file = try? JSONDecoder().decode(PlanFile.self, from: data) else { return PlanFile() }
-        return file
-    }
-
-    static func save(_ file: PlanFile) {
-        // Encoded here, as it is now: the list goes on changing.
-        guard let data = try? JSONEncoder().encode(file) else { return }
-        let target = url
-        Saves.queue.async { try? data.write(to: target, options: .atomic) }
-    }
+    private static let store = SavedJSON<PlanFile>(AppData.folder.appendingPathComponent("plan.json"))
+    static func load() -> PlanFile { store.load() ?? PlanFile() }
+    static func save(_ file: PlanFile, onFailure: SavedJSON<PlanFile>.FailureHandler? = nil) { store.save(file, onFailure: onFailure) }
 }
 
 /// How much of a suggestion is in the plan.

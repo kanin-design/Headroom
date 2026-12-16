@@ -381,28 +381,19 @@ extension AppModel {
     /// The inspector, shown or hidden and how wide, and the view you were in come back next time, as in Apple's apps, and
     /// so do the window's size and place, through the scene in `HeadroomApp`. A scripted check starts the same way every
     /// time, and leaves yours alone, unless it's started with `--remember-window`.
-    static let remembersWindow = ScriptRunner.path == nil || CommandLine.arguments.contains("--remember-window")
-    private static let inspectorShownKey = "inspectorShown", inspectorWidthKey = "inspectorWidth", viewKey = "view", modeKey = "mode"
+    static let preferences = WindowPreferences()
+    static let remembersWindow = preferences.remembers
 
     /// How wide the inspector opens: as you last left it, or wide enough for Free Up. Read once, at launch: it's where the
     /// inspector starts, not where it is, and the window's body asks for it each time it's made.
-    static let savedInspectorWidth: CGFloat = {
-        let saved = remembersWindow ? UserDefaults.standard.double(forKey: inspectorWidthKey) : 0
-        return saved >= 340 && saved <= 520 ? saved : SidePanel.idealWidth
-    }()
+    static let savedInspectorWidth: CGFloat = preferences.inspectorWidth(fallback: SidePanel.idealWidth)
 
     /// The view, the mode and the inspector as you left them. They're read before the window is made, so it opens that way
     /// and nothing in its toolbar changes while the window is being put in place: switched then, with the window's size and
     /// place coming back, the toolbar lost the room between its two switches.
-    static var savedView: Lens { savedLenses.first { !$0.isAction } ?? .map }
-    static var savedMode: Lens { savedLenses.reversed().first { $0.isAction } ?? .freeUp }
-    static var savedPanelOpen: Bool { remembersWindow ? UserDefaults.standard.object(forKey: inspectorShownKey) as? Bool ?? true : true }
-
-    /// The saved view, then the saved mode. An older Headroom kept a mode under the view's key, and the mode's own key wins.
-    private static var savedLenses: [Lens] {
-        guard remembersWindow else { return [] }
-        return [viewKey, modeKey].compactMap { UserDefaults.standard.string(forKey: $0).flatMap(Lens.init(rawValue:)) }
-    }
+    static var savedView: Lens { preferences.lenses().view }
+    static var savedMode: Lens { preferences.lenses().mode }
+    static var savedPanelOpen: Bool { preferences.panelOpen() }
 
     /// What the mode you left sets up beyond itself, once the app has started: Backup reads the drives.
     func restoreWindow() {
@@ -411,9 +402,7 @@ extension AppModel {
 
     func rememberWindow() {
         guard Self.remembersWindow else { return }
-        UserDefaults.standard.set(panelOpen, forKey: Self.inspectorShownKey)
-        UserDefaults.standard.set(view.rawValue, forKey: Self.viewKey)
-        UserDefaults.standard.set(mode.rawValue, forKey: Self.modeKey)
+        Self.preferences.saveWindow(panelOpen: panelOpen, view: view, mode: mode)
     }
 
     /// The inspector's width once it has settled, so neither its slide nor a drag still going on is what's kept.
@@ -422,8 +411,8 @@ extension AppModel {
         inspectorWidthTask?.cancel()
         inspectorWidthTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(600))
-            guard let self, !Task.isCancelled, self.panelOpen, width >= 340, width <= 520 else { return }
-            UserDefaults.standard.set(Double(width), forKey: Self.inspectorWidthKey)
+            guard let self, !Task.isCancelled, self.panelOpen else { return }
+            Self.preferences.saveInspectorWidth(width)
         }
     }
 

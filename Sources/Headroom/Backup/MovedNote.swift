@@ -37,12 +37,25 @@ struct MovedNote: Codable, Equatable, Hashable, Sendable {
         return name.hasSuffix("." + ext) && name.count > ext.count + 1
     }
 
+    var isValidRecord: Bool {
+        RelativePath.isValid(drivePath) && notePath.utf8.first == 47 && Self.isNote(notePath)
+            && RelativePath.isValid(String(decoding: notePath.utf8.dropFirst(), as: UTF8.self)) && sha256.utf8.count == 64
+            && sha256.allSatisfy(\.isHexDigit)
+    }
+
     /// Where the file is when that drive is connected at this place.
-    func pathOnDrive(mountedAt mount: String) -> String { mount + "/" + drivePath }
+    func pathOnDrive(mountedAt mount: String) -> String { (mount == "/" ? "" : mount) + "/" + drivePath }
 
     /// Which file on which drive this is: the same for a file's record and its note, wherever the note is found. The drive
     /// by its ID, or its name when it has none.
-    var fileKey: String { (driveID.map { "id:" + $0 } ?? "name:" + driveName) + "\n" + drivePath }
+    struct FileKey: Hashable, Comparable {
+        let drive: String
+        let path: String
+
+        static func < (lhs: Self, rhs: Self) -> Bool { (lhs.drive, lhs.path) < (rhs.drive, rhs.path) }
+    }
+
+    var fileKey: FileKey { FileKey(drive: driveID.map { "id:" + $0 } ?? "name:" + driveName, path: drivePath) }
 
     private static let dates: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
@@ -50,10 +63,21 @@ struct MovedNote: Codable, Equatable, Hashable, Sendable {
         return formatter
     }()
 
+    /// Keep ordinary notes readable by earlier builds. A leading space or newline in a file or drive
+    /// name needs an escaped field, otherwise it can change a path or look like a new line of metadata.
+    private static func line(_ key: String, _ value: String) -> String {
+        if value != value.trimmingCharacters(in: .whitespaces) || value.contains(where: \.isNewline),
+            let escaped = value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
+        {
+            return "\(key)-escaped: \(escaped)"
+        }
+        return "\(key): \(value)"
+    }
+
     var text: String {
-        var lines = [Self.firstLine, "name: \(name)", "size: \(size)", "sha256: \(sha256)", "drive: \(driveName)"]
-        if let driveID { lines.append("drive-id: \(driveID)") }
-        lines += ["path: \(drivePath)", "moved: \(Self.dates.string(from: moved))"]
+        var lines = [Self.firstLine, Self.line("name", name), "size: \(size)", "sha256: \(sha256)", Self.line("drive", driveName)]
+        if let driveID { lines.append(Self.line("drive-id", driveID)) }
+        lines += [Self.line("path", drivePath), "moved: \(Self.dates.string(from: moved))"]
         if let mode { lines.append("mode: " + String(mode, radix: 8)) }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -66,11 +90,19 @@ struct MovedNote: Codable, Equatable, Hashable, Sendable {
             let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
             let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
             // The first of each: a value can't be replaced by a line further down.
-            if fields[key] == nil { fields[key] = value }
+            if key.hasSuffix("-escaped") {
+                let raw = String(key.dropLast("-escaped".count))
+                if fields[raw] == nil {
+                    guard let decoded = value.removingPercentEncoding else { return nil }
+                    fields[raw] = decoded
+                }
+            } else if fields[key] == nil {
+                fields[key] = value
+            }
         }
         guard let name = fields["name"], !name.isEmpty, let size = fields["size"].flatMap(UInt64.init), let hash = fields["sha256"]?.lowercased(),
-            hash.count == 64, hash.allSatisfy(\.isHexDigit), let drive = fields["drive"], !drive.isEmpty, let path = fields["path"], !path.isEmpty,
-            !path.split(separator: "/").contains("..")
+            hash.count == 64, hash.allSatisfy(\.isHexDigit), let drive = fields["drive"], !drive.isEmpty, let path = fields["path"],
+            RelativePath.isValid(path)
         else { return nil }
         let moved = fields["moved"].flatMap { dates.date(from: $0) } ?? Date(timeIntervalSince1970: 0)
         return MovedNote(
@@ -102,10 +134,10 @@ struct MovedNote: Codable, Equatable, Hashable, Sendable {
     /// Moved. A note found somewhere else, with none left where the record says, moved with its folder, and the record
     /// follows it. A note with no record, from another Mac or from before records were kept, gets one. Biggest first.
     static func reconciled(_ records: [MovedNote], with found: [MovedNote]) -> [MovedNote] {
-        var notes: [String: [MovedNote]] = [:]
+        var notes: [FileKey: [MovedNote]] = [:]
         for note in found.sorted(by: { $0.notePath < $1.notePath }) { notes[note.fileKey, default: []].append(note) }
         var out: [MovedNote] = []
-        var keys: Set<String> = []
+        var keys: Set<FileKey> = []
         // No record is ever moved to where another one is, and no note there gets a second record.
         var places = Set(records.map(\.notePath))
         for var record in records where keys.insert(record.fileKey).inserted {
@@ -140,20 +172,19 @@ struct MovedState: Codable, Equatable {
 enum MovedStore {
     static var url: URL { AppData.folder.appendingPathComponent("moved.json") }
 
-    /// Nil when nothing has been kept yet. A file that's there and can't be read is put aside before anything is written
-    /// in its place: with notes off, it's the only record of where those files are.
-    static func load(from url: URL = url) -> MovedState? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        if let state = try? JSONDecoder().decode(MovedState.self, from: data) { return state }
-        let aside = url.deletingLastPathComponent().appendingPathComponent("moved-unreadable.json")
-        if !FileManager.default.fileExists(atPath: aside.path) { try? FileManager.default.copyItem(at: url, to: aside) }
-        return nil
+    private static let records = makeStore(at: url)
+
+    private static func makeStore(at url: URL) -> SavedJSON<MovedState> {
+        SavedJSON(url) { $0.files.allSatisfy(\.isValidRecord) }
     }
 
-    /// Written before this returns: the record of a move is on the disk before its original goes to the Trash.
-    static func save(_ state: MovedState, to url: URL = url) {
-        guard let data = try? JSONEncoder().encode(state) else { return }
-        Saves.queue.sync { try? data.write(to: url, options: .atomic) }
+    static func load(from file: URL = url) -> MovedState? {
+        (file == url ? records : makeStore(at: file)).load()
+    }
+
+    @discardableResult
+    static func save(_ state: MovedState, to file: URL = url) -> Bool {
+        (file == url ? records : makeStore(at: file)).saveNow(state)
     }
 }
 
@@ -167,7 +198,9 @@ enum Sidecar {
 
     /// The hash in the `.sha256` beside a file, if one is there.
     static func hash(for file: String) -> String? {
-        guard let data = FileManager.default.contents(atPath: path(for: file)), data.count < 4096,
+        let sidecar = path(for: file)
+        guard let version = FileVersion(regularFile: sidecar), version.size < 4096,
+            let data = FileManager.default.contents(atPath: sidecar), data.count < 4096, version.stillMatches(sidecar),
             let first = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).first
         else { return nil }
         let hash = String(first.prefix(64)).lowercased()

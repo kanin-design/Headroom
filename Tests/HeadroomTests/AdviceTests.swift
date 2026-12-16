@@ -745,10 +745,12 @@ final class SafetyTests: XCTestCase {
 
 final class CleanerTests: XCTestCase {
     private var root = ""
+    private var previousLimit: String?
 
     override func setUpWithError() throws {
         root = NSTemporaryDirectory() + "HeadroomTests-" + UUID().uuidString
         try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        previousLimit = Cleaner.onlyInside
         Cleaner.onlyInside = root
     }
 
@@ -765,7 +767,7 @@ final class CleanerTests: XCTestCase {
             lchmod(path, 0o755)
         }
         try? FileManager.default.removeItem(atPath: root)
-        Cleaner.onlyInside = Cleaner.testDisk
+        Cleaner.onlyInside = previousLimit
     }
 
     private func write(_ path: String, _ text: String = String(repeating: "x", count: 5000)) throws {
@@ -974,6 +976,17 @@ final class CleanerTests: XCTestCase {
         XCTAssertEqual(result["a"]?.canGo, false)
     }
 
+    func testEveryPathInAPlanMustBeOnTheRecordedDisk() throws {
+        let thing = root + "/thing"
+        try write(thing)
+        guard let diskID = Cleaner.diskID(of: thing) else { return XCTFail("test fixture has no disk identity") }
+        let item = PlanItem(
+            id: "a", title: "a", note: "", tierRaw: Tier.rebuilds.rawValue, paths: [thing, "/dev/null"], diskID: diskID)
+        let result = PlanChecks.run(items: [item], trueBytes: [:], otherCopy: [:], runningApps: [])
+        XCTAssertEqual(result["a"]?.problems.first, .differentDisk(Cleaner.diskName(of: "/dev/null")))
+        XCTAssertEqual(result["a"]?.canGo, false)
+    }
+
     func testAMoveToWhereItAlreadyIsStops() throws {
         try write(root + "/here/thing")
         let item = PlanItem(
@@ -1002,6 +1015,21 @@ final class CleanerTests: XCTestCase {
         XCTAssertEqual(copied, date)
     }
 
+    func testCopyingStopsWhenTheSourceIsReplacedDuringTheCopy() throws {
+        let source = root + "/from/changing.bin"
+        try write(source, String(repeating: "original", count: 4096))
+        let replaced = LockedFlag()
+        XCTAssertThrowsError(
+            try Cleaner.copyAndVerify(source, into: root + "/to", stop: LockedFlag()) { _ in
+                guard !replaced.value else { return }
+                replaced.value = true
+                try? Data(repeating: 7, count: 17).write(to: URL(fileURLWithPath: source))
+            })
+        XCTAssertTrue(replaced.value)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/to/changing.bin"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source))
+    }
+
     func testCopyingNeverReplacesADifferentFile() throws {
         try write(root + "/from/ep.mkv", "the original")
         try write(root + "/to/ep.mkv", "something else")
@@ -1021,7 +1049,7 @@ final class CleanerTests: XCTestCase {
         stop.value = true
         XCTAssertThrowsError(try Cleaner.copyAndVerify(root + "/from/big.bin", into: root + "/to", stop: stop) { _ in })
         XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/to/big.bin"))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/to/big.bin.headroom-partial"))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root + "/to").isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: root + "/from/big.bin"))
     }
 
@@ -1069,15 +1097,22 @@ final class CleanerTests: XCTestCase {
         XCTAssertFalse(isLocked(root + "/to/plain.mov"))
     }
 
-    /// One an earlier version left behind, locked and not to be deleted, is in the way of the next try until it's removed.
-    func testALockedPartialCopyLeftBehindIsRemoved() throws {
+    func testACopyDoesNotUnlockOrRemoveAnUnrelatedSibling() throws {
         try write(root + "/from/master.mov", "the master")
         try write(root + "/to/master.mov.headroom-partial", "half of it")
         try forbidDeleting(root + "/to/master.mov.headroom-partial")
         XCTAssertEqual(chflags(root + "/to/master.mov.headroom-partial", UInt32(UF_IMMUTABLE)), 0)
         try Cleaner.copyAndVerify(root + "/from/master.mov", into: root + "/to", stop: LockedFlag()) { _ in }
         XCTAssertEqual(try String(contentsOfFile: root + "/to/master.mov", encoding: .utf8), "the master")
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root + "/to"), ["master.mov"])
+        XCTAssertTrue(isLocked(root + "/to/master.mov.headroom-partial"))
+        XCTAssertEqual(try String(contentsOfFile: root + "/to/master.mov.headroom-partial", encoding: .utf8), "half of it")
+    }
+
+    func testACopyDoesNotRemoveAFolderAtTheOldTemporaryPath() throws {
+        try write(root + "/from/movie", "movie")
+        try write(root + "/to/movie.headroom-partial/kept", "keep me")
+        try Cleaner.copyAndVerify(root + "/from/movie", into: root + "/to", stop: LockedFlag()) { _ in }
+        XCTAssertEqual(try String(contentsOfFile: root + "/to/movie.headroom-partial/kept", encoding: .utf8), "keep me")
     }
 
     /// A disk that holds no attributes (exFAT, FAT) still takes a lock, with the permissions.

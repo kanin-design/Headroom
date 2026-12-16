@@ -183,7 +183,7 @@ extension AppModel {
             async let media = LookMedia.read(url)
             async let use = Task.detached(priority: .userInitiated) { LastUse.line(node, in: tree, orChange: false) }.value
             let (found, used) = await (media, use)
-            guard let self, !Task.isCancelled, self.look?.node == node else { return }
+            guard let self, !Task.isCancelled, self.tree === tree, self.look?.node == node else { return }
             self.lookDetails.aspect = found?.aspect
             self.lookDetails.media = found?.text
             self.lookDetails.lastUse = used

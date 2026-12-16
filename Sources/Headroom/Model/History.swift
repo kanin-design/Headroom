@@ -135,26 +135,32 @@ enum History {
             .filter { $0.isFinite && $0 >= 0 && $0 < 1e11 }
             .sorted(by: >)
         let reference = date.timeIntervalSince1970
-        let candidates = times.filter { $0 < reference - 60 }
-        let chosen: Double?
+        let candidates: [Double]
         if isLast {
-            chosen = candidates.first
+            candidates = times.filter { $0 < reference - 60 }
         } else {
             // Close enough to the window that the comparison means what it says.
-            chosen = candidates.first { reference - $0 >= seconds * 0.85 && reference - $0 <= seconds * 2 }
+            candidates = times.filter { reference - $0 >= seconds * 0.85 && reference - $0 <= seconds * 2 }
         }
-        guard let chosen else { return nil }
-        let url = snapshots.appendingPathComponent(String(format: "%.0f.snap", chosen))
-        guard let data = try? Data(contentsOf: url), data.count >= 20 else { return nil }
-        return data.withUnsafeBytes { raw -> ScanSnapshot in
+        // One damaged snapshot shouldn't hide older, readable comparisons within the same window.
+        for chosen in candidates {
+            let url = snapshots.appendingPathComponent(String(format: "%.0f.snap", chosen))
+            guard let data = try? Data(contentsOf: url), let snapshot = decode(data) else { continue }
+            return snapshot
+        }
+        return nil
+    }
+
+    private static func decode(_ data: Data) -> ScanSnapshot? {
+        guard data.count >= 20 else { return nil }
+        return data.withUnsafeBytes { raw -> ScanSnapshot? in
             let when = raw.loadUnaligned(fromByteOffset: 0, as: Double.self)
             let free = raw.loadUnaligned(fromByteOffset: 8, as: UInt64.self)
-            // No more than the file holds, whatever a damaged one says.
-            let count = min(Int(raw.loadUnaligned(fromByteOffset: 16, as: UInt32.self)), (raw.count - 20) / 16)
+            let count = Int(raw.loadUnaligned(fromByteOffset: 16, as: UInt32.self))
+            guard when.isFinite, when >= 0, when < 1e11, raw.count == 20 + count * 16 else { return nil }
             var table = [UInt64: UInt64](minimumCapacity: count)
             for i in 0..<count {
                 let at = 20 + i * 16
-                guard at + 16 <= raw.count else { break }
                 table[raw.loadUnaligned(fromByteOffset: at, as: UInt64.self)] = raw.loadUnaligned(fromByteOffset: at + 8, as: UInt64.self)
             }
             return ScanSnapshot(date: Date(timeIntervalSince1970: when), free: free, table: table)

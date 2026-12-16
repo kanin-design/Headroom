@@ -65,10 +65,7 @@ struct UniformsGPU {
     private var emphasisOffset = 0
     private var tintSharesOffset = 0
 
-    private var piecesTexture: MTLTexture?
-    private var glowTexture: MTLTexture?
-    private var levels: [MTLTexture] = []
-    private var renderSize: (Int, Int) = (0, 0)
+    private var targets: RingTargets?
     private var isResting = false
 
     /// The shaders are built in: their source, `Shaders.metal`, is compiled when the first renderer is made. `shaders` is a
@@ -197,57 +194,38 @@ struct UniformsGPU {
     /// Whether lit pieces are drawn over the others: while a tint shows.
     var liftLit = false
 
-    private func prepareTargets(width: Int, height: Int) {
-        if renderSize == (width, height), piecesTexture != nil { return }
-        func texture(_ w: Int, _ h: Int) -> MTLTexture? {
-            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.hdrFormat, width: max(w, 1), height: max(h, 1), mipmapped: false)
-            d.usage = [.renderTarget, .shaderRead]
-            d.storageMode = .private
-            return device.makeTexture(descriptor: d)
-        }
-        // Short of memory, one may not be made. Then this frame of the ring stays empty, and the next one asks again.
-        let made = [texture(width, height), texture(width, height)] + (1...6).map { texture(width >> $0, height >> $0) }
-        guard made.allSatisfy({ $0 != nil }) else {
-            piecesTexture = nil
-            return
-        }
-        renderSize = (width, height)
-        piecesTexture = made[0]
-        glowTexture = made[1]
-        levels = made.dropFirst(2).compactMap { $0 }
-    }
-
-    /// The ring only redraws while something moves, and every frame starts these from nothing. So while it's still, the
-    /// system may have their memory back. Call this only once the last frame has finished drawing.
+    /// Each frame starts with freshly drawn pieces. Give storage back while the ring is still.
     func rest() {
         guard !isResting else { return }
         isResting = true
-        for texture in [piecesTexture, glowTexture].compactMap({ $0 }) + levels { texture.setPurgeableState(.volatile) }
+        targets?.setPurgeableState(.volatile)
     }
 
-    /// For a check: what each texture takes, and what the GPU holds for this app in all.
     func allocations() -> String {
-        let named =
-            [("pieces", piecesTexture), ("glow", glowTexture)] + levels.enumerated().map { ("level \($0.offset + 1)", $0.element as MTLTexture?) }
-        let each = named.compactMap { name, texture in
-            texture.map { "\(name) \($0.width)x\($0.height) \(String(format: "%.1f", Double($0.allocatedSize) / 1_048_576)) MB" }
-        }
-        return each.joined(separator: ", ") + "; all \(device.currentAllocatedSize >> 20) MB"
+        (targets?.allocations ?? "") + "; all \(device.currentAllocatedSize >> 20) MB"
     }
 
     func loseTargets() {
-        for texture in [piecesTexture, glowTexture].compactMap({ $0 }) + levels { texture.setPurgeableState(.empty) }
+        targets?.setPurgeableState(.empty)
+        isResting = true
     }
 
-    private func wake() {
-        guard isResting else { return }
-        isResting = false
-        var lost = false
-        for texture in [piecesTexture, glowTexture].compactMap({ $0 }) + levels where texture.setPurgeableState(.nonVolatile) == .empty {
-            lost = true
+    private func prepareTargets(for target: MTLTexture, glowing: Bool) -> RingTargets? {
+        if isResting {
+            isResting = false
+            if targets?.setPurgeableState(.nonVolatile) == true { targets = nil }
         }
-        // Their memory was taken, so they're made again. That only happens when the Mac is short of it.
-        if lost { piecesTexture = nil }
+        // Both settings draw the pieces into the same target. A switch can reuse that whole
+        // texture even with the previous frame still queued, just as two successive frames do.
+        var pieces: MTLTexture?
+        if let targets, targets.matchesSize(of: target) {
+            if targets.glowing == glowing { return targets }
+            pieces = targets.pieces
+        }
+        // Release the old set before allocating the new one. A failed allocation is retried next frame.
+        targets = nil
+        targets = RingTargets(device: device, format: Self.hdrFormat, width: target.width, height: target.height, glowing: glowing, reusing: pieces)
+        return targets
     }
 
     private func pass(
@@ -259,7 +237,7 @@ struct UniformsGPU {
             d.colorAttachments[index].texture = texture
             d.colorAttachments[index].loadAction = clear ? .clear : .dontCare
             d.colorAttachments[index].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-            d.colorAttachments[index].storeAction = .store
+            d.colorAttachments[index].storeAction = texture.storageMode == .memoryless ? .dontCare : .store
         }
         guard let e = commands.makeRenderCommandEncoder(descriptor: d) else { return }
         body(e)
@@ -267,10 +245,8 @@ struct UniformsGPU {
     }
 
     func encode(into commands: MTLCommandBuffer, target: MTLTexture, uniforms: UniformsGPU) {
-        let width = target.width, height = target.height
-        wake()
-        prepareTargets(width: width, height: height)
-        guard let pieces = piecesTexture, let glow = glowTexture else { return }
+        guard let targets = prepareTargets(for: target, glowing: uniforms.bloom > 0) else { return }
+        let pieces = targets.pieces, glow = targets.glow, levels = targets.levels
         var u = uniforms
 
         pass(commands, target: pieces, also: glow, clear: true) { e in
@@ -308,7 +284,7 @@ struct UniformsGPU {
         // Down through a chain of smaller and smaller copies, then back up: a wide glow from few samples. With no glow there's
         // nothing to spread, and the picture doesn't read it.
         var source = glow
-        for level in levels where u.bloom > 0 {
+        for level in levels {
             var texel = SIMD2<Float>(1 / Float(source.width), 1 / Float(source.height))
             pass(commands, target: level) { e in
                 e.setRenderPipelineState(downPipeline)
@@ -319,7 +295,7 @@ struct UniformsGPU {
             source = level
         }
         var i = levels.count - 2
-        while i >= 1, u.bloom > 0 {
+        while i >= 1 {
             var texel = SIMD2<Float>(0.5 / Float(source.width), 0.5 / Float(source.height))
             let from = source
             pass(commands, target: levels[i]) { e in
@@ -335,8 +311,8 @@ struct UniformsGPU {
         pass(commands, target: target) { e in
             e.setRenderPipelineState((target.pixelFormat == Self.narrowOutputFormat ? narrowCompositePipeline : nil) ?? compositePipeline)
             e.setFragmentTexture(pieces, index: 0)
-            e.setFragmentTexture(levels[1], index: 1)
-            e.setFragmentTexture(levels[levels.count - 2], index: 2)
+            e.setFragmentTexture(targets.nearGlow, index: 1)
+            e.setFragmentTexture(targets.farGlow, index: 2)
             e.setFragmentBytes(&u, length: MemoryLayout<UniformsGPU>.stride, index: 1)
             e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         }
