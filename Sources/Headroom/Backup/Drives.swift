@@ -260,6 +260,13 @@ struct BackupState: Codable, Equatable {
     /// Under this, what a file costs on an exFAT drive with large clusters stops being small next to what it frees.
     static let smallest: UInt64 = 10_000_000
 
+    /// A selected file deleted outside Headroom has nothing left to move: it leaves the selection. Gives whether any did.
+    mutating func dropGone(_ isGone: (String) -> Bool) -> Bool {
+        let before = items.count
+        items.removeAll { isGone($0.path) }
+        return items.count != before
+    }
+
     /// The locations chosen before: as kept, or for a file from before they were, the drives used before, at their tops, or
     /// in the folder files go to now.
     var usedLocations: [BackupDestination] {

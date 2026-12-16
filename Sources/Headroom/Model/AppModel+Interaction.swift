@@ -430,6 +430,7 @@ extension AppModel {
         if new == .backup {
             stopCopies()
             refreshDrives()
+            dropGoneFromBackup()
         }
         // A new picture drawn for both disks, or for the map back in their place, already stripes this mode's selection.
         let redrawn = (showGhosts || showDriveSide || bareTree != nil) && applyGhosts()

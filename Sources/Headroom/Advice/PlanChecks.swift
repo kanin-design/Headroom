@@ -196,6 +196,7 @@ struct ItemCheck: Equatable {
     var heldPaths: [String] = []
     var canGo: Bool { !problems.contains { $0.holdsBack } && !problems.contains(.gone) }
     var isGone: Bool { problems.contains(.gone) }
+    var isPartlyGone: Bool { problems.contains { if case .someGone = $0 { true } else { false } } }
 }
 
 enum PlanChecks {

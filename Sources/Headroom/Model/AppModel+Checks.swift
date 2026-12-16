@@ -41,8 +41,26 @@ extension AppModel {
                 guard self.tree === tree else { return }
                 self.checks = Self.adding(self.cleanFailures, to: result)
                 self.otherCopies = othersNow
+                self.dropWhatsGone()
             }
         }
+    }
+
+    /// What was deleted outside Headroom isn't kept on the list as "Not found": it has already gone. The checks only call
+    /// something gone when its disk is plugged in.
+    func dropWhatsGone() {
+        let suspects = checks.compactMap { $0.value.isGone || $0.value.isPartlyGone ? $0.key : nil }
+        guard !suspects.isEmpty else { return }
+        let changed = plan.dropGone(suspects) { !PathMath.isGone($0) }
+        guard !changed.isEmpty else { return }
+        for id in changed {
+            if plan.item(id) == nil {
+                checks[id] = nil
+            } else {
+                checks[id]?.problems.removeAll { if case .someGone = $0 { true } else { false } }
+            }
+        }
+        planChanged()
     }
 
     /// No more looking: a clean is about to look once more, itself, as the first thing it does.

@@ -21,6 +21,12 @@ extension AppModel {
         backup = BackupStore.load()
         refreshDrives()
         loadMoved()
+        dropGoneFromBackup()
+    }
+
+    /// What was selected and has since been deleted outside Headroom leaves the selection, instead of staying on it.
+    func dropGoneFromBackup() {
+        if backup.dropGone(PathMath.isGone) { backupChanged() }
     }
 
     func saveBackup() {

@@ -194,6 +194,25 @@ struct PlanList: Codable, Equatable {
         items.removeAll { $0.id == id || $0.id == PlanItem.dataID(of: id) || $0.id == PlanItem.otherCopyID(of: id) }
     }
 
+    /// What was deleted outside Headroom has already gone: it leaves the list, and an item keeps only the paths that are
+    /// still there. Gives the ids it took out or changed.
+    mutating func dropGone(_ ids: [String], exists: (String) -> Bool) -> [String] {
+        var changed: [String] = []
+        for id in ids {
+            guard let at = items.firstIndex(where: { $0.id == id }), !items[at].isEmptyTrash else { continue }
+            let left = items[at].paths.filter(exists)
+            if left.isEmpty {
+                items.remove(at: at)
+            } else if left.count < items[at].paths.count {
+                items[at].paths = left
+            } else {
+                continue
+            }
+            changed.append(id)
+        }
+        return changed
+    }
+
     /// Takes it out of the plan and stops suggesting it.
     mutating func keep(_ id: String, title: String) {
         remove(id)

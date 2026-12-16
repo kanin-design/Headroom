@@ -31,4 +31,14 @@ enum PathMath {
         let parts = path.split(separator: "/", maxSplits: 2)
         return parts.count >= 2 ? "/\(parts[0])/\(parts[1])" : "/"
     }
+
+    /// Nothing at this path any more, on a disk that's plugged in. A place that can't be read without Full Disk Access
+    /// isn't gone.
+    static func isGone(_ path: String) -> Bool {
+        let top = mount(of: path)
+        guard top == "/" || FileManager.default.fileExists(atPath: top) else { return false }
+        var info = stat()
+        guard lstat(path, &info) != 0 else { return false }
+        return errno == ENOENT || errno == ENOTDIR
+    }
 }
