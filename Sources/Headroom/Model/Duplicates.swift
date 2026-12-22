@@ -85,10 +85,6 @@ enum Duplicates {
 
     /// Reads the work on a few threads at once, biggest first, and calls `done` from them with each group's sets as soon as
     /// it's sure. A group that was stopped halfway isn't reported, so nothing half-read is ever taken as an answer.
-    static func find(_ work: [Work], threads: Int, stop: LockedFlag, progress: Progress, done: @Sendable @escaping (Int, [Found]) -> Void) {
-        inspect(work, threads: threads, stop: stop, progress: progress) { at, sets, _ in done(at, sets) }
-    }
-
     /// Missing, unreadable or changing files must be retried. They are not evidence of a unique file.
     static func inspect(_ work: [Work], threads: Int, stop: LockedFlag, progress: Progress, done: @Sendable (Int, [Found], Bool) -> Void) {
         guard !work.isEmpty else { return }

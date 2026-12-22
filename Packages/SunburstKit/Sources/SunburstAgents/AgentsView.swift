@@ -106,6 +106,10 @@ public struct AgentAccessView: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(AgentDoor.command, forType: .string)
                         copied = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(2))
+                            copied = false
+                        }
                     }
                 }
                 .help("Add to an agent as an MCP server")

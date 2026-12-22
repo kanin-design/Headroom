@@ -6,7 +6,7 @@ enum Tier: UInt8, Comparable {
     case noLoss  // a restart, an update or emptying the Trash brings it back
     case rebuilds  // caches and build output: the tool makes it again when it needs to
     case redownload  // models, games, simulators: it comes back, but you wait for it
-    case yourCall  // yours to judge: installers, archives, backups, old big files
+    case yourCall  // yours to judge: installers, backups, old big files
     case handsOff  // shown and explained, never offered for removal
 
     static func < (a: Tier, b: Tier) -> Bool { a.rawValue < b.rawValue }
@@ -331,7 +331,8 @@ final class RuleBook: @unchecked Sendable {
 
     /// `hash` of a path, worked out a name at a time: the folder's part once, then each thing in it from there, with no
     /// path written out. `PathHash("a/b").adding("c").key` is `hash("a/b/c")`, and `PathHash("").adding("c").key` is
-    /// `hash("c")`.
+    /// `hash("c")`. An accented letter counts the same whether a disk keeps it as one character or as a letter and its
+    /// accent: APFS gives back what it was given, exFAT and Mac OS Extended take letters apart.
     struct PathHash {
         private var h: UInt64 = 0xCBF2_9CE4_8422_2325
         private var isEmpty = true
@@ -339,8 +340,18 @@ final class RuleBook: @unchecked Sendable {
         init(_ path: String) { add(path) }
 
         private mutating func add(_ text: String) {
-            for byte in text.utf8 { h = (h ^ UInt64(byte)) &* 0x0000_0100_0000_01B3 }
-            if !text.utf8.isEmpty { isEmpty = false }
+            guard !text.utf8.isEmpty else { return }
+            var next = h, isPlain = true
+            for byte in text.utf8 {
+                isPlain = isPlain && byte < 0x80
+                next = (next ^ UInt64(byte)) &* 0x0000_0100_0000_01B3
+            }
+            if !isPlain {
+                next = h
+                for byte in text.precomposedStringWithCanonicalMapping.utf8 { next = (next ^ UInt64(byte)) &* 0x0000_0100_0000_01B3 }
+            }
+            h = next
+            isEmpty = false
         }
 
         /// With one more name after a slash, or the name alone when there's no path yet.

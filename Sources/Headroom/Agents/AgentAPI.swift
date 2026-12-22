@@ -193,10 +193,10 @@ enum AgentLook {
         return path
     }
 
-    /// Where a path really is, with the links on the way to it followed. The last part is left as it is: a link that's
-    /// selected is the link, not what it points to. Nil when the folder it's in isn't there.
+    /// Where a path really is, spelled as the disk spells it, with the links on the way to it followed. The last part is not
+    /// followed: a link that's selected is the link, not what it points to. Nil when the folder it's in isn't there.
     static func real(_ path: String) -> String? {
-        let folder = (path as NSString).deletingLastPathComponent, name = (path as NSString).lastPathComponent
+        let folder = (path as NSString).deletingLastPathComponent, name = PathMath.nameOnDisk(path)
         guard !name.isEmpty, let resolved = realpath(folder, nil) else { return nil }
         defer { free(resolved) }
         let parent = String(cString: resolved)
@@ -559,12 +559,13 @@ struct AgentAPI {
         switch tool {
         case "check":
             let paths = try list(arguments, "paths", atMost: AgentLook.mostChecked)
-            let planned = model.planPlaces.nodes.values.flatMap { $0 }
+            let places = model.workPlaces
+            let planned = places.nodes.values.flatMap { $0 }
             let open = await Task.detached { OpenFiles.snapshot() }.value
             return [
                 "paths": paths.map {
                     AgentLook.check(
-                        $0, in: tree, rules: model.rules, plan: model.plan, planned: planned, excluded: model.planPlaces.excluded, open: open,
+                        $0, in: tree, rules: model.rules, plan: model.plan, planned: planned, excluded: places.excluded, open: open,
                         moved: model.movedNotes)
                 }
             ]
@@ -619,7 +620,8 @@ struct AgentAPI {
 
     /// What became of each path, and for what was selected, what it really frees with everything else that's selected.
     private func selected(_ picks: [AgentPick], open: OpenFiles, in tree: DiskTree) -> [String: Any] {
-        let planned = model.planPlaces.nodes.values.flatMap { $0 }
+        let places = model.workPlaces
+        let planned = places.nodes.values.flatMap { $0 }
         var shared = 0
         let results = picks.map { pick -> [String: Any] in
             var out: [String: Any] = ["path": pick.path, "result": pick.outcome.text]
@@ -629,7 +631,7 @@ struct AgentAPI {
             // Working out what one thing frees reads every link on the disk, so it's done for the first of a long list.
             shared += 1
             guard shared <= 40 else { return out }
-            out.merge(AgentLook.gain(of: node, with: planned, except: model.planPlaces.excluded, in: tree)) { a, _ in a }
+            out.merge(AgentLook.gain(of: node, with: planned, except: places.excluded, in: tree)) { a, _ in a }
             return out
         }
         var out: [String: Any] = [
@@ -652,7 +654,7 @@ struct AgentAPI {
                 "free": volume.free, "free_text": formatBytes(volume.free), "shown": volume.mountPath == model.volume?.mountPath,
             ]
         }
-        guard let tree = model.tree else {
+        guard let tree = model.workTree else {
             return ["disks": disks, "scan": ["state": model.isScanning ? "scanning, no map yet" : "no map yet"]]
         }
         let free = tree.totals[Int(tree.free)]
@@ -700,7 +702,7 @@ struct AgentAPI {
         while Date() < giveUp {
             if model.cleanProgress != nil { sawCleaning = true }
             if model.cleanProgress == nil, !model.isPuttingBack, sawCleaning || model.afterClean?.things != before, let done = model.afterClean {
-                return AgentLook.cleaned(done, free: model.tree.map { $0.totals[Int($0.free)] })
+                return AgentLook.cleaned(done, free: model.workTree.map { $0.totals[Int($0.free)] })
             }
             // A clean that moved nothing leaves nothing to report but that it ran.
             if sawCleaning, model.cleanProgress == nil, model.afterClean == nil {

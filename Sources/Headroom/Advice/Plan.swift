@@ -121,7 +121,7 @@ struct PlanList: Codable, Equatable {
         var excluded = new.excluded
         for path in new.paths {
             // Asking for this again brings back what had been taken back, unless the new item says otherwise.
-            for at in items.indices {
+            for at in items.indices where !items[at].excluded.isEmpty {
                 items[at].excluded.removeAll { PathMath.isInside($0, path) && !new.excluded.contains($0) }
             }
             if new.step != .trash {
@@ -180,7 +180,57 @@ struct PlanList: Codable, Equatable {
         items.removeAll { $0.paths.isEmpty }
     }
 
-    /// Something taken back from a planned folder comes back with it. False when it wasn't taken back from any.
+    /// Adds many at once. One that no other has anything to do with, as a file picked by itself mostly is, goes straight on
+    /// the end: comparing each with every other takes a second for a few thousand.
+    mutating func add(contentsOf new: [PlanItem]) {
+        var around = Surroundings(of: items)
+        var alone: [PlanItem] = []
+        for item in new {
+            if item.step == .trash, !item.paths.isEmpty, !around.ids.contains(item.id), !item.paths.contains(where: around.touch) {
+                alone.append(item)
+            } else {
+                items += alone
+                alone = []
+                add(item)
+            }
+            around.take(in: item)
+        }
+        items += alone
+    }
+
+    /// Takes many paths out at once.
+    mutating func takeBack(contentsOf paths: [String]) {
+        let all = Set(paths)
+        var left = items
+        for at in left.indices where left[at].paths.contains(where: all.contains) { left[at].paths.removeAll(where: all.contains) }
+        left.removeAll { $0.paths.isEmpty }
+        items = left
+        let around = Surroundings(of: left)
+        for path in paths where around.touch(path) { takeBack(path) }
+    }
+
+    /// What's in a list, and every folder around it: whether a path has anything to do with the list is then a few lookups.
+    struct Surroundings {
+        private(set) var ids = Set<String>()
+        private var paths = Set<String>()
+        private var above = Set<String>()
+
+        init(of items: [PlanItem]) { for item in items { take(in: item) } }
+
+        mutating func take(in item: PlanItem) {
+            ids.insert(item.id)
+            for path in item.paths + item.excluded where paths.insert(path).inserted {
+                for folder in PathMath.folders(around: path) where !above.insert(folder).inserted { break }
+            }
+        }
+
+        /// Whether it's in the list, or something in the list is inside it or around it.
+        func touch(_ path: String) -> Bool { above.contains(path) || holds(path) }
+
+        /// Whether it's in the list, or inside something that is.
+        func holds(_ path: String) -> Bool { paths.contains(path) || PathMath.folders(around: path).contains(where: paths.contains) }
+    }
+
     /// Whether something was taken back from a planned folder at this path. Only reads, so asking changes nothing.
     func excludes(_ path: String) -> Bool { items.contains { $0.excluded.contains(path) } }
 
@@ -326,13 +376,15 @@ struct CleanedThing: Codable, Equatable {
 }
 
 /// What's kept on disk between launches.
-struct PlanFile: Codable {
+struct PlanFile: Codable, Equatable {
     var list = PlanList()
     var cleaned: [CleanedThing] = []
     /// What you'd planned, so a clean you've undone can be fixed and run again.
     var lastItems: [PlanItem] = []
     /// What was already in the Trash when you said that can go too. Anything thrown away after that stays.
     var oldTrashItems: [String]? = nil
+    /// Which file each of those was, by its path. Older records have none.
+    var oldTrashIDs: [String: String]? = nil
     var oldTrashBytes: UInt64 = 0
 }
 

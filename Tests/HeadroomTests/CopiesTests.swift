@@ -82,7 +82,7 @@ final class CopiesTests: XCTestCase {
         let progress = Duplicates.Progress(groupsTotal: work.count)
         let lock = NSLock()
         nonisolated(unsafe) var found: [Duplicates.Found] = []
-        Duplicates.find(work, threads: 3, stop: LockedFlag(), progress: progress) { _, sets in
+        Duplicates.inspect(work, threads: 3, stop: LockedFlag(), progress: progress) { _, sets, _ in
             lock.lock()
             found += sets
             lock.unlock()
@@ -458,7 +458,7 @@ final class DuplicatesBench: XCTestCase {
         let memory = DuplicateMemory(file: nil)
         let lock = NSLock()
         nonisolated(unsafe) var found: [Duplicates.Found] = []
-        Duplicates.find(work, threads: AppModel.copyThreadCount, stop: LockedFlag(), progress: progress) { at, sets in
+        Duplicates.inspect(work, threads: AppModel.copyThreadCount, stop: LockedFlag(), progress: progress) { at, sets, _ in
             memory.note(work[at], found: sets)
             lock.lock()
             found += sets
@@ -799,10 +799,7 @@ final class CopyRowTests: XCTestCase {
         XCTAssertEqual(map.groups.count, 1, "one row for Export")
         let row = map.groups[0]
         XCTAssertEqual(row.sets.map(\.keeper), [a, b], "the bigger first")
-        XCTAssertEqual(row.sets.map { Set($0.extras) }, [[a1, a2], [b1]])
-        XCTAssertEqual(row.keeper(of: a2), a)
-        XCTAssertEqual(row.keeper(of: b1), b, "not a, as an even split would have it")
-        XCTAssertEqual(row.keeper(of: b), b)
+        XCTAssertEqual(row.sets.map { Set($0.extras) }, [[a1, a2], [b1]], "b1 is b's, not a's, as an even split would have it")
     }
 }
 

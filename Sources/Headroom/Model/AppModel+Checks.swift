@@ -8,7 +8,7 @@ extension AppModel {
     /// ticking things, what was seen a moment ago will do.
     func runChecks(fresh: Bool = false) {
         // Checking reads the planned things, and nothing is read without Full Disk Access. A clean checks for itself.
-        guard !isCleaning, let tree, hasFullAccess else { return }
+        guard !isCleaning, let tree = workTree, hasFullAccess else { return }
         checkRun?.cancel()
         checkGeneration += 1
         let generation = checkGeneration
@@ -16,7 +16,7 @@ extension AppModel {
         let items = plan.items
         let bytes = planNumbers.byItem
         let apps = runningApps()
-        let byItem = planPlaces.nodes
+        let byItem = workPlaces.nodes
         let fullAccess = hasFullAccess
         checkRun = Task.detached(priority: .userInitiated) {
             var others: [String: OtherCopy] = [:]
@@ -38,7 +38,7 @@ extension AppModel {
                 // A newer check has taken over, or a clean that has already ended this one.
                 guard self.checkGeneration == generation else { return }
                 self.isChecking = false
-                guard self.tree === tree else { return }
+                guard self.workTree === tree else { return }
                 self.checks = Self.adding(self.cleanFailures, to: result)
                 self.otherCopies = othersNow
                 self.dropWhatsGone()

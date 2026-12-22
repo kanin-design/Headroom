@@ -755,13 +755,13 @@ final class Scanner: @unchecked Sendable {
                 var type: UInt32 = 0
                 if common & attrObjType != 0 { type = p.loadUnaligned(as: UInt32.self); p += 4 }
                 var mod: UInt32 = 0
-                if common & attrModTime != 0 { mod = UInt32(truncatingIfNeeded: p.loadUnaligned(as: Int.self)); p += 16 }
+                if common & attrModTime != 0 { mod = UInt32(clamping: p.loadUnaligned(as: Int.self)); p += 16 }
                 var changed: UInt32 = 0
-                if common & attrChangeTime != 0 { changed = UInt32(truncatingIfNeeded: p.loadUnaligned(as: Int.self)); p += 16 }
+                if common & attrChangeTime != 0 { changed = UInt32(clamping: p.loadUnaligned(as: Int.self)); p += 16 }
                 var fileID: UInt64 = 0
                 if common & attrFileID != 0 { fileID = p.loadUnaligned(as: UInt64.self); p += 8 }
                 if common & attrAddedTime != 0 {
-                    let added = UInt32(truncatingIfNeeded: p.loadUnaligned(as: Int.self))
+                    let added = UInt32(clamping: p.loadUnaligned(as: Int.self))
                     if added > mod { mod = added }
                     p += 16
                 }
@@ -1021,8 +1021,8 @@ final class Scanner: @unchecked Sendable {
         // Packed, so each one is where it would be even if the disk doesn't keep it.
         guard fgetattrlist(fd, &list, &buffer, buffer.count, UInt32(FSOPT_PACK_INVAL_ATTRS)) == 0 else { return 0 }
         return buffer.withUnsafeBytes { raw in
-            let modified = UInt32(truncatingIfNeeded: raw.loadUnaligned(fromByteOffset: 24, as: Int.self))
-            let added = UInt32(truncatingIfNeeded: raw.loadUnaligned(fromByteOffset: 40, as: Int.self))
+            let modified = UInt32(clamping: raw.loadUnaligned(fromByteOffset: 24, as: Int.self))
+            let added = UInt32(clamping: raw.loadUnaligned(fromByteOffset: 40, as: Int.self))
             return max(modified, added)
         }
     }

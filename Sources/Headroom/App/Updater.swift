@@ -66,8 +66,8 @@ final class Updater {
     // Fixed addresses, so they can't fail.
     // swift-format-ignore: NeverForceUnwrap
     private static let releases = URL(string: "https://api.github.com/repos/kanin-design/Headroom/releases?per_page=20")!
-    // swift-format-ignore: NeverForceUnwrap
     /// What Headroom is and how it works, for Help.
+    // swift-format-ignore: NeverForceUnwrap
     static let readme = URL(string: "https://github.com/kanin-design/Headroom#readme")!
     /// A scripted check reads its releases from a file instead.
     private static var feedFile: URL? { CommandLine.arguments.value(after: "--update-feed").map { URL(fileURLWithPath: $0) } }
@@ -476,6 +476,11 @@ final class Updater {
     /// one had gone, it would stay behind whatever came forward in between as soon as you touched the mouse.
     private static func reopen(_ app: URL) {
         guard ScriptRunner.path == nil, NSApp.isActive else { return reopenOnceGone(app) }
+        // The new version reads the lists and opens the door for agents as it starts, while this one is still here. So the
+        // lists are written first, and the door is free.
+        AppModel.shared.savePlan()
+        Saves.flush()
+        AgentServer.door.close()
         Task {
             let handover = NSWorkspace.OpenConfiguration()
             // This version is still running, from the Trash.

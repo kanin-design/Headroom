@@ -336,9 +336,11 @@ extension AppModel {
             factsCache = [:]
             factsVersion = treeVersion
         }
-        if let known = factsCache[node] { return known }
+        // "Changed 3 minutes ago" is true for a minute.
+        let now = CACurrentMediaTime()
+        if let known = factsCache[node], now - known.at < 60 { return known.words }
         let words = LookContents.facts(of: node, in: tree)
-        factsCache[node] = words
+        factsCache[node] = words.map { ($0, now) }
         return words
     }
 

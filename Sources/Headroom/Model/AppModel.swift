@@ -33,17 +33,19 @@ final class AppModel {
             if tree?.ghostBase ?? .max == .max { bareTree = nil }
         }
     }
-    /// All tree changes pass this boundary. Node numbers only identify files within their own map.
-    func installTree(_ next: DiskTree?) {
+    /// All tree changes pass this boundary. Node numbers only identify files within their own map. `real` is the map a
+    /// picture of both disks was made from: it's still there behind the picture, and so is what was worked out from it.
+    func installTree(_ next: DiskTree?, madeFrom real: DiskTree? = nil) {
         if let previous = tree, previous !== next {
             mapWork.storyTask?.cancel()
             mapWork.linksTask?.cancel()
             if previous.scanID != next?.scanID {
                 resetSearch()
-                clearCopies()
                 draft = nil
-                mapWork.madeChains = nil
                 mapWork.clickedFile = nil
+                let map = real ?? next
+                if copiesScanID != map?.scanID { clearCopies() }
+                if mapWork.madeChains?.chains.tree.scanID != map?.scanID { mapWork.madeChains = nil }
             }
         }
         tree = next
@@ -92,7 +94,7 @@ final class AppModel {
     var lookChrome: CGFloat = 0
     /// For a check: whether the card's film is playing.
     @ObservationIgnored var lookIsPlaying = false
-    @ObservationIgnored var factsCache: [UInt32: String] = [:]
+    @ObservationIgnored var factsCache: [UInt32: (words: String, at: TimeInterval)] = [:]
     /// The last link story worked out for a menu: a right-click asks for the same one twice.
     @ObservationIgnored var menuStory: (node: UInt32, version: Int, story: LinkStory)?
     /// The pictures the card shows for a folder, found once for that folder and that map: the card redraws on every arrow key.
@@ -110,7 +112,6 @@ final class AppModel {
     var mode: Lens = AppModel.savedMode
     var panelOpen = AppModel.savedPanelOpen { didSet { if oldValue != panelOpen { rememberWindow() } } }
     @ObservationIgnored var inspectorWidthTask: Task<Void, Never>?
-    /// How the rings are sized, picked in View › Rings and kept for the next launch.
     /// How what's in a folder is ordered, on the ring and in its lists: View › Sort By, and the toolbar's button. Kept for
     /// next time, as the rings are.
     var sortBy = AppModel.preferences.sortBy() {
@@ -131,6 +132,7 @@ final class AppModel {
             relayout(.settle)
         }
     }
+    /// How the rings are sized, picked in View › Rings and kept for the next launch.
     var ringSizes = RingSizes.saved {
         didSet {
             guard ringSizes != oldValue else { return }
@@ -244,7 +246,7 @@ final class AppModel {
     var plan = PlanList()
     /// Goes up whenever the plan changes, so anything showing a tick redraws, even when what it asks is cached out of sight.
     var planVersion = 0
-    /// What you'd really get back.
+    /// How much of each row in Free Up is selected.
     var rowStates: [String: TickState] = [:]
     var checks: [String: ItemCheck] = [:]
     var isChecking = false
@@ -269,8 +271,6 @@ final class AppModel {
     @ObservationIgnored var planPlaces = PlanPlaces() { didSet { planner = nil } }
     /// Whether a node goes at the next clean, made once for the plan, the map and the Trash as they are, and asked many times.
     @ObservationIgnored var planner: RingLayout.Marker?
-    /// You unticked these, so they don't tick themselves again.
-    @ObservationIgnored var refusedRows: Set<String> = []
     /// Each thing's colour on the ring for the picture on screen, and the same by the map's numbering.
     @ObservationIgnored var rowColours: [String: Lab] = [:]
     @ObservationIgnored var mapColours: [SIMD3<Float>?] = []

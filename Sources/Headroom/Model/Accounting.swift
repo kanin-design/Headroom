@@ -46,6 +46,7 @@ enum Accounting {
             }
         }
         tree.relatedLinks(to: node) { group in
+            if Task.isCancelled { return }
             let start = group.lowerBound
             var anyInside = false, countedInside = false
             var outside: UInt32?, counted: UInt32?

@@ -79,6 +79,8 @@ final class DriveJob {
     var isRunning: Bool { finished == nil }
     var fraction: Double { min(Double(workDone) / Double(work), 1) }
     private var wasStopped: Bool { stop.value }
+    /// Stopped with some of it left undone.
+    var endedEarly: Bool { !isRunning && entries.contains { $0.step == .stopped } }
 
     var fileFraction: Double {
         guard let current else { return 0 }
@@ -117,6 +119,7 @@ final class DriveJob {
         let bytes = entries[index].bytes
         entries[index].step = step
         completed += 1
+        let read = workDone
         workDone = doneBeforeCurrent.addingClamped(passes == 1 ? bytes : bytes.addingClamped(bytes))
         doneBeforeCurrent = workDone
         current = nil
@@ -125,8 +128,10 @@ final class DriveJob {
             doneBytes = doneBytes.addingClamped(bytes)
             if kind == .move { freed = freed.addingClamped(released) }
             if passes == 2 { landedBefore = landedBefore.addingClamped(bytes) }
-        } else if case .failed = step {
-            failedCount += 1
+        } else {
+            if case .failed = step { failedCount += 1 }
+            // The rest of it is passed over, not read, so it says nothing about how fast this goes.
+            lastSample?.work += workDone - min(read, workDone)
         }
         // A copy that failed is taken away again, so only what's done stays landed.
         landed = landedBefore

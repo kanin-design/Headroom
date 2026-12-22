@@ -179,7 +179,12 @@ extension AppModel {
         // Only the last one asked for is wanted: moving through folders quickly doesn't leave a pass over every link on the
         // disk running for each one passed.
         mapWork.storyTask = Task { [weak self] in
-            let found = await Task.detached(priority: .userInitiated) { Accounting.story(node, in: tree) }.value
+            let work = Task.detached(priority: .userInitiated) { Accounting.story(node, in: tree) }
+            let found = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
             guard let self, !Task.isCancelled, self.tree === tree, (self.selected ?? self.focus) == node else { return }
             self.story = found
         }

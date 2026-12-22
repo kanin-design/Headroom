@@ -128,6 +128,13 @@ extension AppModel {
                             index, .done(sent.copied.wasThere ? UIText.Inspector.Backup.alreadyOn(drive.name) : UIText.Inspector.Backup.moved),
                             freed: released)
                     }
+                } catch Cleaner.Failure.lostInTrash {
+                    // It did leave its place, so it's a moved file like any other. Only Undo can't bring it back.
+                    let why = Cleaner.whyItFailed(Cleaner.Failure.lostInTrash(item.path)).text
+                    await MainActor.run {
+                        self.backup.items.removeAll { $0.path == item.path }
+                        job.finish(index, .failed(why))
+                    }
                 } catch {
                     // The copy is proved and stays on the drive, but the original couldn't go, so it's on both, and neither a
                     // record nor a note may say otherwise.

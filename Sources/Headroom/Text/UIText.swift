@@ -461,7 +461,7 @@ enum UIText {
         static let yourFiles = "Your files"
         /// The Applications folder's piece, and its rule's title.
         static let apps = "Apps"
-        /// The piece for what macOS itself takes, with the parts below inside it. (Also checked by name when the disk is read.)
+        /// The piece for what macOS itself takes, with the parts below inside it.
         static let system = "System"
         /// Inside System: the system volume.
         static let macOS = "macOS"
@@ -2374,7 +2374,7 @@ enum UIText {
             /// Their detail.
             static let olderFinalsDetail = "Older version among finals. A newer one is there too."
             /// An installer's detail, in Old installers.
-            static let installerDetail = "Disk image or archive. Rarely needed once installed or unpacked."
+            static let installerDetail = "Disk image or installer package. Rarely needed once installed."
         }
     }
 

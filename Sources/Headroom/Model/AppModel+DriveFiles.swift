@@ -47,7 +47,8 @@ extension AppModel {
                 }
                 return .done(copied.wasThere ? UIText.Inspector.Backup.alreadyOnThisMac : UIText.Inspector.Backup.copied)
             } catch {
-                return .failed(DriveMover.failure(error, drive: file.driveName, at: file.path).text)
+                let failure = DriveMover.failure(error, drive: file.driveName, at: file.path)
+                return failure == .stopped ? .stopped : .failed(failure.text)
             }
         } after: { job in
             // What's copied is done with; new files on the Mac, so the map is read again for them.
@@ -66,10 +67,11 @@ extension AppModel {
             let file = files[index]
             var expected = notes[file.macPath]?.sha256 ?? known[file.path] ?? Sidecar.hash(for: file.path)
             if expected == nil, file.place == .both { expected = try? DriveMover.hash(file.macPath, stop: job.stop).hash }
+            if job.stop.value { return .stopped }
             guard let expected else { return .failed(UIText.Inspector.Backup.noHashToCompareWith) }
             let report = Self.reporter(for: job, at: index)
             guard let found = try? DriveMover.hash(file.path, stop: job.stop, progress: { report(.checking, $0, file.bytes) }) else {
-                if job.stop.value { return .failed(UIText.Inspector.Backup.stopped) }
+                if job.stop.value { return .stopped }
                 return .failed(
                     DriveMover.driveIsThere(for: file.path)
                         ? UIText.Inspector.Backup.couldntReadIt : UIText.Inspector.Backup.driveNotConnected(file.driveName))
@@ -198,8 +200,9 @@ extension AppModel {
                 job.finish(index, step)
             }
             job.end()
-            if quitIfWaiting() { return }
+            // What a run leaves to write down is written down before a quit that was waiting for it.
             after(job)
+            if quitIfWaiting() { return }
             showTip(job.summary, for: 8)
             refreshDrives()
             applyGhosts()

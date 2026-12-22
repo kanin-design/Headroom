@@ -10,8 +10,12 @@ struct DriveJobCard: View {
 
     private var accent: Color {
         if job.isRunning { return Kit.blue }
-        return job.failedCount > 0 ? Kit.amber : Kit.green
+        if job.failedCount > 0 { return Kit.amber }
+        return job.endedEarly ? Kit.Text.secondary : Kit.green
     }
+
+    /// How it ended, in the middle of the ring.
+    private var mark: String { job.failedCount > 0 ? "exclamationmark" : job.endedEarly ? "stop.fill" : "checkmark" }
 
     var body: some View {
         RingCard(title: job.isRunning ? job.title : job.summary) {
@@ -21,7 +25,7 @@ struct DriveJobCard: View {
                         .contentTransition(.numericText(value: job.fraction))
                 }
             } else {
-                CardRing(ended: accent, symbol: job.failedCount > 0 ? "exclamationmark" : "checkmark")
+                CardRing(ended: accent, symbol: mark)
             }
         } lines: {
             CardLine(text: job.status)

@@ -104,7 +104,8 @@ sunburst in the reference:
   Each rule and each finder names its box (`BoxKind`), so a new kind of thing is one rule or one finder, with a test on a
   made-up disk. Finding costs nothing extra: it uses the paths, names, sizes and dates the scan already has, plus one
   listing of the folders screenshots are saved to. Old means 14 days for an installer and 7 for a
-  download that stopped.
+  download that stopped. An installer is a `.dmg`, `.pkg`, `.iso` or `.xip`; a `.zip` or another archive can hold your own
+  files, so it isn't one.
 
   **Select recommended** ticks caches not in use and junk, and nothing is ticked before it's pressed, the Trash included.
   Pointing at it shows what it would take. A tick on a box skips what's in use. **Largest files** is a shortlist under
@@ -301,9 +302,11 @@ duplicates instead of the suggestions.
 - **Nothing on the drive but the files.** Each file, however small, takes a cluster on exFAT, 128 KB on a large drive, so
   Backup puts nothing beside its copies. The hash of a moved file is in Headroom's record of it on the Mac, and in its
   note; the hash of a copied one is in Backup's own record. A moved file's permissions are in both too, and its tags,
-  Where from and quarantine in the record, so a drive that holds none of them loses none: the file has them again when
-  it's moved back. macOS gives what an app makes an attribute the app can't take off, and on exFAT keeps it in a `._`
-  file beside it; for the copies and the folders Backup makes, that file goes. A `name.sha256` from before is still read.
+  Where from, quarantine, Finder comment and custom icon in the record, so a drive that holds none of them loses none: the
+  file has them again when it's moved back. A drive that can hold them has them on the copy as well. The dates, the
+  creation date among them, go with the file both ways. macOS gives what an app makes an attribute the app can't take
+  off, and on exFAT keeps it in a `._` file beside it; for the copies and the folders Backup makes, that file goes. A
+  `name.sha256` from before is still read.
 - **The drive row.** At the bottom, the disk you're looking at on the left, and in Backup, where files go on the right,
   each a glass capsule with a list of drives and their file systems. The right one can't be the left one, or read-only;
   FAT32 says it can't hold files over 4 GB.

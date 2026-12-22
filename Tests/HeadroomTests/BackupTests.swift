@@ -267,7 +267,7 @@ final class BackupTests: XCTestCase {
         let target = folder + "/Drive/a.mkv"
         let stop = LockedFlag()
         XCTAssertThrowsError(
-            try DriveMover.copy(source, to: target, stop: stop) { p in if p.bytes >= UInt64(DriveMover.chunk) { stop.value = true } }
+            try DriveMover.copy(source, to: target, stop: stop) { p in if p.bytes >= UInt64(FileBytes.chunk) { stop.value = true } }
         ) { error in
             XCTAssertEqual(error as? DriveMover.Failure, .stopped)
         }
@@ -672,16 +672,15 @@ final class BackupTests: XCTestCase {
     }
 
     func testDriveListingKeepsWhatWasRead() {
-        var listing = DriveListing()
         let file = DriveListing.File(size: 10, allocated: 16, modified: 1)
-        listing.replace(under: "Backup/Films", with: ["a.mkv": file, "Series/b.mkv": file], at: Date(timeIntervalSince1970: 100))
+        var listing = DriveListing(
+            files: ["Backup/Films/a.mkv": file, "Backup/Films/Series/b.mkv": file], folders: ["Backup/Films": Date(timeIntervalSince1970: 100)])
         XCTAssertEqual(listing.readAt("Backup/Films/Series"), Date(timeIntervalSince1970: 100), "a folder inside one that was read was read too")
         XCTAssertNil(listing.readAt("Backup"), "the folder above wasn't")
         XCTAssertEqual(listing.files(under: "Backup/Films").keys.sorted(), ["Series/b.mkv", "a.mkv"])
         XCTAssertEqual(listing.files(under: "Backup/Films/Series").keys.sorted(), ["b.mkv"])
-        // Reading a folder again replaces what was known in it, and only there.
-        listing.replace(under: "Backup/Films/Series", with: [:], at: Date(timeIntervalSince1970: 200))
-        XCTAssertEqual(listing.files(under: "Backup/Films").keys.sorted(), ["a.mkv"])
+        // A folder read again since has its own date, and only that one.
+        listing.folders["Backup/Films/Series"] = Date(timeIntervalSince1970: 200)
         XCTAssertEqual(listing.readAt("Backup/Films/Series"), Date(timeIntervalSince1970: 200))
         XCTAssertEqual(listing.readAt("Backup/Films"), Date(timeIntervalSince1970: 100))
     }
@@ -1007,8 +1006,8 @@ final class BackupTests: XCTestCase {
         XCTAssertEqual(MovedNote.reconciled([withMode], with: [note]).first?.mode, 0o755, "and never loses them to a note without")
     }
 
-    /// Tags, Where from and quarantine are kept on record, not on the drive and not in the note, and are on the file again
-    /// when it comes back. Nothing else is.
+    /// Tags, Where from and quarantine are kept on record, not in the note, and are on the file again when it comes back.
+    /// A drive that holds them has them on the copy too. Nothing else is kept.
     func testTagsWhereFromAndQuarantineComeBackWithTheFile() throws {
         let source = try file(folder + "/Mac/Films/Film.mkv", bytes: 300_000)
         let tags = try PropertyListSerialization.data(fromPropertyList: ["Red\n6", "Watch later"], format: .binary, options: 0)
@@ -1022,7 +1021,8 @@ final class BackupTests: XCTestCase {
         let target = folder + "/Drive/Films/Film.mkv"
         let note = try XCTUnwrap(DriveMover.send(source, to: target, drive: mount, move: true, stop: LockedFlag()) { _ in }.note)
         XCTAssertEqual(note.attributes, kept)
-        for name in DriveMover.keptAttributes + ["com.example.other"] { XCTAssertNil(attribute(name, of: target), "\(name) isn't put on the drive") }
+        for (name, value) in kept { XCTAssertEqual(attribute(name, of: target), value, "\(name) is on the copy too") }
+        XCTAssertNil(attribute("com.example.other", of: target))
         XCTAssertFalse(note.text.contains("com.apple"), "and the note stays a few lines anyone can read")
 
         // Through the file records are kept in, and back.
@@ -1034,7 +1034,7 @@ final class BackupTests: XCTestCase {
         try FileManager.default.removeItem(atPath: source)
         _ = try DriveMover.bringBack(record, from: mount, stop: LockedFlag()) { _ in }
         for (name, value) in kept { XCTAssertEqual(attribute(name, of: source), value, name) }
-        XCTAssertNil(attribute("com.example.other", of: source), "only those three are kept")
+        XCTAssertNil(attribute("com.example.other", of: source), "another app's own isn't kept")
 
         // A record is a file anyone can write: no other attribute goes on a file from it.
         var forged = record

@@ -494,7 +494,6 @@ extension Facts {
     private static func readModels(_ folders: [String]) -> [Model] {
         let fm = FileManager.default
         var usedBy: [String: [String]] = [:]
-        var inner: [String: UInt64] = [:]
         for folder in folders {
             guard let walker = fm.enumerator(atPath: folder + "/snapshots") else { continue }
             let realFolder = PathMath.canonical(folder)
@@ -508,7 +507,6 @@ extension Facts {
                 guard !PathMath.isInside(real, realFolder), PathMath.isInside(real, store) else { continue }
                 if !(usedBy[real]?.contains(folder) ?? false) { usedBy[real, default: []].append(folder) }
             }
-            inner[folder] = 0
         }
         var models: [Model] = []
         for folder in folders {
@@ -563,13 +561,45 @@ enum Git {
     /// How long one question to git may take.
     static let patience: TimeInterval = 10
 
+    /// Set for every question, over what a project's own `.git/config` says: nothing that signs, watches or hooks is run.
+    private static let settings = ["core.fsmonitor=false", "core.hooksPath=/dev/null", "log.showSignature=false"].flatMap { ["-c", $0] }
+    /// Without the first, `git status` may rewrite the project's index just to save itself time next run. Looking changes
+    /// nothing. The rest keep a project with parts left on its server from fetching them, by whatever its config names.
+    private static let surroundings = ["GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", "GIT_TERMINAL_PROMPT": "0"]
+
+    /// Whether `git status` would run no program that the project names itself. Its config travels with it, as in one that
+    /// was unpacked from an archive, and can name programs to pass its files through or to watch them. `status` looks in the
+    /// projects inside it too, each with a config of its own. Your own config, for all projects, is yours.
+    static func namesNoPrograms(_ path: String, depth: Int = 0) -> Bool {
+        guard depth < 8, let config = run(["config", "--list", "--show-scope", "-z"], in: path) else { return false }
+        var fields = config.split(separator: "\0", omittingEmptySubsequences: false).makeIterator()
+        while let scope = fields.next(), let setting = fields.next() {
+            guard scope == "local" || scope == "worktree" else { continue }
+            let parts = setting.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            let name = parts[0].lowercased(), value = parts.count > 1 ? parts[1] : "true"
+            if name == "core.fsmonitor", !["true", "false", "yes", "no", "on", "off", "1", "0", ""].contains(value.lowercased()) { return false }
+            if name.hasPrefix("filter."), [".clean", ".smudge", ".process"].contains(where: name.hasSuffix), !largeFiles.contains(value) {
+                return false
+            }
+        }
+        guard let files = run(["ls-files", "--stage", "-z"], in: path) else { return false }
+        for file in files.split(separator: "\0") where file.hasPrefix("160000 ") {
+            guard let tab = file.firstIndex(of: "\t") else { return false }
+            let inner = path + "/" + file[file.index(after: tab)...]
+            if FileManager.default.fileExists(atPath: inner + "/.git"), !namesNoPrograms(inner, depth: depth + 1) { return false }
+        }
+        return true
+    }
+
+    /// What `git lfs install --local` writes, the one filter projects commonly set for themselves.
+    private static let largeFiles: Set = ["git-lfs clean -- %f", "git-lfs smudge -- %f", "git-lfs filter-process", ""]
+
     private static func run(_ arguments: [String], in path: String) -> String? {
         guard let tool else { return nil }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tool)
-        process.arguments = ["-C", path] + arguments
-        // Without this, `git status` may rewrite the project's index just to save itself time next run. Looking changes nothing.
-        process.environment = ProcessInfo.processInfo.environment.merging(["GIT_OPTIONAL_LOCKS": "0"]) { _, new in new }
+        process.arguments = ["-C", path] + settings + arguments
+        process.environment = ProcessInfo.processInfo.environment.merging(surroundings) { _, new in new }
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
@@ -607,7 +637,7 @@ enum Git {
         if run(["symbolic-ref", "-q", "HEAD"], in: path) == nil { return fact }
         if let trees = run(["worktree", "list", "--porcelain"], in: path), trees.components(separatedBy: "worktree ").count > 2 { return fact }
         fact.allPushed = true
-        guard let status = run(["status", "--porcelain"], in: path) else { return fact }
+        guard namesNoPrograms(path), let status = run(["status", "--porcelain"], in: path) else { return fact }
         fact.isClean = status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return fact
     }

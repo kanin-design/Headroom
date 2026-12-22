@@ -394,7 +394,7 @@ extension AppModel {
         guard !new.isAction, new != view else { return }
         closeLook()
         view = new
-        if new != .copies { stopCopies() }
+        // A search for duplicates carries on in another view, so coming back to Copies doesn't start it again.
         rememberWindow()
         hotCopyGroup = nil
         chart.calm = calmForView
@@ -428,7 +428,6 @@ extension AppModel {
         if new == .freeUp, !plan.isEmpty { runChecks() }
         chart.calm = calmForView
         if new == .backup {
-            stopCopies()
             refreshDrives()
             dropGoneFromBackup()
         }

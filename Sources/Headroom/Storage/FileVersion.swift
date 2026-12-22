@@ -37,6 +37,20 @@ struct FileVersion: Sendable, Equatable {
 
 extension stat {
     func stillMatches(_ path: String) -> Bool { FileVersion(self).stillMatches(path) }
+
+    /// Gives a file the dates this one has: created, changed and last opened, set together because an earlier change date
+    /// set by itself pulls the creation date back with it.
+    func putDates(on path: String) {
+        var wanted = attrlist()
+        wanted.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+        wanted.commonattr = attrgroup_t(ATTR_CMN_CRTIME | ATTR_CMN_MODTIME | ATTR_CMN_ACCTIME)
+        var dates = [st_birthtimespec, st_mtimespec, st_atimespec]
+        let size = MemoryLayout<timespec>.stride * dates.count
+        // A disk that doesn't know when a file was created says 1970.
+        if st_birthtimespec.tv_sec > 0, setattrlist(path, &wanted, &dates, size, UInt32(FSOPT_NOFOLLOW)) == 0 { return }
+        var times = [st_atimespec, st_mtimespec]
+        _ = utimensat(AT_FDCWD, path, &times, AT_SYMLINK_NOFOLLOW)
+    }
 }
 
 /// Write a completed file, then its new directory entry, through to storage. Some removable file systems

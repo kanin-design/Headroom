@@ -6,9 +6,6 @@ import Foundation
 /// back from the drive itself, past every cache, and hashed again, and only a copy whose hash matches gets its real name.
 /// Nothing here removes the original; that's the Trash's job, afterwards, and only for a copy that's proved.
 enum DriveMover {
-    /// How much is read or written at a time.
-    static let chunk = 8 << 20
-
     enum Failure: Error, Equatable {
         case notThere
         case notAFile
@@ -84,18 +81,22 @@ enum DriveMover {
     }
 
     /// What macOS keeps about a file beside its bytes that the Finder shows, or that guards it: its tags, where it came
-    /// from, and its quarantine. Not every drive holds them, and nothing extra is written on a drive, so a moved file's are
-    /// kept on record and go back on the file when it comes back.
-    static let keptAttributes = ["com.apple.metadata:_kMDItemUserTags", "com.apple.metadata:kMDItemWhereFroms", "com.apple.quarantine"]
-    /// Each is small. Anything bigger under one of those names isn't what it says.
-    private static let largestAttribute = 64 << 10
+    /// from, its quarantine, its Finder flags, its comment, and its own icon. A drive that holds them gets them with the copy.
+    /// Not every drive does, so a moved file's are also kept on record, and go back on the file when it comes back.
+    static let keptAttributes = [
+        "com.apple.metadata:_kMDItemUserTags", "com.apple.metadata:kMDItemWhereFroms", "com.apple.quarantine", "com.apple.FinderInfo",
+        "com.apple.metadata:kMDItemFinderComment", "com.apple.ResourceFork",
+    ]
+
+    /// Each is small, except an icon. Anything bigger under one of those names isn't what it says.
+    private static func largest(_ attribute: String) -> Int { attribute == "com.apple.ResourceFork" ? 2 << 20 : 64 << 10 }
 
     /// The ones a file has now.
     static func attributes(of path: String) -> [String: Data] {
         var out: [String: Data] = [:]
         for name in keptAttributes {
             let size = getxattr(path, name, nil, 0, 0, XATTR_NOFOLLOW)
-            guard size > 0, size <= largestAttribute else { continue }
+            guard size > 0, size <= largest(name) else { continue }
             var value = Data(count: size)
             let got = value.withUnsafeMutableBytes { getxattr(path, name, $0.baseAddress, size, 0, XATTR_NOFOLLOW) }
             if got == size { out[name] = value }
@@ -106,7 +107,7 @@ enum DriveMover {
     /// Puts them on a file. Only those names: a record is a file anyone can write.
     private static func set(_ attributes: [String: Data], on path: String) {
         for name in keptAttributes {
-            guard let value = attributes[name], !value.isEmpty, value.count <= largestAttribute else { continue }
+            guard let value = attributes[name], !value.isEmpty, value.count <= largest(name) else { continue }
             _ = value.withUnsafeBytes { setxattr(path, name, $0.baseAddress, value.count, 0, XATTR_NOFOLLOW) }
         }
     }
@@ -144,6 +145,14 @@ enum DriveMover {
         unlink(path)
     }
 
+    /// Runs something that fails as the system says it, and says why in words.
+    private static func inWords<T>(toMac: Bool, _ body: () throws -> T) throws -> T {
+        do { return try body() } catch let error as POSIXError {
+            // A disk that filled up, or a drive that went away.
+            throw Failure.io(error.code == .ENOSPC ? fullText(toMac: toMac) : String(cString: strerror(error.code.rawValue)))
+        }
+    }
+
     /// Reads a whole file past the cache, hashing it, and says its hash and size.
     static func hash(_ path: String, stop: LockedFlag? = nil, progress: ((UInt64) -> Void)? = nil) throws -> (hash: String, size: UInt64) {
         let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
@@ -152,32 +161,22 @@ enum DriveMover {
         var start = stat()
         guard fstat(fd, &start) == 0, start.st_mode & S_IFMT == S_IFREG else { throw Failure.notAFile }
         _ = fcntl(fd, F_NOCACHE, 1)
-        var hasher = SHA256()
-        let buffer = UnsafeMutableRawPointer.allocate(byteCount: chunk, alignment: 16384)
-        defer { buffer.deallocate() }
-        var total: UInt64 = 0
-        while true {
-            if stop?.value == true { throw Failure.stopped }
-            let got = read(fd, buffer, chunk)
-            if got < 0 {
-                if errno == EINTR { continue }
-                throw Failure.io(String(cString: strerror(errno)))
+        let (digest, total) = try inWords(toMac: false) {
+            try FileBytes.pass(fd) { done in
+                progress?(done)
+                if stop?.value == true { throw Failure.stopped }
             }
-            if got == 0 { break }
-            hasher.update(bufferPointer: UnsafeRawBufferPointer(start: buffer, count: got))
-            total &+= UInt64(got)
-            progress?(total)
         }
         guard stop?.value != true else { throw Failure.stopped }
         guard total == start.st_size, start.stillMatches(path) else { throw Failure.changedWhileCopying }
-        return (hex(hasher.finalize()), total)
+        return (hex(digest), total)
     }
 
     /// Copies one file to `target`, hashing it on the way, then reads the copy back from the drive and hashes it again.
     /// Only a copy that matches is given its name, and it never replaces anything: something already there is either the
     /// same file, which is left as it is, or a reason to stop. `expected` is the hash the original must have, when it's known.
-    /// The copy gets the original's dates, and its permissions where both disks keep them. `mode` and `attributes` are the
-    /// ones on record for a file that's coming back, which its drive may not have held. `toMac` says which way it's going,
+    /// The copy gets the original's dates, and its permissions, tags and the like where the disks keep them. `mode` and
+    /// `attributes` are the ones on record for a file that's coming back, which its drive may not have held. `toMac` says which way it's going,
     /// for what a disk without room is called: Backup's two sides are the drive and this Mac, whatever disk is shown.
     static func copy(
         _ source: String, to target: String, expected: String? = nil, mode: UInt16? = nil, attributes: [String: Data] = [:], toMac: Bool = false,
@@ -217,7 +216,7 @@ enum DriveMover {
         try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
         for path in folderDoubles { dropAppleDouble(path) }
         // Hidden while it's being written, and removed if anything goes wrong: a half copy never has the real name.
-        let part = folder + "/." + UUID().uuidString + ".hrpart"
+        let part = PartFile.path(in: folder)
 
         let input = open(source, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard input >= 0 else { throw Failure.io(String(cString: strerror(errno))) }
@@ -230,38 +229,19 @@ enum DriveMover {
         var closedOutput = false
         defer { if !closedOutput { close(output) } }
         _ = fcntl(output, F_NOCACHE, 1)
-        let buffer = UnsafeMutableRawPointer.allocate(byteCount: chunk, alignment: 16384)
-        defer { buffer.deallocate() }
-        var hasher = SHA256()
-        var done: UInt64 = 0
-        while true {
-            if stop.value { throw Failure.stopped }
-            let got = read(input, buffer, chunk)
-            if got < 0 {
-                if errno == EINTR { continue }
-                throw Failure.io(String(cString: strerror(errno)))
+        let hold = PartFile.Hold(part)
+        defer { withExtendedLifetime(hold) {} }
+        let (digest, done) = try inWords(toMac: toMac) {
+            try FileBytes.pass(input, into: output) { done in
+                progress(Progress(phase: .copying, bytes: done, of: size))
+                if stop.value { throw Failure.stopped }
             }
-            if got == 0 { break }
-            hasher.update(bufferPointer: UnsafeRawBufferPointer(start: buffer, count: got))
-            var written = 0
-            while written < got {
-                let wrote = write(output, buffer + written, got - written)
-                if wrote < 0 {
-                    if errno == EINTR { continue }
-                    // A disk that filled up, or a drive that went away.
-                    throw Failure.io(errno == ENOSPC ? fullText(toMac: toMac) : String(cString: strerror(errno)))
-                }
-                guard wrote > 0 else { throw Failure.io(String(cString: strerror(EIO))) }
-                written += wrote
-            }
-            done &+= UInt64(got)
-            progress(Progress(phase: .copying, bytes: done, of: size))
         }
         // On the drive itself, not in a cache that would be lost if it's unplugged now.
         if fcntl(output, F_FULLFSYNC) != 0, fsync(output) != 0 { throw Failure.io(String(cString: strerror(errno))) }
         closedOutput = true
         guard close(output) == 0 else { throw Failure.io(String(cString: strerror(errno))) }
-        let sourceHash = hex(hasher.finalize())
+        let sourceHash = hex(digest)
         if let expected, expected != sourceHash { throw Failure.mismatch }
         // The original mustn't have changed while it was read.
         guard done == size, info.stillMatches(source) else { throw Failure.changedWhileCopying }
@@ -269,11 +249,11 @@ enum DriveMover {
         guard copyHash.hash == sourceHash, copyHash.size == size else { throw Failure.mismatch }
         // The source could also change during the second pass, while the drive was being read back.
         guard info.stillMatches(source) else { throw Failure.changedWhileCopying }
-        // What it has besides its bytes, where this disk keeps such things: the attributes on record, and the permissions on
-        // record or else the original's own, when its disk keeps them. Its dates, as the original had them, everywhere.
-        if keeps { set(attributes, on: part) }
-        var times = [info.st_atimespec, info.st_mtimespec]
-        _ = utimensat(AT_FDCWD, part, &times, 0)
+        // What it has besides its bytes, where this disk keeps such things: the original's own attributes, and those on
+        // record that it lacks, and the permissions on record or else the original's own, when its disk keeps them. Its
+        // dates, as the original had them, everywhere.
+        if keeps { set(Self.attributes(of: source).merging(attributes) { own, _ in own }, on: part) }
+        info.putDates(on: part)
         if keeps, let permissions = mode ?? (DriveInfo.keepsAttributes(at: source) ? UInt16(info.st_mode & 0o777) : nil) {
             _ = chmod(part, mode_t(permissions))
         }
@@ -310,7 +290,7 @@ enum DriveMover {
             throw Failure.alreadyThere(path)
         }
         let folder = (path as NSString).deletingLastPathComponent
-        let part = folder + "/." + UUID().uuidString + ".hrpart"
+        let part = PartFile.path(in: folder)
         do { try Data(text.utf8).write(to: URL(fileURLWithPath: part), options: .withoutOverwriting) } catch {
             throw Failure.io(UIText.Inspector.Backup.couldntWrite(DiskTree.friendly(path)))
         }
@@ -348,7 +328,7 @@ enum DriveMover {
     }
 
     /// Brings a moved file back to where it was, from the drive, and proves it against the hash on record. It gets the
-    /// permissions, tags, Where from and quarantine it had, from its record. The record and the note are left for the caller
+    /// permissions, tags, icon and the rest it had (`keptAttributes`) from its record. The record and the note are left for the caller
     /// to remove, and the drive keeps its copy.
     static func bringBack(_ note: MovedNote, from drive: DriveInfo, stop: LockedFlag, progress: @escaping (Progress) -> Void) throws -> Copied {
         let source = note.pathOnDrive(mountedAt: drive.mountPath)

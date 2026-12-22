@@ -385,7 +385,8 @@ public final class SunburstEngine: @unchecked Sendable {
         }
         for i in ancestors where i < pieceCount { emphasisGoal[i] = max(emphasisGoal[i], 0.62) }
         if let primary, primary < pieceCount { emphasisGoal[primary] = 2 }
-        dimGoal = (primary != nil || !related.isEmpty) ? 0.62 : 0
+        // What's too small to have a piece lights only what holds it: the rest steps back for that too.
+        dimGoal = primary != nil || !related.isEmpty || !ancestors.isEmpty ? 0.62 : 0
         if let tint, dimGoal > 0 {
             // All of what's lit takes the tint, or only what's said to.
             let share: Float = tinted == nil ? 1 : 0

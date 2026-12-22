@@ -203,7 +203,8 @@ extension AppModel {
             do {
                 _ = try DriveMover.bringBack(note, from: drive, stop: job.stop) { report($0.phase, $0.bytes, $0.of) }
             } catch {
-                return .failed(DriveMover.failure(error, drive: drive.name, at: note.pathOnDrive(mountedAt: drive.mountPath)).text)
+                let failure = DriveMover.failure(error, drive: drive.name, at: note.pathOnDrive(mountedAt: drive.mountPath))
+                return failure == .stopped ? .stopped : .failed(failure.text)
             }
             note.removeNote()
             await self.forgetMoved([note])

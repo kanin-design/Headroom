@@ -257,7 +257,7 @@ Launch options:
 
 | | |
 |---|---|
-| `--script steps.txt` | Drives the app from a script, without the mouse. The steps are listed at the top of `App/ScriptRunner.swift`. A scripted run can only clean a disk image named `HeadroomTest` |
+| `--script steps.txt` | Drives the app from a script, without the mouse. Left out of released builds. The steps are listed at the top of `App/ScriptRunner.swift`. A scripted run can only clean a disk image named `HeadroomTest` |
 | `--hide-names` | Replaces every file and folder name with a made-up one, for screenshots. With `--script`, put it last |
 | `--no-cache` | Starts without the saved scan, as on a first launch |
 | `--reduce-motion` | Acts as if Reduce Motion were on |

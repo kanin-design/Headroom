@@ -420,7 +420,8 @@ enum Leftovers {
     private static let outputFolders: [String] = ["final", "finals", "renders", "render", "review", "versions", "out"]
 
     private static let keepWords: [[UInt8]] = ["saved", "keep", "master", "gold", "best", "favorite", "favourite"].map { Array($0.utf8) }
-    private static let installerEnds: [[UInt8]] = [".dmg", ".pkg", ".iso", ".xip", ".zip", ".tgz", ".tar.gz", ".rar", ".7z"].map { Array($0.utf8) }
+    /// Not archives such as `.zip` or `.rar`: those are as often your own files as something to install.
+    private static let installerEnds: [[UInt8]] = [".dmg", ".pkg", ".iso", ".xip"].map { Array($0.utf8) }
     private static let testEnds: [[UInt8]] = ["-tests", "_tests"].map { Array($0.utf8) }
 
     private static func hash(_ bytes: UnsafeBufferPointer<UInt8>) -> UInt64 {

@@ -67,7 +67,6 @@ struct FreeUpPanel: View {
     }
 }
 
-/// What the last look found, right where you'd see it before pressing Clean, with what you can do about it.
 /// One click for what's safe without a second thought: caches not in use, and junk. Nothing is ticked until it's pressed, and
 /// pointing at it shows what it would take, in the list and on the ring.
 private struct RecommendedButton: View {

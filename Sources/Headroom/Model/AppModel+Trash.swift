@@ -15,16 +15,16 @@ extension AppModel {
         // Until everything is back, nothing else starts, and quitting waits.
         isPuttingBack = true
         Task.detached(priority: .userInitiated) {
-            var failed = 0
+            var stayed: [CleanedThing] = []
             var movesUndone: [String] = []
             for thing in things.reversed() {
                 do {
                     try Cleaner.putBack(thing)
                     // The file is back where it was, so it isn't a moved file any more: its record goes, and its note with it.
                     if let note = thing.note, MovedNote.isNote(note) { movesUndone.append(note) }
-                } catch { failed += 1 }
+                } catch { stayed.append(thing) }
             }
-            let failures = failed
+            let left = Array(stayed.reversed())
             let back = Set(movesUndone)
             await MainActor.run {
                 for item in items {
@@ -41,16 +41,21 @@ extension AppModel {
                     }
                     self.saveBackup()
                 }
+                // What didn't go back stays on record, while it's still in the Trash, so Undo can be tried again.
+                let waiting = left.filter(Cleaner.isStillThat)
+                if !waiting.isEmpty {
+                    self.afterClean = AfterClean(things: waiting, bytes: waiting.reduce(0) { $0 &+ $1.bytes }, includesOldTrash: false)
+                    self.lastBackupItems = backupItems.filter { !back.contains(MovedNote.notePath(for: $0.path)) }
+                }
                 self.isPuttingBack = false
                 if self.quitIfWaiting() { return }
-                if failures > 0 {
-                    self.message =
-                        UIText.Messages.couldntPutBack(failures)
+                if !left.isEmpty {
+                    self.message = UIText.Messages.couldntPutBack(left.count)
                 } else if hadMoves {
                     self.message = UIText.Messages.everythingIsBack
                 }
                 self.refreshShownRows()
-                if failures == 0, self.putBackWhatWasTakenOut() {
+                if left.isEmpty, self.putBackWhatWasTakenOut() {
                     // Back to the picture it was: nothing needs reading again.
                     self.showWhatLeft(of: self.tree)
                     self.savePlan()
@@ -94,7 +99,7 @@ extension AppModel {
         let stop = LockedFlag()
         cleanStop = stop
         let things = after.things
-        let oldItems = after.oldTrashItems
+        let oldItems = after.oldTrashItems, oldIDs = after.oldTrashIDs
         let expected = after.bytes
         let oldBytes = after.oldTrashBytes
         // Every disk this touches, so what comes back can be measured on each.
@@ -119,7 +124,7 @@ extension AppModel {
                 }
             }
             if stop.value { return await MainActor.run { self.emptyingStopped() } }
-            failed += Cleaner.deleteFromTrash(oldItems)
+            failed += Cleaner.deleteFromTrash(oldItems, identities: oldIDs)
             if !oldItems.isEmpty { didDelete = true }
             // The disk takes a moment to report what it got back.
             var got: UInt64 = 0

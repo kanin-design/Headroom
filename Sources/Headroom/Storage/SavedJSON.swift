@@ -47,10 +47,13 @@ enum Saves {
 
 /// User records, as the same Codable JSON that earlier builds wrote. Only the save queue accesses the file and stamp.
 /// A failed read must never turn into an empty document that silently replaces the original at quit.
-final class SavedJSON<Value: Codable & Sendable>: @unchecked Sendable {
+final class SavedJSON<Value: Codable & Equatable & Sendable>: @unchecked Sendable {
     private let url: URL
     private let accepts: @Sendable (Value) -> Bool
     private var saved: FileVersion?
+    /// What this window last read or wrote there. The stamp only says that something touched the file: a tag, a backup tool
+    /// or another copy of Headroom saving the same list changes it too, and none of those is a conflict.
+    private var savedData: Data?
     private var hasSnapshot = false
     private var conflict: URL?
 
@@ -67,6 +70,7 @@ final class SavedJSON<Value: Codable & Sendable>: @unchecked Sendable {
             do {
                 let snapshot = try read()
                 saved = snapshot.version
+                savedData = snapshot.data
                 conflict = nil
                 hasSnapshot = true
                 return snapshot.value
@@ -74,6 +78,7 @@ final class SavedJSON<Value: Codable & Sendable>: @unchecked Sendable {
                 // If the read failed, a later successful open must not give this window permission
                 // to replace records that it never loaded.
                 saved = nil
+                savedData = nil
                 hasSnapshot = true
                 Saves.log.error("Could not load \(self.url.lastPathComponent): \(error.localizedDescription)")
                 return nil
@@ -105,11 +110,11 @@ final class SavedJSON<Value: Codable & Sendable>: @unchecked Sendable {
         return FileVersion(info)
     }
 
-    private func read(locked: Bool = false) throws -> (value: Value?, version: FileVersion?) {
-        guard let stamp = try stamp() else { return (nil, nil) }
+    private func read(locked: Bool = false) throws -> (value: Value?, version: FileVersion?, data: Data?) {
+        guard let stamp = try stamp() else { return (nil, nil, nil) }
         let data = try Data(contentsOf: url)
         if let value = try? JSONDecoder().decode(Value.self, from: data), accepts(value) {
-            return (value, stamp)
+            return (value, stamp, data)
         }
         // Keep each distinct unreadable file, even after a second failure. A failed rename leaves it in place
         // and aborts the write. An I/O failure above leaves it alone too.
@@ -124,7 +129,7 @@ final class SavedJSON<Value: Codable & Sendable>: @unchecked Sendable {
         guard stamp.stillMatches(url.path) else { throw POSIXError(.EBUSY) }
         try FileManager.default.moveItem(at: url, to: aside)
         Saves.log.error("Saved unreadable records in \(aside.lastPathComponent)")
-        return (nil, nil)
+        return (nil, nil, nil)
     }
 
     /// Two Headroom processes can each hold a different list. Lock the stable parent
@@ -150,6 +155,13 @@ final class SavedJSON<Value: Codable & Sendable>: @unchecked Sendable {
         Saves.log.error("Kept concurrent changes in \(file.lastPathComponent)")
     }
 
+    /// Whether the file still says what this window last read or wrote. The same list can be written with its keys in
+    /// another order.
+    private func isWhatWasSaved(_ value: Value, _ data: Data?) -> Bool {
+        guard let savedData else { return false }
+        return data == savedData || (try? JSONDecoder().decode(Value.self, from: savedData)) == value
+    }
+
     private func write(_ value: Value, durable: Bool) -> Bool {
         do {
             guard accepts(value) else { throw POSIXError(.EINVAL) }
@@ -169,7 +181,7 @@ final class SavedJSON<Value: Codable & Sendable>: @unchecked Sendable {
                 // A corrupt replacement was set aside. A valid change or removal belongs to another
                 // writer. Reject stale moves. Keep this window's latest plan or selection in its own
                 // recovery file, without repeatedly creating new conflicts on every click.
-                if hasSnapshot, current == nil || replacement.value != nil {
+                if hasSnapshot, current == nil || replacement.value.map({ $0 != value && !isWhatWasSaved($0, replacement.data) }) == true {
                     if !durable { try keepConflict(data) }
                     throw POSIXError(.EBUSY)
                 }
@@ -186,6 +198,7 @@ final class SavedJSON<Value: Codable & Sendable>: @unchecked Sendable {
                 try data.write(to: url, options: .atomic)
             }
             saved = try stamp()
+            savedData = data
             hasSnapshot = true
             return saved != nil
         } catch {

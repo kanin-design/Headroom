@@ -108,7 +108,9 @@ enum Cleaner {
     /// Everywhere, when it isn't a scripted check.
     static func mayAct(on path: String) -> Bool {
         guard let root = onlyInside else { return true }
-        return PathMath.isInside(path, root) || PathMath.isInside(path, testDrive)
+        // As it's written, and where it really is: a link on the test disk can point anywhere.
+        let place = realPathOfFolder((path as NSString).deletingLastPathComponent) + "/" + (path as NSString).lastPathComponent
+        return [root, testDrive].contains { PathMath.isInside(path, $0) && (path == $0 || PathMath.isInside(place, realPath($0))) }
     }
 
     enum Failure: Error {
@@ -269,8 +271,20 @@ enum Cleaner {
     /// and only while that is still a link to the copy that stayed.
     static func putBack(_ thing: CleanedThing) throws {
         if !mayAct(on: thing.original) { throw Failure.notAllowed }
+        guard let kept = thing.linkedTo, isLink(thing.original, to: kept), isStillThat(thing) else { return try moveBack(thing) }
+        let target = try? FileManager.default.destinationOfSymbolicLink(atPath: thing.original)
+        unlink(thing.original)
+        do {
+            try moveBack(thing)
+        } catch {
+            // It stays in the Trash, so the link goes back in its place.
+            if let target { symlink(target, thing.original) } else { link(kept, thing.original) }
+            throw error
+        }
+    }
+
+    private static func moveBack(_ thing: CleanedThing) throws {
         let fm = FileManager.default
-        if let kept = thing.linkedTo, isLink(thing.original, to: kept), isStillThat(thing) { unlink(thing.original) }
         if fm.fileExists(atPath: thing.original) { throw Failure.wouldOverwrite(thing.original) }
         guard isStillThat(thing) else { throw Failure.notAllowed }
         let folder = (thing.original as NSString).deletingLastPathComponent
@@ -302,7 +316,7 @@ enum Cleaner {
         trashing: (String) throws -> (place: String, identity: String?) = { try trash($0) }
     ) throws -> (place: String, identity: String?) {
         guard mayTouch(copy) else { throw Failure.notAllowed }
-        if let root = onlyInside, !PathMath.isInside(kept, root) { throw Failure.notAllowed }
+        if !mayAct(on: kept) { throw Failure.notAllowed }
         var a = stat(), b = stat()
         guard lstat(copy, &a) == 0, a.st_mode & S_IFMT == S_IFREG else { throw Failure.notAllowed }
         guard lstat(kept, &b) == 0 else { throw Failure.keptCopyGone }
@@ -443,11 +457,13 @@ enum Cleaner {
 
     /// What was in the Trash when you said it could go. Anything thrown away since then stays. Returns how many couldn't be
     /// removed.
-    static func deleteFromTrash(_ paths: [String]) -> Int {
+    static func deleteFromTrash(_ paths: [String], identities: [String: String] = [:]) -> Int {
         var failed = 0
         for path in paths {
-            if let root = onlyInside, !PathMath.isInside(path, root) { continue }
+            if !mayAct(on: path) { continue }
             guard isInTrash(path) else { continue }
+            // Something else has that name now: it was thrown away later, so it stays.
+            if let wanted = identities[path], identity(of: path) != wanted { continue }
             do { try FileManager.default.removeItem(atPath: path) } catch { failed += 1 }
         }
         return failed
@@ -498,7 +514,7 @@ enum Cleaner {
     /// Copies this into the folder, checks every byte against the original, and only then gives it its real name. If it
     /// stops halfway, nothing of the original has been touched and no half-copied file is left under a real name.
     static func copyAndVerify(_ path: String, into folder: String, stop: LockedFlag, progress: @escaping @Sendable (MoveProgress) -> Void) throws {
-        if let root = onlyInside, !PathMath.isInside(path, root) || !PathMath.isInside(folder, root) { throw Failure.notAllowed }
+        if onlyInside != nil, !mayAct(on: path) || !mayAct(on: folder + "/copy") { throw Failure.notAllowed }
         // Onto itself would "succeed" and then send the only copy to the Trash.
         if moveIsOntoItself(path, into: folder) { throw Failure.sameFile }
         let fm = FileManager.default
@@ -547,6 +563,10 @@ enum Cleaner {
                 // locked keeps what it has: it's the copy an earlier try finished, or a folder that isn't to be changed.
                 if lockedBits(of: to) == 0 {
                     try copyAttributes(from, to, keepsAttributes ? COPYFILE_METADATA : COPYFILE_STAT, mustWork: keepsAttributes)
+                    let locked = lockedBits(of: to)
+                    if locked != 0 { lchflags(to, flags(of: to) & ~locked) }
+                    info.putDates(on: to)
+                    if locked != 0, lchflags(to, flags(of: to) | locked) != 0 { throw lastError() }
                 }
                 return
             }
@@ -568,14 +588,17 @@ enum Cleaner {
                 throw Failure.wouldOverwrite(to)
             }
             // A sibling with the old predictable suffix could itself be a user file or even a folder.
-            let temporary = (to as NSString).deletingLastPathComponent + "/." + UUID().uuidString + ".hrpart"
+            let temporary = PartFile.path(in: (to as NSString).deletingLastPathComponent)
             var owned: FileVersion?
+            var hold: PartFile.Hold?
+            defer { withExtendedLifetime(hold) {} }
             var named = false
             do {
-                let sourceHash = try copyHashing(from, temporary, owned: &owned) { count in
-                    done &+= UInt64(count)
+                let before = done
+                let sourceHash = try copyHashing(from, temporary, owned: &owned, hold: &hold) { copied in
+                    done = before &+ copied
                     progress(MoveProgress(bytesDone: done, bytesTotal: total, file: (from as NSString).lastPathComponent))
-                    return !stop.value
+                    if stop.value { throw Failure.stopped }
                 }
                 // Read back what actually reached the disk, not what's in memory.
                 forgetCachedCopy(temporary)
@@ -588,6 +611,8 @@ enum Cleaner {
                 // rule against deleting it. So the lock comes off for the rename, and both go on once it has its name.
                 let locked = lockedBits(of: temporary)
                 if locked != 0, lchflags(temporary, flags(of: temporary) & ~locked) != 0 { throw lastError() }
+                // `copyfile` leaves out when it was created.
+                info.putDates(on: temporary)
                 guard let owned, let current = FileVersion(regularFile: temporary), owned.isSameFile(as: current),
                     info.stillMatches(from)
                 else { throw Failure.copyDidNotMatch(from) }
@@ -638,15 +663,17 @@ enum Cleaner {
         unlink(path)
     }
 
-    /// Why the call just before this failed, as the system gave it.
-    private static func lastError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    private static func lastError() -> POSIXError { FileBytes.lastError() }
 
-    private static func copyHashing(_ from: String, _ to: String, owned: inout FileVersion?, onChunk: (Int) -> Bool) throws -> SHA256Digest {
+    private static func copyHashing(
+        _ from: String, _ to: String, owned: inout FileVersion?, hold: inout PartFile.Hold?, each: (UInt64) throws -> Void
+    ) throws -> SHA256Digest {
         let source = open(from, O_RDONLY | O_NOFOLLOW)
         guard source >= 0 else { throw lastError() }
         defer { close(source) }
         let target = open(to, O_WRONLY | O_CREAT | O_EXCL, 0o644)
         guard target >= 0 else { throw lastError() }
+        hold = PartFile.Hold(to)
         // On exFAT an empty file has a temporary inode. Its stable identity arrives with its first allocated
         // cluster. Read it from our open descriptor on the way out, including on a stopped or failed copy.
         defer {
@@ -654,30 +681,10 @@ enum Cleaner {
             if fstat(target, &created) == 0 { owned = FileVersion(created) }
             close(target)
         }
-        var hasher = SHA256()
-        let size = 8 << 20
-        let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 4096)
-        defer { buffer.deallocate() }
-        while true {
-            let count = read(source, buffer, size)
-            // A signal arriving mid-call isn't a failure: the call is made again.
-            if count < 0, errno == EINTR { continue }
-            if count < 0 { throw lastError() }
-            if count == 0 { break }
-            hasher.update(bufferPointer: UnsafeRawBufferPointer(start: buffer, count: count))
-            var written = 0
-            while written < count {
-                let n = write(target, buffer + written, count - written)
-                if n < 0, errno == EINTR { continue }
-                if n < 0 { throw lastError() }
-                if n == 0 { throw POSIXError(.EIO) }
-                written += n
-            }
-            if !onChunk(count) { throw Failure.stopped }
-        }
+        let digest = try FileBytes.pass(source, into: target, each: each).digest
         // On its way to the disk, so that it can be read back. `flushToDisk` makes sure of all of it once at the end.
         if fsync(target) != 0 { throw lastError() }
-        return hasher.finalize()
+        return digest
     }
 
     /// Everything written so far is on the disk for good when this returns. It makes the disk empty its own cache, which takes
@@ -709,17 +716,6 @@ enum Cleaner {
         guard file >= 0 else { throw lastError() }
         defer { close(file) }
         if uncached { _ = fcntl(file, F_NOCACHE, 1) }
-        var hasher = SHA256()
-        let size = 8 << 20
-        let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 4096)
-        defer { buffer.deallocate() }
-        while true {
-            let count = read(file, buffer, size)
-            if count < 0, errno == EINTR { continue }
-            if count < 0 { throw lastError() }
-            if count == 0 { break }
-            hasher.update(bufferPointer: UnsafeRawBufferPointer(start: buffer, count: count))
-        }
-        return hasher.finalize()
+        return try FileBytes.pass(file) { _ in }.digest
     }
 }

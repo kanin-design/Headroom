@@ -326,8 +326,8 @@ private struct CommandChip: View {
 
     var body: some View {
         Button {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(command, forType: .string)
+            AppModel.clipboard.clearContents()
+            AppModel.clipboard.setString(command, forType: .string)
         } label: {
             HStack(spacing: 5) {
                 Text(command)

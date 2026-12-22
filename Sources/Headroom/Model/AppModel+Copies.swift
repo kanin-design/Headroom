@@ -34,7 +34,7 @@ extension AppModel {
                 return (search, map)
             }.value
             guard let self else { return }
-            guard let (search, firstMap) = prepared, !stop.value, self.tree?.scanID == scanID else { self.copiesEnded(stop); return }
+            guard let (search, firstMap) = prepared, !stop.value, self.workTree?.scanID == scanID else { self.copiesEnded(stop); return }
             self.copiesFound = search.known
             self.copiesAliasesFound = search.aliases
             self.copiesRemembered = search.remembered
@@ -46,7 +46,7 @@ extension AppModel {
             if !search.unread.isEmpty {
                 var shown = 0
                 for await update in search.read(threads: Self.copyThreadCount, memory: memory, stop: stop) {
-                    guard !stop.value, self.tree?.scanID == scanID else { self.copiesEnded(stop); return }
+                    guard !stop.value, self.workTree?.scanID == scanID else { self.copiesEnded(stop); return }
                     self.copiesBytesRead = update.bytes
                     self.copiesGroupsDone = update.groups
                     guard update.done || update.sets.count != shown else { continue }
@@ -57,13 +57,13 @@ extension AppModel {
                         CopiesMap.build(
                             tree: tree, duplicates: found, aliases: search.aliases, duplicatesDone: update.done, kept: kept, colours: colours)
                     }.value
-                    guard !stop.value, self.tree?.scanID == scanID else { self.copiesEnded(stop); return }
+                    guard !stop.value, self.workTree?.scanID == scanID else { self.copiesEnded(stop); return }
                     self.copiesFound = found
                     self.showCopies(map)
                     if kept != self.keptCopies { self.rebuildCopies() }
                 }
             }
-            guard !stop.value, self.tree?.scanID == scanID else { self.copiesEnded(stop); return }
+            guard !stop.value, self.workTree?.scanID == scanID else { self.copiesEnded(stop); return }
             self.copiesSeconds = Date().timeIntervalSince(started)
             memory.save(keeping: search.paths)
             self.copiesEnded(stop)
@@ -108,7 +108,7 @@ extension AppModel {
         copies = map
         copyColours.merge(map.colourOf) { _, new in new }
         refreshCopyGroups()
-        if view == .copies { relayout(.recolor) }
+        if view == .copies, mode == .freeUp { relayout(.recolor) }
     }
 
     /// The groups that touch the folder in view: the list, like every list in the inspector, follows the zoom.
@@ -123,7 +123,7 @@ extension AppModel {
     /// The sets worked out again from what the last search found, with nothing read: after something went to the Trash or came
     /// back, or you picked a different copy to stay.
     func rebuildCopies() {
-        guard let tree, let copies, copies.scanID == tree.scanID else { return }
+        guard let tree = workTree, let copies, copies.scanID == tree.scanID else { return }
         copiesRevision &+= 1
         let revision = copiesRevision
         let found = copiesFound, aliases = copiesAliasesFound, kept = keptCopies, done = copies.duplicatesDone, colours = copyColours
@@ -131,7 +131,7 @@ extension AppModel {
             let map = await Task.detached(priority: .userInitiated) {
                 CopiesMap.build(tree: tree, duplicates: found, aliases: aliases, duplicatesDone: done, kept: kept, colours: colours)
             }.value
-            guard let self, self.tree === tree, self.copiesRevision == revision else { return }
+            guard let self, self.workTree === tree, self.copiesRevision == revision else { return }
             self.showCopies(map)
         }
     }
@@ -251,7 +251,7 @@ extension AppModel {
         guard let tree, mayEditPlan(), group.kind == .duplicate else { return }
         let extras = extraPaths(of: group)
         if duplicateTick(group) == .all {
-            for e in extras { plan.takeBack(e.path) }
+            plan.takeBack(contentsOf: extras.map(\.path))
             planChanged()
             return
         }
@@ -260,16 +260,25 @@ extension AppModel {
             showTip(UIText.Messages.theseFilesAreProtected)
             return
         }
+        var keepers: [UInt32: UInt32] = [:]
+        for set in group.sets { for extra in set.extras { keepers[extra] = set.keeper } }
+        // A row can be thousands of files in a few folders, and a folder's files are on its disk.
+        var disks: [String: String?] = [:]
+        var picked: [PlanItem] = []
         for e in able where !isPlanned(e.node) {
             // Without the copy you keep, by the path you see, there's nothing to read this one against when it goes.
-            guard let keeper = group.keeper(of: e.node), let kept = tree.path(keeper).map(PathMath.visible) else { continue }
-            plan.add(
+            guard let keeper = keepers[e.node], let kept = tree.path(keeper).map(PathMath.visible) else { continue }
+            let folder = (e.path as NSString).deletingLastPathComponent
+            let disk = disks[folder] ?? Cleaner.diskID(of: folder)
+            disks[folder] = disk
+            planPlaces.remember(e.node, at: e.path)
+            picked.append(
                 PlanItem(
                     id: PlanItem.id(pickedByHand: e.path), title: tree.name(e.node), note: UIText.Shared.duplicateOf(tree.friendlyPath(keeper)),
                     tierRaw: Tier.yourCall.rawValue,
-                    paths: [e.path], byHand: true, lastKnownBytes: tree.totals[Int(e.node)], diskID: Cleaner.diskID(of: e.path),
-                    keptCopy: kept))
+                    paths: [e.path], byHand: true, lastKnownBytes: tree.totals[Int(e.node)], diskID: disk, keptCopy: kept))
         }
+        plan.add(contentsOf: picked)
         planChanged()
     }
 }

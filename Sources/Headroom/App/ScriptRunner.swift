@@ -143,8 +143,13 @@ import SwiftUI
 ///     quit
 @MainActor
 enum ScriptRunner {
-    /// The file of steps the app was started with, if it was. Asked all over the app, so it's worked out once.
-    nonisolated static let path = CommandLine.arguments.value(after: "--script")
+    #if HEADROOM_RELEASE
+        /// A released app takes no steps: whatever started it would act with what you've let Headroom read.
+        nonisolated static var path: String? { nil }
+    #else
+        /// The file of steps the app was started with, if it was. Asked all over the app, so it's worked out once.
+        nonisolated static let path = CommandLine.arguments.value(after: "--script")
+    #endif
 
     static func startIfAsked() {
         guard let path, let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }

@@ -32,6 +32,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ScriptRunner.startIfAsked()
         Updater.shared.checkAtLaunch()
         AgentServer.door.open()
+        // Another copy that was running has the door. When it quits, agents reach this one.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) {
+            let gone = $0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard gone?.bundleIdentifier == Bundle.main.bundleIdentifier else { return }
+            MainActor.assumeIsolated { _ = AgentServer.door.open() }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

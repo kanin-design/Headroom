@@ -136,12 +136,12 @@ struct PairPicture {
 
     /// What's at a path from the folder, on the Mac's half or the drive's: the number finds it, its path confirms it.
     func macNode(rel: String) -> UInt32? {
-        guard let node = macByKey[RuleBook.hash(rel)], self.rel(of: node) == rel else { return nil }
+        guard let node = macByKey[RuleBook.PathHash(rel).key], self.rel(of: node) == rel else { return nil }
         return node
     }
 
     func driveNode(rel: String) -> UInt32? {
-        guard let node = driveByKey[RuleBook.hash(rel)], self.rel(of: node) == rel else { return nil }
+        guard let node = driveByKey[RuleBook.PathHash(rel).key], self.rel(of: node) == rel else { return nil }
         return node
     }
 
@@ -261,7 +261,7 @@ struct PairPicture {
         // The Mac's side, from the map: nothing on the disk is read again but the size of a file the drive has too. Names,
         // groups and anchors are as the map has them, so a path read from this picture is the real one.
         //
-        // Things are found by a number made from their path (`RuleBook.hash`), worked out a name at a time as the map is
+        // Things are found by a number made from their path (`RuleBook.PathHash`), worked out a name at a time as the map is
         // walked, and a path is only written out for the few things that need one: a file the drive may have too, or one
         // Backup could move. With a path kept as text for every thing while this ran, making the picture took about
         // 120 MB more than the picture, for a second, every time a map was read.
@@ -281,8 +281,8 @@ struct PairPicture {
         remember(macFolder, at: mac)
         var macByKey: [UInt64: UInt32] = [:]
         macByKey.reserveCapacity(most)
-        macByKey[RuleBook.hash("")] = mac
-        var foundKeys = Set(found.keys.lazy.map { RuleBook.hash($0) })
+        macByKey[RuleBook.PathHash("").key] = mac
+        var foundKeys = Set(found.keys.lazy.map { RuleBook.PathHash($0).key })
         #if DEBUG
             var relOf: [UInt32: String] = [mac: ""]
         #endif
@@ -306,7 +306,7 @@ struct PairPicture {
                 let ownPath = n.has(NodeFlag.anchor) ? relative(PathMath.visible(name)) : nil
                 let hasPath = n.has(NodeFlag.anchor) ? ownPath != nil : !isGroup
                 // The number of its path: `rel`, a slash and its name, or the path an anchor is named by.
-                let key = n.has(NodeFlag.anchor) ? RuleBook.hash(ownPath ?? "") : inFolder.adding(name).key
+                let key = n.has(NodeFlag.anchor) ? RuleBook.PathHash(ownPath ?? "").key : inFolder.adding(name).key
                 /// Its path, written out: only where it's needed.
                 func written() -> String { ownPath ?? (rel.isEmpty ? name : rel + "/" + name) }
                 let kept = n.flags & (NodeFlag.anchor | NodeFlag.synthetic | NodeFlag.hidden | NodeFlag.locked | NodeFlag.alias)
@@ -413,7 +413,7 @@ struct PairPicture {
         // Where each file is. A file on the Mac is found by its path's number, and its path, read from the tree, confirms it.
         func macRel(_ node: UInt32) -> String? { Self.rel(of: node, in: tree, macSide: mac, driveSide: drive, visibleMac: visibleMac) }
         func macFile(at rel: String) -> (node: UInt32, size: UInt64)? {
-            guard let mine = macFiles[RuleBook.hash(rel)], macRel(mine.node) == rel else { return nil }
+            guard let mine = macFiles[RuleBook.PathHash(rel).key], macRel(mine.node) == rel else { return nil }
             return mine
         }
         // Record both sides in the same pass. The place also tells us which drive entries to skip
@@ -494,7 +494,7 @@ struct PairPicture {
         guard stop?.value != true else { return nil }
         driveByKey.reserveCapacity(driveFolders.count + driveFiles.count)
         func indexDrive(_ path: String, node: UInt32) {
-            let key = RuleBook.hash(path)
+            let key = RuleBook.PathHash(path).key
             if driveByKey[key] == nil { driveByKey[key] = node }
         }
         for (rel, node) in driveFolders { indexDrive(rel, node: node) }
@@ -511,7 +511,7 @@ struct PairPicture {
             for (rel, node) in driveFolders { relOf[node] = rel }
             for (rel, file) in driveFiles { relOf[file.node] = rel }
             for (node, rel) in relOf { assert(picture.rel(of: node) == rel, "\(node): \(picture.rel(of: node) ?? "nil") is not \(rel)") }
-            for (key, node) in macByKey { assert(relOf[node].map { RuleBook.hash($0) } == key, "\(node): its path's number is not \(key)") }
+            for (key, node) in macByKey { assert(relOf[node].map { RuleBook.PathHash($0).key } == key, "\(node): its path's number is not \(key)") }
         #endif
         return picture
     }

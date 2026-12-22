@@ -178,7 +178,7 @@ final class DiskScan: @unchecked Sendable {
             var isDir: ObjCBool = false
             let path = dataRoot + "/" + name
             guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { continue }
-            if name == UIText.RingNames.system {
+            if name == "System" {
                 // Only the part of /System that lives on this volume.
                 let inner = path + "/Library"
                 let (state, rule) = walk("/System/Library")

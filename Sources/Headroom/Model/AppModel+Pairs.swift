@@ -197,7 +197,7 @@ extension AppModel {
             guard file.path.hasPrefix(built.drivePath + "/") else { return file }
             return built.driveNode(path: file.path).flatMap { built.driveFile($0) }
         }
-        installTree(built.tree)
+        installTree(built.tree, madeFrom: ready.real)
         bareTree = ready.real
         pair = built
         pairWork.pairShown = ready

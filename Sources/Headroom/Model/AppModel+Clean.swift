@@ -23,6 +23,8 @@ struct AfterClean: Equatable {
     var oldTrashBytes: UInt64 = 0
     /// What was already in the Trash when you said that can go too. Anything thrown away since then stays.
     var oldTrashItems: [String] = []
+    /// Which file each of those was then, so something else that has taken its name since isn't mistaken for it.
+    var oldTrashIDs: [String: String] = [:]
     var failed = 0
     var heldBack = 0
     /// What couldn't be deleted when it came to it.
@@ -86,11 +88,10 @@ extension AppModel {
             var failedPaths: [String: [String]] = [:]
             var reasons: [String: CheckProblem] = [:]
             var done = 0
-            var stoppedEarly = false
             for (item, paths) in work {
-                if stop.value { stoppedEarly = true; break }
+                if stop.value { break }
                 for path in paths {
-                    if stop.value { stoppedEarly = true; break }
+                    if stop.value { break }
                     var moved: (place: String, identity: String?)?
                     do {
                         if case .move(let folder) = item.step {
@@ -131,13 +132,11 @@ extension AppModel {
             }
             let failures = failedPaths
             let reasonsNow = reasons
-            let stoppedHere = stoppedEarly
             let workDone = work
             await MainActor.run {
                 self.cleanFailures.merge(reasonsNow) { $1 }
                 self.finishClean(
-                    work: workDone, goneIDs: gone, failed: failures, oldTrashItems: oldItems, oldTrashBytes: oldBytes, stoppedEarly: stoppedHere,
-                    tree: tree)
+                    work: workDone, goneIDs: gone, failed: failures, oldTrashItems: oldItems, oldTrashBytes: oldBytes, tree: tree)
             }
         }
     }
@@ -266,11 +265,18 @@ extension AppModel {
         Task.detached(priority: .userInitiated) {
             var linked: [TakenCopy] = []
             var why: CheckProblem?
+            // All of them are checked at once, as before a clean, and the ones left again once that's a minute old: reading
+            // big files takes a while, and one may have been opened meanwhile.
+            var checks: [String: ItemCheck] = [:]
+            var checkedAt = Date.distantPast
             for (at, pair) in pairs.enumerated() {
                 if stop.value { break }
-                let check =
-                    PlanChecks.run(items: [pair.item], trueBytes: [:], otherCopy: [:], runningApps: apps, fullAccess: fullAccess)[pair.item.id]
-                    ?? ItemCheck()
+                if Date().timeIntervalSince(checkedAt) > OpenFiles.goodFor {
+                    checks = PlanChecks.run(
+                        items: pairs[at...].map(\.item), trueBytes: [:], otherCopy: [:], runningApps: apps, fullAccess: fullAccess)
+                    checkedAt = Date()
+                }
+                let check = checks[pair.item.id] ?? ItemCheck()
                 if !check.canGo, let problem = check.problems.first(where: { $0.holdsBack || $0 == .gone }) {
                     why = problem
                     continue
@@ -431,17 +437,19 @@ extension AppModel {
     func putOnRecord(_ things: [CleanedThing], oldTrashItems: [String] = [], oldTrashBytes: UInt64 = 0, failed: Int = 0, heldBack: Int = 0) {
         var all = things
         var old = oldTrashItems
+        var ids = Dictionary(old.compactMap { path in Cleaner.identity(of: path).map { (path, $0) } }, uniquingKeysWith: { a, _ in a })
         var oldBytes = oldTrashBytes
         var bytes = things.reduce(UInt64(0)) { $0 &+ $1.bytes } &+ oldTrashBytes
         if let waiting = afterClean, waiting.state == .waiting {
             all = waiting.things + things
             old += waiting.oldTrashItems
+            ids.merge(waiting.oldTrashIDs) { _, earlier in earlier }
             oldBytes &+= waiting.oldTrashBytes
             bytes &+= waiting.bytes
         }
         afterClean = AfterClean(
-            things: all, bytes: bytes, includesOldTrash: !old.isEmpty, oldTrashBytes: oldBytes, oldTrashItems: old, failed: failed, heldBack: heldBack
-        )
+            things: all, bytes: bytes, includesOldTrash: !old.isEmpty, oldTrashBytes: oldBytes, oldTrashItems: old, oldTrashIDs: ids, failed: failed,
+            heldBack: heldBack)
     }
 
     /// They've gone, or didn't. What's still planned is looked at again, the plan is written down, and a quit or a scan that
@@ -497,7 +505,7 @@ extension AppModel {
 
     private func finishClean(
         work: [(item: PlanItem, paths: [String])], goneIDs: [String], failed: [String: [String]], oldTrashItems: [String], oldTrashBytes: UInt64,
-        stoppedEarly: Bool, tree: DiskTree
+        tree: DiskTree
     ) {
         cleanProgress = nil
         let things = takePending()

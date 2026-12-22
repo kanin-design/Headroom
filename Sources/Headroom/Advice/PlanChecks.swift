@@ -209,16 +209,16 @@ enum PlanChecks {
     /// will do. The look before a clean, or at something that's about to be copied whole, reads all of it.
     private static func lookLimit(for item: PlanItem, thorough: Bool) -> Int { thorough || item.isMove ? Walker.most : Walker.quick }
 
-    /// Looks at every planned thing as it is right now. Nothing is changed.
-    /// `otherCopy` names what else holds the same files, and how much.
-    /// A `fresh` check looks at everything again. The rest are for while you're ticking things, when a look from a moment ago is
-    /// as good as a new one. A `thorough` one is the last look before things go: it reads all of a folder to see whether
-    /// anything in it changed, however long that takes, where the others stop after a quick look.
     /// Whether a planned thing takes this path with it: the path is in it, and wasn't taken back.
     private static func covers(_ item: PlanItem, _ path: String) -> Bool {
         item.paths.contains { PathMath.isInside(path, $0) } && !item.excluded.contains { PathMath.isInside(path, $0) }
     }
 
+    /// Looks at every planned thing as it is right now. Nothing is changed.
+    /// `otherCopy` names what else holds the same files, and how much.
+    /// A `fresh` check looks at everything again. The rest are for while you're ticking things, when a look from a moment ago is
+    /// as good as a new one. A `thorough` one is the last look before things go: it reads all of a folder to see whether
+    /// anything in it changed, however long that takes, where the others stop after a quick look.
     static func run(
         items: [PlanItem], trueBytes: [String: UInt64], otherCopy: [String: (title: String, bytes: UInt64)], runningApps: [RunningApp],
         fullAccess: Bool = true, fresh: Bool = true,
@@ -239,6 +239,9 @@ enum PlanChecks {
             guard !paths.isEmpty, !Task.isCancelled else { continue }
             for (path, look) in zip(paths, Walker.recentLooks(at: paths, limit: limit, maxAge: maxAge)) { looked[path] = look }
         }
+        // What the moves before this one take on each disk they go to.
+        var spokenFor: [String: UInt64] = [:]
+        let going = PlanList.Surroundings(of: items)
         for item in items {
             // Nobody is waiting for this one any more.
             if Task.isCancelled { break }
@@ -295,7 +298,7 @@ enum PlanChecks {
                     check.problems.append(.diskMissing((mount as NSString).lastPathComponent))
                 } else if lstat(kept, &info) != 0 {
                     check.problems.append(.keptCopyGone)
-                } else if items.contains(where: { $0.id != item.id && Self.covers($0, kept) }) {
+                } else if going.holds(kept), items.contains(where: { $0.id != item.id && Self.covers($0, kept) }) {
                     check.problems.append(.keptCopySelected)
                 }
             }
@@ -349,12 +352,14 @@ enum PlanChecks {
                     check.problems.append(.diskMissing((mount as NSString).lastPathComponent))
                 } else if let facts = VolumeFacts.read(path: mount) {
                     let needed = present.reduce(UInt64(0)) { $0 &+ Walker.recentLook(at: $1, limit: Walker.most, maxAge: max(maxAge, 1)).size }
-                    if facts.free < needed { check.problems.append(.noRoom(needed: needed, free: facts.free)) }
+                    let free = facts.free - min(facts.free, spokenFor[mount, default: 0])
+                    if free < needed { check.problems.append(.noRoom(needed: needed, free: free)) }
                     if DriveInfo.fileSystem(at: mount) == "msdos",
                         present.contains(where: { Walker.recentLook(at: $0, limit: Walker.most, maxAge: max(maxAge, 1)).largestFile >= 4 << 30 })
                     {
                         check.problems.append(.tooBigForDisk((mount as NSString).lastPathComponent))
                     }
+                    if check.canGo { spokenFor[mount, default: 0] &+= needed }
                 }
             }
             if let other = otherCopy[item.id], let bytes = trueBytes[item.id], Double(bytes) < Double(other.bytes) * 0.02 {

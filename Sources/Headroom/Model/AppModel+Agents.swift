@@ -181,15 +181,24 @@ extension AppModel {
 
     /// Brings Headroom forward on Free Up, where what's selected is listed, and into a folder when one is named.
     func show(_ reference: String?, view: Lens) throws -> String {
-        var place: String?
-        if let reference, let tree {
-            var node = try AgentLook.node(reference, in: tree)
+        var place: String?, folder: UInt32?
+        if let reference, let real = workTree {
+            var node = try AgentLook.node(reference, in: real)
             // A file is shown in its folder.
-            if !tree.nodes[Int(node)].has(NodeFlag.directory), !tree.nodes[Int(node)].has(NodeFlag.synthetic) { node = tree.nodes[Int(node)].parent }
-            go(to: node)
-            place = node == 0 ? nil : tree.friendlyPath(node)
+            if !real.nodes[Int(node)].has(NodeFlag.directory), !real.nodes[Int(node)].has(NodeFlag.synthetic) { node = real.nodes[Int(node)].parent }
+            folder = node
+            place = node == 0 ? nil : real.friendlyPath(node)
         }
         setLens(view)
+        // The folder is one in the real map. Both disks have places of their own, and open at it.
+        if let folder {
+            if pair != nil {
+                showBothDisks(of: folder)
+            } else {
+                go(to: folder)
+                if mode == .backup, showDriveSide { applyGhosts() }
+            }
+        }
         showPanel(true)
         // A scripted check stays behind whatever you're doing.
         if ScriptRunner.path == nil {

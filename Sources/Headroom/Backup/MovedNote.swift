@@ -22,8 +22,8 @@ struct MovedNote: Codable, Equatable, Hashable, Sendable {
     /// The file's permissions as they were, which not every drive keeps: the file gets them again when it comes back. Nil
     /// for a file moved before they were kept.
     var mode: UInt16? = nil
-    /// Its tags, where it came from and its quarantine, as macOS keeps them (`DriveMover.keptAttributes`), which go back on
-    /// the file when it comes back. On record only: they aren't written in the note, and nothing of them goes on the drive.
+    /// Its tags, where it came from, its icon and the rest macOS keeps beside it (`DriveMover.keptAttributes`), which go back
+    /// on the file when it comes back. On record only: they aren't written in the note.
     var attributes: [String: Data]? = nil
 
     static let ext = "hrmoved"

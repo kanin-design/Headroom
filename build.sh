@@ -1,11 +1,11 @@
 #!/bin/zsh
 # Builds Headroom.app in ./build: compiles the Swift code, puts the app together, then
-# signs the bundle.
+# signs the bundle. With HEADROOM_RELEASE=1, as release.sh runs it, the scripts and benchmarks (--script, --bench) are left out.
 # Signing with a stable identity keeps Full Disk Access across rebuilds. It falls back to an ad-hoc signature.
 set -e
 cd "${0:A:h}"
 LOG=$(mktemp)
-if ! swift build -c release > "$LOG" 2>&1; then
+if ! swift build -c release ${HEADROOM_RELEASE:+-Xswiftc -DHEADROOM_RELEASE} > "$LOG" 2>&1; then
   grep -E 'error' "$LOG"
   rm -f "$LOG"
   echo "build failed"
@@ -31,8 +31,11 @@ rm -f $APP/Contents/Resources/Shaders.metal
 # updater can tell a real update. It's made for this, so nobody needs to trust it. Without it, a development certificate.
 ID=$(security find-identity -p codesigning 2>/dev/null | awk -F'"' '$2 == "Headroom" {print $2; exit}')
 [[ -z "$ID" ]] && ID=$(security find-identity -p codesigning -v 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')
+# The hardened runtime keeps other programs' code out of the app, and with it out of what the app may read. Asking the
+# Finder to move something takes an entitlement under it.
+sign() { codesign --force --options runtime --entitlements Resources/Headroom.entitlements --sign "$1" $APP; }
 # A locked keychain can refuse the real identity. The app still runs ad-hoc, but will ask for access again.
-codesign --force --sign "${ID:--}" $APP 2>/dev/null || { echo "couldn't sign with \"$ID\": using an ad-hoc signature"; codesign --force --sign - $APP; }
+sign "${ID:--}" 2>/dev/null || { echo "couldn't sign with \"$ID\": using an ad-hoc signature"; sign -; }
 # The Dock and Finder go by the app's date, so without this they keep showing an older icon.
 touch $APP
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f $APP || true

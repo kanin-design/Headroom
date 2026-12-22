@@ -27,7 +27,7 @@ extension AppModel {
             let oldBytes = oldTrash.isEmpty ? 0 : file.oldTrashBytes
             afterClean = AfterClean(
                 things: waiting, bytes: waiting.reduce(0) { $0 &+ $1.bytes } &+ oldBytes, includesOldTrash: !oldTrash.isEmpty,
-                oldTrashBytes: oldBytes, oldTrashItems: oldTrash)
+                oldTrashBytes: oldBytes, oldTrashItems: oldTrash, oldTrashIDs: file.oldTrashIDs ?? [:])
         }
     }
 
@@ -39,6 +39,7 @@ extension AppModel {
         if let afterClean, afterClean.state == .waiting || afterClean.isEmptying {
             file.cleaned = afterClean.things
             file.oldTrashItems = afterClean.oldTrashItems
+            file.oldTrashIDs = afterClean.oldTrashIDs
             file.oldTrashBytes = afterClean.oldTrashBytes
         }
         // Whatever has already gone to the Trash in a clean that's still running is on record too, whatever happens next.
@@ -157,14 +158,24 @@ extension AppModel {
         refreshRing(.live, repoint: true)
     }
 
+    /// Where everything planned is on the real map. A picture drawn from it, both disks or with ghosts, has places of its own.
+    var workPlaces: PlanPlaces {
+        guard let real = workTree, tree !== real else { return planPlaces }
+        var places = PlanPlaces()
+        places.resolve(plan.items, in: real)
+        return places
+    }
+
+    /// What the plan frees, by the real map: a picture of both disks holds only the folder it was drawn for.
     func refreshPlanNumbers() {
-        guard let tree else { return }
+        guard let tree = workTree else { return }
         effectGeneration += 1
         let generation = effectGeneration
-        let byItem = planPlaces.nodes
+        let places = workPlaces
+        let byItem = places.nodes
         let tops = byItem.values.flatMap { $0 }
-        let excluded = planPlaces.excluded
-        let loose = planPlaces.loose
+        let excluded = places.excluded
+        let loose = places.loose
         guard !tops.isEmpty || !loose.isEmpty else {
             planNumbers = PlanNumbers()
             checks = [:]
@@ -191,7 +202,7 @@ extension AppModel {
             let total = effect.total &+ looseTotal
             let byItemNow = perItem
             await MainActor.run {
-                guard self.effectGeneration == generation, self.tree === tree else { return }
+                guard self.effectGeneration == generation, self.workTree === tree else { return }
                 // A few leftover kilobytes in a folder aren't space anyone gets back.
                 self.planNumbers = PlanNumbers(
                     total: total < 1_000_000 ? 0 : total, byItem: byItemNow.mapValues { $0 < 1_000_000 ? 0 : $0 }, after: after)
@@ -268,12 +279,10 @@ extension AppModel {
         for part in row.parts.isEmpty ? [row] : row.parts {
             if on {
                 plan.add(item(for: part, in: tree))
-                refusedRows.remove(part.id)
                 // A torrent's copy of the same files goes with it, or nothing comes back. One that may still be sharing stays until you say.
                 if part.otherCopiesIsTorrent, part.otherCopiesCaution == nil, let copy = otherCopyItem(of: part, in: tree) { plan.add(copy) }
             } else {
                 takeOut(row: part, in: tree)
-                refusedRows.insert(part.id)
             }
         }
     }
@@ -287,7 +296,6 @@ extension AppModel {
         planChanged()
     }
 
-    /// What the panel should say about something ticked. When a thing's row already offers its other copy, the row says it.
     /// What the checks found for a planned thing, less what its row already says: a row that offers to include the other
     /// copy of its files has said that selecting it alone frees nothing.
     func problemsToShow(for item: PlanItem) -> [CheckProblem] {
@@ -429,8 +437,6 @@ extension AppModel {
         guard mayEditPlan() else { return }
         clearedItems = plan.items
         plan.items = []
-        // Untick everything means everything, the Trash included, until you say otherwise.
-        refusedRows.formUnion(clearedItems.map(\.id))
         planChanged()
     }
 
@@ -538,7 +544,6 @@ extension AppModel {
         planned.step = .move(folder: moveFolder(for: first, to: disk))
         plan.items.removeAll { $0.id == planned.id }
         plan.add(planned)
-        refusedRows.remove(row.id)
         planChanged()
     }
 

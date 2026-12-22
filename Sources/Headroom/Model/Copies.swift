@@ -80,11 +80,6 @@ struct CopyGroup: Identifiable {
         return out
     }
 
-    /// Duplicates: the copy that stays of this copy's file, which is itself when it's that one.
-    func keeper(of node: UInt32) -> UInt32? {
-        sets.first { $0.keeper == node || $0.extras.contains(node) }?.keeper
-    }
-
     /// Every node it touches: the files themselves where the row has them, so pointing at it lights exactly those.
     var nodes: [UInt32] { !keepers.isEmpty ? keepers + extras : (home != 0 ? [home] : []) + others }
 

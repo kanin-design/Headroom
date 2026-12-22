@@ -55,6 +55,25 @@ final class FreeUpBoxesTests: XCTestCase {
         XCTAssertEqual(installers?.detail, "1 file")
     }
 
+    /// A `.zip` or `.rar` can hold your own files, so it's never called an installer, however old. A large one is still
+    /// among the largest files.
+    func testAnArchiveIsntAnInstaller() {
+        let d = FakeDisk()
+        for name in ["photos.zip", "site.tgz", "site.tar.gz", "scans.rar", "notes.7z"] {
+            d.file("/Volumes/Fake/Downloads/" + name, 300_000_000, kind: .archive, modTime: stamp(400))
+        }
+        d.file("/Volumes/Fake/Downloads/project.zip", 3 * gb, kind: .archive, modTime: stamp(400))
+        for name in ["App.dmg", "Driver.PKG", "System.iso", "Tools.xip"] {
+            d.file("/Volumes/Fake/Downloads/" + name, 300_000_000, kind: .archive, modTime: stamp(400))
+        }
+        d.finish()
+        let sections = Sections.build(from: [], tree: d.tree, now: now).sections
+        XCTAssertEqual(
+            Set(sections.first { $0.id == "installers" }?.rows.map(\.title) ?? []), ["App.dmg", "Driver.PKG", "System.iso", "Tools.xip"])
+        XCTAssertEqual(sections.first { $0.id == "largest" }?.rows.map(\.title), ["project.zip"])
+        XCTAssertEqual(Set(sections.map(\.id)), ["installers", "largest"], "and the small ones are in no box")
+    }
+
     // MARK: Largest files
 
     func testTheLargestFilesAreTheOnesNothingElseLists() {

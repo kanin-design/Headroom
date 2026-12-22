@@ -73,8 +73,9 @@ extension ScriptRunner {
                     format: "gpucost: %.2f ms a frame (median of %d batches of 60, %.2f to %.2f), drawn at %.0f x %.0f", median,
                     costs.count, costs.first ?? 0, costs.last ?? 0, view.drawer.drawableSize.width, view.drawer.drawableSize.height))
         case .touch:
-            // So that something outside can tell how far this has got.
-            FileManager.default.createFile(atPath: argument, contents: nil)
+            // So that something outside can tell how far this has got. A file that's there already is left as it is.
+            let fd = open(argument, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
+            if fd >= 0 { close(fd) } else { print("touch \(argument): \(String(cString: strerror(errno)))") }
         case .sweep:
             // sweep ring 5, sweep panel 5: the pointer travelling over the ring or the inspector for that many seconds, without
             // your real one moving.

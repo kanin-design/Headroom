@@ -216,8 +216,16 @@ final class AgentListener: @unchecked Sendable {
             while true {
                 let one = accept(listening, nil, nil)
                 if one < 0 {
-                    if errno == EINTR { continue }
-                    return
+                    switch errno {
+                    case EINTR, ECONNABORTED: continue
+                    // The app has as many files open as it may for a moment, or the system is short: agents still find the
+                    // door afterwards.
+                    case EMFILE, ENFILE, ENOBUFS, ENOMEM:
+                        usleep(200_000)
+                        continue
+                    // Closed by `stop()`.
+                    default: return
+                    }
                 }
                 var on: Int32 = 1
                 setsockopt(one, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))

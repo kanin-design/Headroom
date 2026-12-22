@@ -10,33 +10,38 @@ enum Safety {
         return visible.hasPrefix(NSHomeDirectory() + "/Library/Preferences/") && visible.hasSuffix(".plist")
     }
 
-    private static let home = NSHomeDirectory()
+    // Mac disks don't tell `Dev` from `dev`, so every rule here compares folded names.
+    private static let home = PathMath.folded(NSHomeDirectory())
+    private static let applications = "/applications/"
+    private static let volumes = "/volumes/"
     private static let protected: Set<String> = Set(
-        [
-            "/", home, "/Users", "/Applications", "/Library", "/System", "/private", "/usr", "/opt", "/bin", "/sbin", "/etc", "/var",
-            home + "/Library", home + "/Desktop", home + "/Documents", home + "/Downloads", home + "/Pictures", home + "/Movies",
-            home + "/Music", home + "/.Trash", home + "/Library/Application Support", home + "/Library/Caches", home + "/Library/Preferences",
-            home + "/Library/Containers", home + "/Library/Group Containers", home + "/.config", home + "/.ssh",
-        ] + projectHomes.map { home + "/" + $0 })
+        ([
+            "/", "/Users", "/Applications", "/Library", "/System", "/private", "/usr", "/opt", "/bin", "/sbin", "/etc", "/var",
+        ]
+            + ([
+                "", "/Library", "/Desktop", "/Documents", "/Downloads", "/Pictures", "/Movies", "/Music", "/.Trash", "/Library/Application Support",
+                "/Library/Caches", "/Library/Preferences", "/Library/Containers", "/Library/Group Containers", "/.config", "/.ssh",
+            ] + projectHomes.map { "/" + $0 }).map { home + $0 }).map(PathMath.folded))
+    /// Nothing inside these goes either.
+    private static let protectedInside = [
+        "/.Trash", "/.ssh", "/.gnupg", "/Library/Keychains", "/Library/Preferences", "/Library/Mail", "/Library/Messages", "/Library/Safari",
+        "/Library/Mobile Documents", "/Library/CloudStorage", "/Library/Calendars", "/Library/Reminders", "/Library/Accounts", "/Library/Cookies",
+        "/Music/Music",
+    ].map { home + PathMath.folded($0) }
 
     /// What people call the folder all their projects are in. Like Documents, it never goes whole: what's in it can.
     static let projectHomes = ["dev", "Developer", "Projects", "projects", "Code", "code", "src", "repos", "workspace", "Sites"]
 
     static func canTrash(_ path: String) -> Bool {
         if HiddenNames.isOn { return false }
-        var visible = PathMath.visible(path)
+        var visible = PathMath.folded(PathMath.visible(path))
         // One spelling for each place: `/Users/me/` and `/Users/me//x` mustn't slip past a check written for `/Users/me`.
         while visible.count > 1, visible.hasSuffix("/") { visible.removeLast() }
         guard visible.hasPrefix("/"),
             !visible.dropFirst().split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
         else { return false }
         if protected.contains(visible) { return false }
-        for keep in [
-            "/.Trash", "/.ssh", "/.gnupg", "/Library/Keychains", "/Library/Preferences", "/Library/Mail", "/Library/Messages", "/Library/Safari",
-            "/Library/Mobile Documents", "/Library/CloudStorage", "/Library/Calendars", "/Library/Reminders", "/Library/Accounts", "/Library/Cookies",
-            "/Music/Music",
-        ]
-        where PathMath.isInside(visible, home + keep) { return false }
+        for keep in protectedInside where PathMath.isInside(visible, keep) { return false }
         // A package is one thing to the Finder. What's inside isn't yours to pick apart, and a library of photos is only
         // safe in the hands of its own app.
         let parts = visible.split(separator: "/")
@@ -53,8 +58,8 @@ enum Safety {
             }
         }
         if visible.hasPrefix(home + "/") { return true }
-        if visible.hasPrefix("/Applications/") { return true }
-        if visible.hasPrefix("/Volumes/") { return visible.split(separator: "/").count > 2 }
+        if visible.hasPrefix(applications) { return true }
+        if visible.hasPrefix(volumes) { return visible.split(separator: "/").count > 2 }
         return false
     }
 }
