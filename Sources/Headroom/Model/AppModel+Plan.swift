@@ -491,6 +491,14 @@ extension AppModel {
         var isPluggedIn: Bool
     }
 
+    /// The disks plugged in now are offered as places to move to when they're away as well.
+    func rememberDisks() {
+        let names = Set(volumes.filter { !$0.isBoot }.map(\.name))
+        if !names.isSubset(of: facts.knownDisks) { facts.knownDisks = names.union(facts.knownDisks).sorted() }
+        let volumes = volumes
+        Task.detached(priority: .utility) { KnownDisks.note(volumes) }
+    }
+
     /// The disks something could move to: any but the one it's on.
     func otherDisks(for path: String) -> [DiskChoice] {
         guard !HiddenNames.isOn else { return [] }

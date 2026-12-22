@@ -37,17 +37,4 @@ final class MapDeliveryTests: XCTestCase {
         replacement.id = nil
         XCTAssertFalse(replacement.isSameVolume(as: original))
     }
-
-    func testFailedDiskIsNotImmediatelyScannedAgain() {
-        let boot = VolumeFacts(name: "Startup", mountPath: "/", capacity: 100, free: 20, isBoot: true)
-        let disk = VolumeFacts(name: "Backup", mountPath: "/Volumes/Backup", capacity: 100, free: 20, isBoot: false, id: "A")
-        var replacement = disk
-        replacement.id = "B"
-        let volumes = [boot, disk]
-        XCTAssertEqual(AppModel.nextDisk(in: volumes, current: "/", attempted: [], stale: { _ in true })?.id, disk.id)
-        XCTAssertNil(AppModel.nextDisk(in: volumes, current: disk.mountPath, attempted: [], stale: { _ in true }))
-        XCTAssertNil(AppModel.nextDisk(in: volumes, current: "/", attempted: [disk], stale: { _ in true }))
-        XCTAssertNil(AppModel.nextDisk(in: volumes, current: "/", attempted: [], stale: { _ in false }))
-        XCTAssertEqual(AppModel.nextDisk(in: [replacement], current: "/", attempted: [disk], stale: { _ in true })?.id, replacement.id)
-    }
 }

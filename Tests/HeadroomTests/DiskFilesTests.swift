@@ -137,34 +137,20 @@ final class DiskFilesTests: XCTestCase {
         for name in had { XCTAssertTrue(names().contains(name), "\(name) keeps its name") }
     }
 
-    // MARK: The list of big files
+    // MARK: Disks you've had plugged in
 
-    func testAnotherDiskOfTheSameNameIsElsewhere() throws {
-        let one = disk(films: 3, id: first), two = disk(films: 1, id: second)
-        DiskIndex.save(one.tree, in: folder)
-        DiskIndex.save(two.tree, in: folder)
-        XCTAssertEqual(names(), ["disks.json", "index-Untitled-22222222.json", "index-Untitled.json"])
-
-        let seenFromSecond = DiskIndex.load(besides: two.tree, in: folder)
-        XCTAssertEqual(seenFromSecond.disks, ["Untitled", "Untitled"])
-        XCTAssertEqual(seenFromSecond.elsewhere["film 2.mkv"]?.map(\.size), [60_000_002], "only the first disk has it")
-        XCTAssertEqual(seenFromSecond.elsewhere["film 0.mkv"]?.map(\.size), [60_000_000], "the first disk's copy, not its own")
-
-        let seenFromFirst = DiskIndex.load(besides: one.tree, in: folder)
-        XCTAssertEqual(seenFromFirst.elsewhere.keys.sorted(), ["film 0.mkv"])
-        XCTAssertLessThan(DiskIndex.age(of: facts(second), in: folder), 60)
-        XCTAssertEqual(
-            DiskIndex.age(of: VolumeFacts(name: "Other", mountPath: "/Volumes/O", capacity: 1, free: 1, isBoot: false), in: folder), .infinity)
-    }
-
-    func testMissingIdentityCannotTurnOurOwnIndexIntoAnotherCopy() {
-        DiskFiles.claim("Untitled", id: first, in: folder)
-        let diskWithID = disk(films: 2, id: second)
-        let diskWithoutID = disk(films: 1, id: nil)
-        XCTAssertTrue(DiskIndex.save(diskWithID.tree, in: folder))
-        XCTAssertTrue(DiskIndex.load(besides: diskWithoutID.tree, in: folder).elsewhere.isEmpty)
-        XCTAssertTrue(DiskIndex.save(diskWithoutID.tree, in: folder))
-        XCTAssertTrue(DiskIndex.load(besides: diskWithID.tree, in: folder).elsewhere.isEmpty)
+    func testDisksAreRememberedByName() throws {
+        func volume(_ name: String, _ id: String?, boot: Bool = false) -> VolumeFacts {
+            VolumeFacts(name: name, mountPath: boot ? "/" : "/Volumes/" + name, capacity: 1, free: 1, isBoot: boot, id: id)
+        }
+        // As versions up to 0.0.12 left it, with the disk's big files in it.
+        let old = #"{"disk":"Films","files":{"film.mkv":60000000},"readAt":0}"#
+        try Data(old.utf8).write(to: folder.appendingPathComponent("index-Films.json"))
+        let disks = [volume("Startup", "0", boot: true), volume("Untitled", first), volume("Untitled", second), volume("Films", nil)]
+        KnownDisks.note(disks, in: folder)
+        XCTAssertEqual(KnownDisks.names(in: folder).sorted(), ["Films", "Untitled", "Untitled"])
+        XCTAssertEqual(names(), ["disks.json", "index-Films.json", "index-Untitled-22222222.json", "index-Untitled.json"])
+        XCTAssertFalse(try String(contentsOf: folder.appendingPathComponent("index-Films.json"), encoding: .utf8).contains("film.mkv"))
     }
 
     func testSameNameAndIDPrefixDoNotShareMaps() throws {
@@ -181,21 +167,5 @@ final class DiskFilesTests: XCTestCase {
         TreeCache.save(a.tree, for: facts(second), rules: rules, in: folder)
         try FileManager.default.removeItem(at: DiskFiles.recordURL(in: folder))
         XCTAssertNil(TreeCache.load(for: facts(first), rules: rules, in: folder), "a missing owner record cannot relabel a map")
-    }
-
-    func testLargeFilesWithOneNameRetainEveryDistinctSize() {
-        let a = FakeDisk()
-        _ = a.file("/Volumes/Fake/A/Film.mkv", 80_000_000)
-        _ = a.file("/Volumes/Fake/B/film.mkv", 90_000_000)
-        _ = a.file("/Volumes/Fake/C/film.mkv", 90_000_000)
-        a.finish()
-        a.tree.volumeID = first
-        a.tree.volumeName = "Films"
-        DiskIndex.save(a.tree, in: folder)
-        let b = disk(films: 1, id: second)
-        let elsewhere = DiskIndex.load(besides: b.tree, in: folder).elsewhere
-        XCTAssertEqual(elsewhere["film.mkv"]?.map(\.size).sorted(), [80_000_000, 90_000_000])
-        a.tree.volumeName = "Renamed"
-        XCTAssertTrue(DiskIndex.load(besides: a.tree, in: folder).elsewhere.isEmpty)
     }
 }

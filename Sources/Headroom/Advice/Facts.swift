@@ -35,9 +35,6 @@ struct Facts: Sendable {
     // Data whose app is gone
     var leftBehind: [LeftBehind] = []
 
-    // What other disks hold, from when they were last scanned
-    var elsewhere: [String: [DiskIndex.Entry]] = [:]
-
     // Android tools in use right now
     var androidRunning = false
 
@@ -66,7 +63,6 @@ struct Facts: Sendable {
     }
 
     struct PlexFile: Sendable {
-        var views: Int
         var lastViewed: Date?
     }
 
@@ -151,10 +147,8 @@ extension Facts {
         // The Desktop is guarded: without Full Disk Access, looking there would bring up a prompt.
         facts.screenshots = fullAccess ? readScreenshots(home: NSHomeDirectory()) : []
         readTree(into: &facts, tree: tree, earlier: earlier)
-        let lists = DiskIndex.load(besides: tree)
-        facts.elsewhere = lists.elsewhere
         // Plex remembers disks too, even when they're away.
-        var known = Set(lists.disks)
+        var known = Set(KnownDisks.names())
         for root in facts.plexRoots where root.hasPrefix("/Volumes/") {
             let parts = root.split(separator: "/")
             if parts.count >= 2 { known.insert(String(parts[1])) }
@@ -235,17 +229,15 @@ extension Facts {
         }
         each(
             """
-            select p.file, coalesce(s.view_count, 0), s.last_viewed_at from media_parts p
+            select p.file, s.last_viewed_at from media_parts p
             join media_items i on p.media_item_id = i.id
             join metadata_items m on i.metadata_item_id = m.id
             left join metadata_item_settings s on s.guid = m.guid
             """
         ) { row in
             guard let text = sqlite3_column_text(row, 0) else { return }
-            let views = Int(sqlite3_column_int(row, 1))
-            let seen = sqlite3_column_int64(row, 2)
-            facts.plexFiles[String(cString: text)] = PlexFile(
-                views: views, lastViewed: seen > 0 ? Date(timeIntervalSince1970: TimeInterval(seen)) : nil)
+            let seen = sqlite3_column_int64(row, 1)
+            facts.plexFiles[String(cString: text)] = PlexFile(lastViewed: seen > 0 ? Date(timeIntervalSince1970: TimeInterval(seen)) : nil)
         }
     }
 

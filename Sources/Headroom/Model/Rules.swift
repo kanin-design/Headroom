@@ -40,8 +40,6 @@ enum BoxKind: String, CaseIterable {
     /// The Trash has nothing to open, so it's one row with a tick of its own.
     case trash
     case caches, junk, developer, models, games, apps, removedApps, backups, installers, screenshots, leftovers, largest
-    /// Found, and used elsewhere, but not listed in Free Up: films and series are yours to keep.
-    case media
     case other
 }
 

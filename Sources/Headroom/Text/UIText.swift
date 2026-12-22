@@ -2124,63 +2124,6 @@ enum UIText {
                 return more > 0 ? "\(list) and \(more) more" : list
             }
 
-            // Films and series
-
-            /// A series' line: how many episodes, and how big they are next to your other series.
-            /// episodes(12, each: "2 GB", times: nil) → "12 episodes, 2 GB each"; times: "nearly 3x" →
-            /// "12 episodes, 2 GB each, nearly 3x your other series"; episodes(1, …) → "1 episode"
-            static func episodes(_ count: Int, each size: String, times: String?) -> String {
-                switch (count == 1, times) {
-                case (true, nil): "1 episode"
-                case (true, let times?): "1 episode, \(times) your other series"
-                case (false, nil): "\(count) episodes, \(size) each"
-                case (false, let times?): "\(count) episodes, \(size) each, \(times) your other series"
-                }
-            }
-            /// How many times bigger, near a whole number from below. nearly(3) → "nearly 3x"
-            static func nearly(_ whole: Int) -> String { "nearly \(whole)x" }
-            /// The same, at it. times(3) → "3x"
-            static func times(_ whole: Int) -> String { "\(whole)x" }
-            /// The same, past it. over(3) → "over 3x"
-            static func over(_ whole: Int) -> String { "over \(whole)x" }
-            /// The same, under twice.
-            static let biggerThan = "bigger than"
-            /// When a film or series was last opened. opened("12 Mar") → "Opened 12 Mar"
-            static func opened(_ day: String) -> String { "Opened \(day)" }
-            /// A film or series Plex shows as unwatched.
-            static let notWatchedInPlex = "Not watched in Plex"
-            /// A film Plex shows as watched.
-            static let watchedInPlex = "Watched in Plex"
-            /// A series, all watched. allWatchedInPlex(1) → "Watched in Plex"; allWatchedInPlex(12) → "All 12 watched in Plex"
-            static func allWatchedInPlex(_ watched: Int) -> String { watched == 1 ? "Watched in Plex" : "All \(watched) watched in Plex" }
-            /// A series, some watched. watchedOfInPlex(3, 12) → "3 of 12 watched in Plex"
-            static func watchedOfInPlex(_ watched: Int, _ count: Int) -> String { "\(watched) of \(count) watched in Plex" }
-            /// A series also on another disk. sameNameAndSizeAll(12, "Spare") → "All 12 have the same name and size on Spare";
-            /// sameNameAndSizeAll(1, "Spare") → "Same name and size on Spare"
-            static func sameNameAndSizeAll(_ count: Int, _ disk: String) -> String {
-                count == 1 ? "Same name and size on \(disk)" : "All \(count) have the same name and size on \(disk)"
-            }
-            /// Some of a series on another disk. sameNameAndSizeSome(3, 12, "Spare") → "3 of 12 have the same name and size on Spare"
-            static func sameNameAndSizeSome(_ some: Int, _ count: Int, _ disk: String) -> String {
-                "\(some) of \(count) have the same name and size on \(disk)"
-            }
-            /// A film also on another disk. sameNameAndSizeOn("Spare") → "Same name and size on Spare"
-            static func sameNameAndSizeOn(_ disk: String) -> String { "Same name and size on \(disk)" }
-            /// A film's line when nothing else is known: its folder. inFolder("~/Movies") → "In ~/Movies"
-            static func inFolder(_ folder: String) -> String { "In \(folder)" }
-            /// A series' detail.
-            static let seriesDetail = "TV series. Deleted episodes disappear from Plex."
-            /// A film's detail.
-            static let filmDetail = "Film. Deleting it removes it from Plex."
-            /// A film in several qualities: the row. versions("Dune", 3) → "Dune: 3 versions"
-            static func versions(_ name: String, _ count: Int) -> String { "\(name): \(count) versions" }
-            /// Its detail.
-            static let versionsDetail = "Same film in several qualities. Open to choose which to delete."
-            /// One of those versions' line. oneOfVersions(3) → "1 of 3 versions"
-            static func oneOfVersions(_ count: Int) -> String { "1 of \(count) versions" }
-            /// One of those versions' detail.
-            static let versionDetail = "Same film, another quality. Plex shows the versions as one film."
-
             // Other copies of a film: torrents, or the same files elsewhere
 
             /// The button that selects the torrent's copy too. includeTorrentCopies(1) → "Include the torrent copy";

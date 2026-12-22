@@ -8,9 +8,6 @@ enum Advisors {
     private static let appQuietDays = 183
     /// A project with no commits for this long is worth asking about.
     static let projectQuietDays = 183
-    /// An episode has to be this much bigger than your usual to be called out, and this big at all.
-    private static let bigEpisodeRatio = 2.0
-    private static let bigEpisodeBytes: UInt64 = 2_000_000_000
     /// A torrent that finished less than this long ago may still be sharing.
     private static let seedingDays = 7
 
@@ -90,8 +87,8 @@ enum Advisors {
         }
         func mark(_ row: inout WinRow) {
             guard row.inUse == nil, row.tier >= .redownload, row.isPlannable, row.action != .emptyTrash else { return }
-            // An app, a film or a series says what it knows in its own words. A recent download isn't a sign of use.
-            if row.box == .apps || row.box == .media { return }
+            // An app says what it knows in its own words.
+            if row.box == .apps { return }
             if androidBusy, row.nodes.contains(where: { tree.path($0).map { $0.contains("/Android/") || $0.contains("/.android/") } ?? false }) {
                 row.inUse =
                     facts.androidRunning ? UIText.Catalog.Advisors.androidToolsAreRunning : UIText.Catalog.Advisors.emulatorUsedInTheLast2Weeks
@@ -103,181 +100,6 @@ enum Advisors {
             mark(&rows[at])
             for part in rows[at].parts.indices { mark(&rows[at].parts[part]) }
         }
-    }
-
-    private static func also(on facts: Facts, name: String, size: UInt64) -> String? {
-        guard let entries = facts.elsewhere[name.lowercased()] else { return nil }
-        // Block sizes differ between disks, so the same file can read a little differently.
-        return entries.first { abs(Double($0.size) - Double(size)) <= Double(size) * 0.02 }?.disk
-    }
-
-    // MARK: Media
-
-    private struct Show {
-        var key: String
-        var name: String
-        var counted: [(node: UInt32, season: Int, episode: Int, bytes: UInt64)] = []
-        var folders: [UInt32: UInt64] = [:]
-    }
-
-    static func media(tree: DiskTree, facts: Facts, now: Date) -> [WinRow] {
-        let nodes = tree.nodes
-        var shows: [String: Show] = [:]
-        var films: [UInt32] = []
-        for i in 1..<tree.count {
-            let n = nodes[i]
-            guard n.kind == Kind.video.rawValue, !n.has(NodeFlag.directory), !n.has(NodeFlag.synthetic), !n.has(NodeFlag.alias),
-                !n.has(NodeFlag.gone), n.bytes >= 100_000_000,
-                n.rule == 0, nodes[Int(n.parent)].has(NodeFlag.projects)
-            else { continue }
-            let id = UInt32(i)
-            let name = tree.name(id)
-            guard let episode = Titles.parseEpisode(name) else {
-                if n.bytes >= 700_000_000 { films.append(id) }
-                continue
-            }
-            // Season folders sit inside the show's folder. Otherwise the folder it's in holds it.
-            var folder = n.parent
-            if Titles.isSeasonFolder(tree.name(folder)) { folder = nodes[Int(folder)].parent }
-            let parentName = tree.name(folder)
-            let fromFolder = Titles.key(parentName) == Titles.key(episode.show) && !episode.show.isEmpty
-            let shown = fromFolder ? parentName : (episode.show.isEmpty ? Titles.cleanName(parentName) : episode.show)
-            // The folder's whole name, year and all: two shows can share everything else.
-            let key = fromFolder ? Titles.folderKey(parentName) : Titles.key(shown)
-            guard !key.isEmpty else { continue }
-            var show = shows[key] ?? Show(key: key, name: shown)
-            show.counted.append((id, episode.season, episode.episode, n.bytes))
-            show.folders[folder, default: 0] &+= n.bytes
-            shows[key] = show
-        }
-        guard !shows.isEmpty || !films.isEmpty else { return [] }
-
-        // Only video files can be in here, which makes this quick even with hundreds of thousands of links.
-        let videoLinks = tree.links.filter { $0.kind == Kind.video.rawValue }
-        // "Big" means big for you: compared with what an episode usually is in your own library.
-        let perEpisode = shows.values.map { Double($0.counted.reduce(UInt64(0)) { $0 &+ $1.bytes }) / Double($0.counted.count) }.sorted()
-        let median = perEpisode.isEmpty ? 0 : perEpisode[perEpisode.count / 2]
-
-        var out: [WinRow] = []
-        for show in shows.values {
-            var tops: [UInt32] = []
-            for (folder, bytes) in show.folders {
-                // The whole folder only if that's what this really is: named for it, and holding little else, counting links.
-                let name = tree.name(folder)
-                let isTheShow = Titles.key(name).hasPrefix(Titles.key(show.name)) || Titles.key(show.name).hasPrefix(Titles.key(name))
-                let holds = tree.totals[Int(folder)] &+ tree.aliasTotals[Int(folder)]
-                if isTheShow, !Titles.isGeneralFolder(name), Double(bytes) >= Double(holds) * 0.9, tree.nodes[Int(folder)].parent != 0,
-                    tree.path(folder).map(Safety.canTrash) == true
-                {
-                    tops.append(folder)
-                } else {
-                    tops += show.counted.filter { tree.isInside($0.node, folder) }.map(\.node)
-                }
-            }
-            let nodesOfRow = NodeSet(tops, in: tree).tops
-            let total = show.counted.reduce(UInt64(0)) { $0 &+ $1.bytes }
-            let each = Double(total) / Double(show.counted.count)
-            let paper = nodesOfRow.reduce(UInt64(0)) { $0 &+ tree.totals[Int($1)] }
-
-            var bits: [String] = []
-            let count = show.counted.count
-            let bigger = shows.count >= 3 && median > 0 && each / median >= bigEpisodeRatio && each >= Double(bigEpisodeBytes)
-            bits.append(
-                UIText.Catalog.Advisors.episodes(count, each: formatBytes(UInt64(each)), times: bigger ? Titles.timesText(each / median) : nil))
-            let paths = show.counted.compactMap { tree.path($0.node).map(PathMath.visible) }
-            if let opened = paths.compactMap({ facts.lastOpened[$0] }).max() {
-                bits.append(UIText.Catalog.Advisors.opened(Titles.dayText(opened, now: now)))
-            }
-            let plex = paths.compactMap { facts.plexFiles[$0] }
-            if !plex.isEmpty {
-                let watched = plex.filter { $0.views > 0 }.count
-                if watched == 0 {
-                    bits.append(UIText.Catalog.Advisors.notWatchedInPlex)
-                } else if watched == plex.count {
-                    bits.append(UIText.Catalog.Advisors.allWatchedInPlex(watched))
-                } else {
-                    bits.append(UIText.Catalog.Advisors.watchedOfInPlex(watched, plex.count))
-                }
-            }
-            let names = show.counted.map { (tree.name($0.node), $0.bytes) }
-            let elsewhere = names.compactMap { also(on: facts, name: $0.0, size: $0.1) }
-            if elsewhere.count == names.count, let disk = elsewhere.first {
-                bits.insert(UIText.Catalog.Advisors.sameNameAndSizeAll(count, disk), at: 0)
-            } else if elsewhere.count >= 2, let disk = elsewhere.first {
-                bits.append(UIText.Catalog.Advisors.sameNameAndSizeSome(elsewhere.count, count, disk))
-            }
-
-            var row = WinRow(
-                id: "series:" + show.key, title: show.name, subtitle: sentence(bits),
-                detail: UIText.Catalog.Advisors.seriesDetail, tier: .yourCall, nodes: nodesOfRow, bytes: paper, paperBytes: paper,
-                action: .trash, command: nil, bundleID: nil)
-            row.previewPath = paths.first
-            addOtherCopies(to: &row, title: show.name, links: videoLinks, tree: tree, facts: facts, now: now)
-            out.append(row)
-        }
-
-        // The same film in two qualities is one decision: which to keep.
-        var filmsByFolder: [UInt32: [UInt32]] = [:]
-        for film in films { filmsByFolder[nodes[Int(film)].parent, default: []].append(film) }
-        var versioned = Set<UInt32>()
-        for (folder, versions) in filmsByFolder where versions.count >= 2 && tree.nodes[Int(folder)].parent != 0 {
-            let name = tree.name(folder)
-            guard !Titles.isGeneralFolder(name) else { continue }
-            let key = Titles.key(name)
-            let same = versions.filter { Titles.key((tree.name($0) as NSString).deletingPathExtension).hasPrefix(key) }
-            guard same.count >= 2 else { continue }
-            versioned.formUnion(same)
-            let parts = same.sorted { nodes[Int($0)].bytes > nodes[Int($1)].bytes }.map { version -> WinRow in
-                let file = tree.name(version)
-                let bytes = nodes[Int(version)].bytes
-                return WinRow(
-                    id: "film:" + (tree.path(version) ?? file), title: (file as NSString).deletingPathExtension,
-                    subtitle: UIText.Catalog.Advisors.oneOfVersions(same.count),
-                    detail: UIText.Catalog.Advisors.versionDetail, tier: .yourCall, nodes: [version], bytes: bytes,
-                    paperBytes: bytes,
-                    action: .trash, command: nil, bundleID: nil)
-            }
-            out.append(
-                grouped(
-                    parts, id: "versions:" + (tree.path(folder) ?? name), title: UIText.Catalog.Advisors.versions(name, same.count),
-                    subtitle: parts.map { formatBytes($0.bytes) }.joined(separator: " · "),
-                    detail: UIText.Catalog.Advisors.versionsDetail))
-        }
-
-        for film in films where !versioned.contains(film) {
-            let parent = nodes[Int(film)].parent
-            let bytes = nodes[Int(film)].bytes
-            let fileName = tree.name(film)
-            // Its folder only if the folder is that film: named for it, and holding little else, counting links.
-            let parentKey = Titles.key(tree.name(parent)), fileKey = Titles.key((fileName as NSString).deletingPathExtension)
-            let isTheFilm = !parentKey.isEmpty && (parentKey.hasPrefix(fileKey) || fileKey.hasPrefix(parentKey))
-            let holds = tree.totals[Int(parent)] &+ tree.aliasTotals[Int(parent)]
-            let wholeFolder =
-                isTheFilm && !Titles.isGeneralFolder(tree.name(parent)) && Double(bytes) >= Double(holds) * 0.9
-                && tree.path(parent).map(Safety.canTrash) == true
-            let node = wholeFolder ? parent : film
-            let title = wholeFolder ? tree.name(parent) : (fileName as NSString).deletingPathExtension
-            guard let path = tree.path(film).map(PathMath.visible) else { continue }
-            let isLibrary =
-                facts.plexFiles[path] != nil
-                || path.split(separator: "/").contains { ["Movies", "Films", "Media", "TV", "Downloads", "Torrents"].contains(String($0)) }
-            guard isLibrary else { continue }
-            var bits: [String] = []
-            if let disk = also(on: facts, name: fileName, size: bytes) { bits.append(UIText.Catalog.Advisors.sameNameAndSizeOn(disk)) }
-            if let opened = facts.lastOpened[path] { bits.append(UIText.Catalog.Advisors.opened(Titles.dayText(opened, now: now))) }
-            if let plex = facts.plexFiles[path] {
-                bits.append(plex.views > 0 ? UIText.Catalog.Advisors.watchedInPlex : UIText.Catalog.Advisors.notWatchedInPlex)
-            }
-            if bits.isEmpty { bits.append(UIText.Catalog.Advisors.inFolder(DiskTree.friendly((path as NSString).deletingLastPathComponent))) }
-            var row = WinRow(
-                id: "film:" + (tree.path(node) ?? title), title: title, subtitle: sentence(bits),
-                detail: UIText.Catalog.Advisors.filmDetail, tier: .yourCall, nodes: [node], bytes: tree.totals[Int(node)],
-                paperBytes: tree.totals[Int(node)], action: .trash, command: nil, bundleID: nil)
-            row.previewPath = path
-            addOtherCopies(to: &row, title: title, links: videoLinks, tree: tree, facts: facts, now: now)
-            out.append(row)
-        }
-        return out
     }
 
     private static func sentence(_ bits: [String]) -> String {

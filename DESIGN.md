@@ -135,8 +135,8 @@ sunburst in the reference:
 
 Someone opening a disk tool is asking "what can I get rid of that I won't miss?" So Headroom estimates regret, not
 just size. It asks four things about anything on the disk: what is it, can it come back, are you done with it, and what
-would you really get back? The line on screen comes from the answers, and it states facts: "6 episodes, 8.9 GB each,
-nearly 5x your other series · Opened Nov 1 · Not watched in Plex"
+would you really get back? The line on screen comes from the answers, and it states facts: "Opened 3 days ago", "Not
+watched yet", "Clone of ~/Movies/film.mov".
 
 **One set of data, shown two ways.** A section is a list of files and folders. The inspector shows its name, size and what
 it's made of, and the ring shows where those files are. Pointing or ticking in one shows in the other, because there's
@@ -190,11 +190,10 @@ The cheapest thing that can answer the question wins. Nothing leaves the Mac, an
 
 | Source | What it tells | |
 |---|---|---|
-| The scan | `S05E04` in a name, `.app`, `.git`, numbered frames, how big and how recently changed | Instant |
+| The scan | `.app`, `.git`, numbered frames, how big and how recently changed | Instant |
 | An app's own files | Signs of use: settings, caches, saved state, data folders | Far better coverage than Spotlight alone |
 | Spotlight | Last opened, with a real use count | A new file gets a date just from being indexed, and few files have one |
 | Other apps' records | Plex's watched state and library folders, Transmission's torrents, Steam's last played, git's state | Only if they're there |
-| Saved scans of other disks | "All 6 are also on your backup drive", even with it unplugged | By name and size |
 
 A file's last-read date is no help: macOS only updates it on the first read after the file changes, so it can't say whether
 a model is still in use. A model says when it arrived, and nothing claims it's old.

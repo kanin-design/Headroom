@@ -168,137 +168,45 @@ final class MediaAdviceTests: XCTestCase {
         return disk
     }
 
-    func testABigSeriesIsNamedAndCompared() throws {
+    /// The series as Free Up lists something large, and what's said about its other copies.
+    private func bigShow(_ facts: Facts) -> (row: WinRow, disk: FakeDisk) {
         let disk = library()
-        let rows = Advisors.media(tree: disk.tree, facts: .none, now: now)
-        let big = try XCTUnwrap(rows.first { $0.title == "Big Show" })
-        XCTAssertTrue(big.subtitle.contains("6 episodes"), big.subtitle)
-        XCTAssertTrue(big.subtitle.contains("5x your other series"), big.subtitle)
-        XCTAssertEqual(big.tier, .yourCall)
-        XCTAssertEqual(big.nodes, [disk.node("/Volumes/Fake/Media/TV/Big Show")])
+        let node = disk.node("/Volumes/Fake/Media/TV/Big Show"), bytes = disk.tree.totals[Int(node)]
+        var row = WinRow(
+            id: "largest:x", title: "Big Show", subtitle: "", detail: "", tier: .yourCall, nodes: [node], bytes: bytes, paperBytes: bytes,
+            action: .trash, command: nil, bundleID: nil)
+        Advisors.addOtherCopies(to: &row, title: row.title, links: disk.tree.links, tree: disk.tree, facts: facts, now: now)
+        return (row, disk)
     }
 
-    func testASmallSeriesIsntCalledBig() throws {
-        let disk = library()
-        let small = try XCTUnwrap(Advisors.media(tree: disk.tree, facts: .none, now: now).first { $0.title == "Small One" })
-        XCTAssertFalse(small.subtitle.contains("your other series"), small.subtitle)
-    }
-
-    func testHardLinksAreTheOtherCopy() throws {
-        let disk = library()
-        let big = try XCTUnwrap(Advisors.media(tree: disk.tree, facts: .none, now: now).first { $0.title == "Big Show" })
-        XCTAssertEqual(big.bytes, 0)
-        XCTAssertEqual(big.paperBytes, 54_000_000_000)
-        XCTAssertEqual(big.gain, 54_000_000_000)
-        XCTAssertEqual(big.otherCopies, [disk.node("/Volumes/Fake/Downloads/Torrents/Big.Show.S01")])
-    }
-
-    func testTwoShowsWithOneNameAreTwoRows() throws {
-        let disk = FakeDisk()
-        for e in 1...3 { disk.file("/Volumes/Fake/Media/TV/Doctor Who (1963)/Season 01/Doctor Who - S01E0\(e).mkv", 500_000_000, kind: .video) }
-        for e in 1...3 { disk.file("/Volumes/Fake/Media/TV/Doctor Who (2005)/Season 01/Doctor Who - S01E0\(e).mkv", 2_000_000_000, kind: .video) }
-        disk.finish()
-        let rows = Advisors.media(tree: disk.tree, facts: .none, now: now)
-        XCTAssertEqual(rows.count, 2)
-        XCTAssertEqual(Set(rows.map(\.title)), ["Doctor Who (1963)", "Doctor Who (2005)"])
-    }
-
-    func testLooseEpisodesDontTakeTheFolderTheyreIn() throws {
-        let disk = FakeDisk()
-        for e in 1...9 { disk.file("/Volumes/Fake/TV/Show A - S01E0\(e).mkv", 10_000_000_000, kind: .video) }
-        disk.file("/Volumes/Fake/TV/Show B - S01E01.mkv", 5_000_000_000, kind: .video)
-        disk.finish()
-        let row = try XCTUnwrap(Advisors.media(tree: disk.tree, facts: .none, now: now).first { $0.title == "Show A" })
-        XCTAssertFalse(row.nodes.contains(disk.node("/Volumes/Fake/TV")))
-        XCTAssertEqual(row.nodes.count, 9)
-    }
-
-    func testAFolderWithAnotherNameIsntTheShow() throws {
-        let disk = FakeDisk()
-        for e in 1...9 { disk.file("/Volumes/Fake/Stuff/Show A - S01E0\(e).mkv", 10_000_000_000, kind: .video) }
-        disk.finish()
-        let row = try XCTUnwrap(Advisors.media(tree: disk.tree, facts: .none, now: now).first)
-        XCTAssertFalse(row.nodes.contains(disk.node("/Volumes/Fake/Stuff")))
-    }
-
-    func testAFilmsFolderIsOnlyTakenIfItsThatFilm() throws {
-        let disk = FakeDisk()
-        disk.file("/Volumes/Fake/Movies/Some Film (2020)/Some Film (2020).mkv", 9_000_000_000, kind: .video)
-        disk.file("/Volumes/Fake/Movies/Loose Film.mkv", 9_000_000_000, kind: .video)
-        disk.finish()
-        let rows = Advisors.media(tree: disk.tree, facts: .none, now: now)
-        XCTAssertEqual(rows.first { $0.title == "Some Film (2020)" }?.nodes, [disk.node("/Volumes/Fake/Movies/Some Film (2020)")])
-        XCTAssertEqual(rows.first { $0.title == "Loose Film" }?.nodes, [disk.node("/Volumes/Fake/Movies/Loose Film.mkv")])
-    }
-
-    func testPlexAndSpotlightBecomeEvidence() throws {
-        let disk = library()
-        var facts = Facts()
-        let path = "/Volumes/Fake/Media/TV/Small One/Season 01/Small One - S01E01.mkv"
-        facts.plexFiles[path] = Facts.PlexFile(views: 1, lastViewed: nil)
-        facts.plexFiles["/Volumes/Fake/Media/TV/Small One/Season 01/Small One - S01E02.mkv"] = Facts.PlexFile(views: 0, lastViewed: nil)
-        facts.lastOpened[path] = now.addingTimeInterval(-86_400 * 3)
-        let small = try XCTUnwrap(Advisors.media(tree: disk.tree, facts: facts, now: now).first { $0.title == "Small One" })
-        XCTAssertTrue(small.subtitle.contains("1 of 2 watched in Plex"), small.subtitle)
-        XCTAssertTrue(small.subtitle.contains("Opened"), small.subtitle)
-    }
-
-    func testAFreshTorrentIsCalledOut() throws {
-        let disk = library()
+    private func torrent(finishedDaysAgo days: Double) -> Facts {
         var facts = Facts()
         facts.torrents = [
-            Facts.Torrent(path: "/Volumes/Fake/Downloads/Torrents/Big.Show.S01", name: "Big.Show.S01", finished: now.addingTimeInterval(-86_400 * 2))
+            Facts.Torrent(
+                path: "/Volumes/Fake/Downloads/Torrents/Big.Show.S01", name: "Big.Show.S01", finished: now.addingTimeInterval(-86_400 * days))
         ]
-        let big = try XCTUnwrap(Advisors.media(tree: disk.tree, facts: facts, now: now).first { $0.title == "Big Show" })
-        XCTAssertEqual(big.otherCopiesTitle, "Include the torrent copy")
-        XCTAssertTrue(big.otherCopiesNote?.contains("may still be seeding") == true, big.otherCopiesNote ?? "")
-        XCTAssertTrue(big.otherCopiesCaution?.contains("may still be seeding") == true, "It's said again at the last look")
+        return facts
     }
 
-    func testAnOldTorrentJustSaysWhatHappens() throws {
-        let disk = library()
-        var facts = Facts()
-        facts.torrents = [
-            Facts.Torrent(path: "/Volumes/Fake/Downloads/Torrents/Big.Show.S01", name: "Big.Show.S01", finished: now.addingTimeInterval(-86_400 * 30))
-        ]
-        let big = try XCTUnwrap(Advisors.media(tree: disk.tree, facts: facts, now: now).first { $0.title == "Big Show" })
-        XCTAssertTrue(big.otherCopiesNote?.contains("stops seeding") == true, big.otherCopiesNote ?? "")
-        XCTAssertNil(big.otherCopiesCaution)
+    func testHardLinksAreTheOtherCopy() {
+        let (row, disk) = bigShow(.none)
+        XCTAssertEqual(row.bytes, 0)
+        XCTAssertEqual(row.paperBytes, 54_000_000_000)
+        XCTAssertEqual(row.gain, 54_000_000_000)
+        XCTAssertEqual(row.otherCopies, [disk.node("/Volumes/Fake/Downloads/Torrents/Big.Show.S01")])
     }
 
-    func testAlreadyOnAnotherDisk() throws {
-        let disk = library()
-        var facts = Facts()
-        for e in 1...4 {
-            facts.elsewhere["small two - s01e0\(e).mkv"] = [DiskIndex.Entry(disk: "Spare", size: 1_810_000_000)]
-        }
-        let small = try XCTUnwrap(Advisors.media(tree: disk.tree, facts: facts, now: now).first { $0.title == "Small Two" })
-        XCTAssertTrue(small.subtitle.hasPrefix("All 4 have the same name and size on Spare"), small.subtitle)
+    func testAFreshTorrentIsCalledOut() {
+        let row = bigShow(torrent(finishedDaysAgo: 2)).row
+        XCTAssertEqual(row.otherCopiesTitle, "Include the torrent copy")
+        XCTAssertTrue(row.otherCopiesNote?.contains("may still be seeding") == true, row.otherCopiesNote ?? "")
+        XCTAssertTrue(row.otherCopiesCaution?.contains("may still be seeding") == true, "It's said again at the last look")
     }
 
-    func testTwoQualitiesOfOneFilmAreOneDecision() throws {
-        let disk = FakeDisk()
-        disk.file("/Volumes/Fake/Media/Movies/Some Film 2020/Some Film 2020 - 2160p.mkv", 20_000_000_000, kind: .video)
-        disk.file("/Volumes/Fake/Media/Movies/Some Film 2020/Some Film 2020.mkv", 8_000_000_000, kind: .video)
-        disk.file("/Volumes/Fake/Media/Movies/Other Film/Other Film.mkv", 9_000_000_000, kind: .video)
-        disk.finish()
-        let rows = Advisors.media(tree: disk.tree, facts: .none, now: now)
-        let group = try XCTUnwrap(rows.first { $0.title.hasPrefix("Some Film 2020") })
-        XCTAssertEqual(group.parts.count, 2)
-        XCTAssertEqual(group.title, "Some Film 2020: 2 versions")
-        XCTAssertEqual(group.nodes.count, 2)
-        // A film on its own isn't a choice between anything.
-        XCTAssertEqual(rows.first { $0.title == "Other Film" }?.parts.count, 0)
-    }
-
-    func testSameNameDifferentSizeIsntTheSameFile() throws {
-        let disk = library()
-        var facts = Facts()
-        for e in 1...4 {
-            facts.elsewhere["small two - s01e0\(e).mkv"] = [DiskIndex.Entry(disk: "Spare", size: 900_000_000)]
-        }
-        let small = try XCTUnwrap(Advisors.media(tree: disk.tree, facts: facts, now: now).first { $0.title == "Small Two" })
-        XCTAssertFalse(small.subtitle.contains("Spare"), small.subtitle)
+    func testAnOldTorrentJustSaysWhatHappens() {
+        let row = bigShow(torrent(finishedDaysAgo: 30)).row
+        XCTAssertTrue(row.otherCopiesNote?.contains("stops seeding") == true, row.otherCopiesNote ?? "")
+        XCTAssertNil(row.otherCopiesCaution)
     }
 }
 

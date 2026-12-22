@@ -44,7 +44,6 @@ final class ScanSession {
     /// look comes later, once the window has been laid out.
     var firstScanBegan: Date?
     var delivery = MapDelivery()
-    var otherDisk: Task<Void, Never>?
 }
 
 extension AppModel {
@@ -83,7 +82,7 @@ extension AppModel {
         }
         restoreWindow()
         scan(refreshing: saved, accessKnown: true)
-        readOtherDisksQuietly()
+        rememberDisks()
     }
 
     /// For a saved map: what changed while the app was closed is in the journal, unless so much has happened that reading
@@ -235,7 +234,6 @@ extension AppModel {
             writer?.abandon()
             if complete {
                 TreeCache.save(tree, for: facts, rules: scan.rules)
-                DiskIndex.save(tree)
             }
             DispatchQueue.main.async {
                 guard let self, self.scanState.scanGeneration == generation else { return }
@@ -261,7 +259,6 @@ extension AppModel {
     /// Without Full Disk Access, Headroom reads nothing at all, so macOS never has a folder to ask you about. The ring shows
     /// what the disk itself reports: free space, macOS's own volumes, and the rest in one piece, waiting for access.
     private func showWithoutAccess(_ facts: VolumeFacts) {
-        scanState.otherDisk?.cancel()
         journal?.stop()
         journal = nil
         let waiting = DiskScan(facts: facts, rules: rules, fullAccess: false).picture()
@@ -566,7 +563,7 @@ extension AppModel {
         refreshDrives()
         // Backup's drive plugged in or out: its half is read again, or drawn from what was read there last.
         if showDriveSide, mode == .backup, let pair, pair.online != (backup.destination.flatMap { connected($0.drive) } != nil) { applyGhosts() }
-        readOtherDisksQuietly()
+        rememberDisks()
         guard let volume, !volumes.contains(where: { $0.isSameVolume(as: volume) }), let boot = volumes.first else { return }
         switchVolume(boot)
     }

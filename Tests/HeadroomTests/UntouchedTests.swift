@@ -51,7 +51,7 @@ final class UntouchedTests: XCTestCase {
                 path: "/Volumes/Fake/Applications/Old.app", name: "Old", bundleID: "com.example.old", fromAppStore: false,
                 newestSign: Date().addingTimeInterval(-3 * 86_400), signCount: 1, isRunning: false, makerNote: nil, settings: [], data: [])
         ]
-        facts.plexFiles["/Volumes/Fake/Media/film.mkv"] = Facts.PlexFile(views: 1, lastViewed: Date().addingTimeInterval(-20 * 86_400))
+        facts.plexFiles["/Volumes/Fake/Media/film.mkv"] = Facts.PlexFile(lastViewed: Date().addingTimeInterval(-20 * 86_400))
         let used = ChangeMap.usedRecently(facts, in: disk.tree, days: 365)
         XCTAssertEqual(Set(used), [disk.node("/Volumes/Fake/Applications/Old.app"), disk.node("/Volumes/Fake/Media/film.mkv")])
         let map = ChangeMap(tree: disk.tree, window: .untouched(365), used: used)

@@ -2,90 +2,6 @@ import Foundation
 
 /// Reads what a file name says about what it is. Pure text, so it can be tested with made-up names.
 enum Titles {
-    struct Episode: Equatable {
-        var show: String
-        var season: Int
-        var episode: Int
-    }
-
-    /// Finds `S05E04`, `s5e4` or `5x04`, and takes what's before it as the show's name.
-    static func parseEpisode(_ fileName: String) -> Episode? {
-        let chars = Array(fileName.utf8)
-        func isDigit(_ i: Int) -> Bool { i >= 0 && i < chars.count && chars[i] >= 48 && chars[i] <= 57 }
-        func isLetter(_ i: Int) -> Bool { i >= 0 && i < chars.count && ((chars[i] | 0x20) >= 97 && (chars[i] | 0x20) <= 122) }
-        func number(_ i: inout Int, _ most: Int) -> Int? {
-            var value = 0, count = 0
-            while count < most, isDigit(i) {
-                value = value * 10 + Int(chars[i] - 48)
-                i += 1
-                count += 1
-            }
-            return count > 0 ? value : nil
-        }
-        var i = 0
-        while i < chars.count {
-            // S05E04, not inside a longer word.
-            if chars[i] | 0x20 == 0x73, !isLetter(i - 1), !isDigit(i - 1), isDigit(i + 1) {
-                var at = i + 1
-                if let season = number(&at, 2) {
-                    while at < chars.count, chars[at] == 0x20 || chars[at] == 0x2E || chars[at] == 0x5F || chars[at] == 0x2D { at += 1 }
-                    if at < chars.count, chars[at] | 0x20 == 0x65, isDigit(at + 1) {
-                        at += 1
-                        if let episode = number(&at, 3), !isDigit(at) {
-                            return Episode(show: cleanName(String(decoding: chars[0..<i], as: UTF8.self)), season: season, episode: episode)
-                        }
-                    }
-                }
-            }
-            // 5x04, with nothing number-like touching it: 1920x1080 isn't an episode.
-            if isDigit(i), !isDigit(i - 1), !isLetter(i - 1) {
-                var at = i
-                if let season = number(&at, 2), !isDigit(at), at < chars.count, chars[at] | 0x20 == 0x78, isDigit(at + 1) {
-                    at += 1
-                    let start = at
-                    // Two digits at least: 4x3 is a shape, not an episode.
-                    if let episode = number(&at, 3), at - start >= 2, !isDigit(at), !isLetter(at), episode > 0 {
-                        return Episode(show: cleanName(String(decoding: chars[0..<i], as: UTF8.self)), season: season, episode: episode)
-                    }
-                }
-            }
-            i += 1
-        }
-        return nil
-    }
-
-    /// `Fjord.Crew.Reserve.` becomes `Fjord Crew Reserve`, and `Show - ` becomes `Show`.
-    static func cleanName(_ raw: String) -> String {
-        var text = raw.replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "_", with: " ")
-        text = text.trimmingCharacters(in: CharacterSet(charactersIn: " -–—[]()"))
-        while text.contains("  ") { text = text.replacingOccurrences(of: "  ", with: " ") }
-        return text
-    }
-
-    /// What two spellings of one show have in common.
-    static func key(_ name: String) -> String {
-        var text = name.lowercased()
-        // A year in brackets is part of a folder's name, not part of the show's.
-        if let open = text.lastIndex(of: "("), text[open...].contains(")") { text = String(text[..<open]) }
-        return String(text.filter { $0.isLetter || $0.isNumber })
-    }
-
-    /// The same, for a folder that may be one of two shows with one name: "Doctor Who (1963)" and "Doctor Who (2005)".
-    static func folderKey(_ name: String) -> String {
-        String(name.lowercased().filter { $0.isLetter || $0.isNumber })
-    }
-
-    static func isSeasonFolder(_ name: String) -> Bool {
-        let text = name.lowercased().trimmingCharacters(in: .whitespaces)
-        if text == "specials" { return true }
-        for word in ["season", "sesong", "series", "staffel", "saison", "temporada"] where text.hasPrefix(word) {
-            let rest = text.dropFirst(word.count).trimmingCharacters(in: .whitespaces)
-            if !rest.isEmpty, rest.allSatisfy(\.isNumber) { return true }
-        }
-        if text.count >= 2, text.first == "s", text.dropFirst().allSatisfy(\.isNumber) { return true }
-        return false
-    }
-
     /// Folders that hold many unrelated things, whatever's in them right now.
     static func isGeneralFolder(_ name: String) -> Bool {
         [
@@ -140,16 +56,6 @@ enum Titles {
         return (sameYear ? thisYear : anotherYear).string(from: date)
     }
 
-    /// How much bigger something is than its neighbours, in words.
-    static func timesText(_ ratio: Double) -> String {
-        if ratio >= 1.9 {
-            let whole = Int(ratio.rounded())
-            let close = abs(ratio - ratio.rounded()) < 0.12
-            return ratio < ratio.rounded() && !close
-                ? UIText.Catalog.Advisors.nearly(whole) : (close ? UIText.Catalog.Advisors.times(whole) : UIText.Catalog.Advisors.over(Int(ratio)))
-        }
-        return UIText.Catalog.Advisors.biggerThan
-    }
 }
 
 /// The text format Transmission keeps its records in.

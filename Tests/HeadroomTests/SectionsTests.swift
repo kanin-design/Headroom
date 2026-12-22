@@ -163,7 +163,7 @@ final class SectionsTests: XCTestCase {
         r.isQuick = quick
         r.askFirst = askFirst
         // As the finders say it: a model's row is in AI models, and so on.
-        r.box = box ?? (id.hasPrefix("model:") || id == "group:models" ? .models : id.hasPrefix("series:") ? .media : .other)
+        r.box = box ?? (id.hasPrefix("model:") || id == "group:models" ? .models : .other)
         return r
     }
 
@@ -177,13 +177,13 @@ final class SectionsTests: XCTestCase {
         d.file("/Volumes/Fake/film/review/still.png", 4 * gb, kind: .image)
         d.finish()
         let rows = [
-            row("series:show", d, "/Volumes/Fake/TV/Show"), row("model:m", d, "/Volumes/Fake/LLM/model", tier: .redownload),
+            row("model:m", d, "/Volumes/Fake/LLM/model", tier: .redownload),
             row("Spotify cache", d, "/Volumes/Fake/app/cache", tier: .rebuilds, quick: true, box: .caches),
             row("trash", d, "/Volumes/Fake/Trash", tier: .noLoss, quick: true, action: .emptyTrash, box: .trash),
         ]
         let sections = Sections.build(from: rows, tree: d.tree).sections
         XCTAssertEqual(
-            Set(sections.map(\.id)), ["caches", "trash", "models", "leftovers", "largest"], "No box for the series: a collection isn't a suggestion")
+            Set(sections.map(\.id)), ["caches", "trash", "models", "leftovers", "largest"], "No box for the show: a collection isn't a suggestion")
         XCTAssertEqual(
             sections.first { $0.id == "largest" }?.rows.map(\.title), ["S01E01.mp4"], "Its one huge episode is among the largest files, though")
         let boxes = Sections.boxes(from: sections, tree: d.tree, focus: 0, kept: [])
