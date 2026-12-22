@@ -11,8 +11,8 @@ extension ScriptRunner {
     /// What things cost: time, memory, frames.
     enum MeasuringStep: String, CaseIterable {
         case speed, meter, pacing, gpucost, touch, sweep, bench, leaks, format, gpu, headroom, memory, state, pointon, clickon, clickplace, menufor,
-            mapkey, stretches, middle, exporttree, palette, glow, modeswitch, pairwait, readypair, memoryshort, labels, names, layers, frames,
-            footprint
+            mapkey, stretches, middle, exporttree, palette, glow, modeswitch, viewswitch, pairwait, readypair, memoryshort, labels, names, layers,
+            frames, footprint
     }
 
     static func runMeasuringStep(_ command: MeasuringStep, _ argument: String, _ model: AppModel) async {
@@ -381,6 +381,12 @@ extension ScriptRunner {
             let began = DispatchTime.now()
             Motion.animate(Motion.switching) { model.setMode(model.mode == .freeUp ? .backup : .freeUp) }
             print(String(format: "modeswitch to %@: %.2f ms in the call", model.mode.title, Self.milliseconds(since: began)))
+        case .viewswitch:
+            // viewswitch copies: the same for the switch between Map, Changes and Copies.
+            guard let view = Lens(rawValue: argument), !view.isAction else { print("viewswitch: no view called \(argument)"); return }
+            let began = DispatchTime.now()
+            Motion.animate(Motion.switching) { model.setView(view) }
+            print(String(format: "viewswitch to %@: %.2f ms in the call", view.title, Self.milliseconds(since: began)))
         case .pairwait:
             // Waits, up to 20 s, until Backup's both-disks picture is made ahead.
             let began = DispatchTime.now()

@@ -40,7 +40,31 @@ extension AppModel {
 
     func refreshDrives() {
         // At launch they were listed while the window was being made.
-        var now = LaunchReads.takeConnectedDrives() ?? DriveInfo.connected()
+        takeDrives(LaunchReads.takeConnectedDrives() ?? DriveInfo.connected())
+    }
+
+    /// The same without holding up the window, for a switch to Backup: macOS takes several milliseconds to say what's free,
+    /// and far longer for a disk that's asleep. A disk plugged in or out is heard at once (`volumesChanged`), so all that can
+    /// be a moment late is how much is free.
+    func refreshDrivesSoon() {
+        let asked = driveReads
+        Task {
+            let now = await Task.detached(priority: .userInitiated) { DriveInfo.connected() }.value
+            // They were read again meanwhile, as when a disk was plugged in: that's newer.
+            guard asked == driveReads else { return }
+            takeDrives(now)
+            redrawIfDriveCameOrWent()
+        }
+    }
+
+    /// Backup's drive plugged in or out: its half is read again, or drawn from what was read there last.
+    func redrawIfDriveCameOrWent() {
+        if showDriveSide, mode == .backup, let pair, pair.online != (backup.destination.flatMap { connected($0.drive) } != nil) { applyGhosts() }
+    }
+
+    private func takeDrives(_ listed: [DriveInfo]) {
+        driveReads += 1
+        var now = listed
         // A location chosen on a drive the Finder doesn't list, such as a server's share mounted out of sight, is connected too
         // while it's mounted.
         for place in backup.usedLocations where !now.contains(where: { $0.isSame(as: place.drive) }) {

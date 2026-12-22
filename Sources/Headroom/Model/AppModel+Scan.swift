@@ -561,8 +561,7 @@ extension AppModel {
     func volumesChanged() {
         volumes = VolumeFacts.available()
         refreshDrives()
-        // Backup's drive plugged in or out: its half is read again, or drawn from what was read there last.
-        if showDriveSide, mode == .backup, let pair, pair.online != (backup.destination.flatMap { connected($0.drive) } != nil) { applyGhosts() }
+        redrawIfDriveCameOrWent()
         rememberDisks()
         guard let volume, !volumes.contains(where: { $0.isSameVolume(as: volume) }), let boot = volumes.first else { return }
         switchVolume(boot)

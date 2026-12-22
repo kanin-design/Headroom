@@ -197,32 +197,38 @@ struct BackupPanel: View {
             let shown = Array(rows.prefix(Self.most))
             let names = model.workTree.map { tree in shown.map { tree.name($0) } } ?? []
             let forms = Dictionary(zip(shown, ListNames.forms(names)), uniquingKeysWith: { a, _ in a })
-            ForEach(shown, id: \.self) { node in
-                if let tree = model.workTree, let path = tree.path(node) {
-                    let visible = PathMath.visible(path)
-                    let when = tree.newest[Int(node)]
-                    let age = when > 0 ? LastUse.ago(Date(timeIntervalSince1970: TimeInterval(when)), now: Date()) : nil
-                    let line = { (folder: String) in age.map { UIText.Inspector.Backup.folderAndAge(folder, $0) } ?? folder }
-                    let folders = ListNames.folderForms(ofFile: visible)
-                    ListRow(
-                        title: tree.name(node), titles: forms[node] ?? [],
-                        detail: line(folders[0]), details: folders.map(line),
-                        trailing: formatBytes(tree.totals[Int(node)]),
-                        onTap: model.isCleaning ? nil : { model.selectForBackup([visible]) }
-                    ) {
-                        TickMark(false, color: Kit.blue)
-                            .help(UIText.Inspector.Backup.select)
-                    }
-                    .contextMenu {
-                        Button(UIText.Shared.showInFinder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: visible)]) }
-                        Button(UIText.Inspector.Backup.keepOnMac) { model.keepOnMac(visible, true) }
-                    }
+            if !shown.isEmpty {
+                LongRows(shown, id: \.self, name: "backup.largeFiles", in: model) { node in
+                    candidate(node, titles: forms[node] ?? [])
                 }
             }
             if rows.count > shown.count {
                 MoreLine(text: UIText.Inspector.moreSmaller(rows.count - shown.count))
                     .padding(.horizontal, Kit.rowInset)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func candidate(_ node: UInt32, titles: [String]) -> some View {
+        let tree = model.workTree
+        let visible = PathMath.visible(tree?.path(node) ?? "")
+        let when = tree?.newest[Int(node)] ?? 0
+        let age = when > 0 ? LastUse.ago(Date(timeIntervalSince1970: TimeInterval(when)), now: Date()) : nil
+        let line = { (folder: String) in age.map { UIText.Inspector.Backup.folderAndAge(folder, $0) } ?? folder }
+        let folders = ListNames.folderForms(ofFile: visible)
+        ListRow(
+            title: tree?.name(node) ?? "", titles: titles,
+            detail: line(folders[0]), details: folders.map(line),
+            trailing: formatBytes(tree?.totals[Int(node)] ?? 0),
+            onTap: model.isCleaning ? nil : { model.selectForBackup([visible]) }
+        ) {
+            TickMark(false, color: Kit.blue)
+                .help(UIText.Inspector.Backup.select)
+        }
+        .contextMenu {
+            Button(UIText.Shared.showInFinder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: visible)]) }
+            Button(UIText.Inspector.Backup.keepOnMac) { model.keepOnMac(visible, true) }
         }
     }
 
@@ -253,40 +259,8 @@ struct BackupPanel: View {
                     .padding(.bottom, Kit.Space.tight)
                 let shown = Array(model.movedNotes.prefix(Self.most))
                 let forms = Dictionary(zip(shown.map(\.notePath), ListNames.forms(shown.map(\.name))), uniquingKeysWith: { a, _ in a })
-                ForEach(shown, id: \.notePath) { note in
-                    let connected = model.drive(of: note) != nil
-                    let line = { (folder: String) in UIText.Inspector.Backup.movedDetail(note.driveName, connected: connected, folder) }
-                    let folders = ListNames.folderForms(ofFile: note.originalPath)
-                    ListRow(
-                        title: note.name, titles: forms[note.notePath] ?? [],
-                        detail: line(folders[0]), details: folders.map(line),
-                        trailing: formatBytes(note.size)
-                    ) {
-                        Image(systemName: "externaldrive")
-                            .font(Kit.Font.name)
-                            .foregroundStyle(Kit.Text.tertiary)
-                    }
-                    .contextMenu {
-                        Button(UIText.Inspector.Backup.moveBack) { model.bringBack([note]) }.disabled(!connected || model.isCleaning)
-                        Button(UIText.Inspector.Backup.verify) { model.verifyMoved([note]) }.disabled(!connected || model.isCleaning)
-                        if model.noteFiles.contains(note.notePath) {
-                            Button(UIText.Inspector.Backup.showNoteInFinder) {
-                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: note.notePath)])
-                            }
-                        }
-                        if let drive = model.drive(of: note) {
-                            Button(UIText.Inspector.Backup.showOn(drive.name)) {
-                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: note.pathOnDrive(mountedAt: drive.mountPath))])
-                            }
-                        }
-                        Divider()
-                        Button(UIText.Inspector.Backup.removeFromList) { model.removeFromMoved(note) }.disabled(model.isCleaning)
-                        Button(UIText.Inspector.Backup.deleteFrom(note.driveName), role: .destructive) {
-                            lastCopies = [note]
-                            asksLastCopies = true
-                        }
-                        .disabled(!connected || model.isCleaning)
-                    }
+                LongRows(shown, id: \.notePath, name: "backup.moved", in: model) { note in
+                    movedRow(note, titles: forms[note.notePath] ?? [])
                 }
                 if model.movedNotes.count > shown.count {
                     let rest = model.movedNotes.dropFirst(shown.count)
@@ -294,6 +268,43 @@ struct BackupPanel: View {
                         .padding(.horizontal, Kit.rowInset)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func movedRow(_ note: MovedNote, titles: [String]) -> some View {
+        let connected = model.drive(of: note) != nil
+        let line = { (folder: String) in UIText.Inspector.Backup.movedDetail(note.driveName, connected: connected, folder) }
+        let folders = ListNames.folderForms(ofFile: note.originalPath)
+        ListRow(
+            title: note.name, titles: titles,
+            detail: line(folders[0]), details: folders.map(line),
+            trailing: formatBytes(note.size)
+        ) {
+            Image(systemName: "externaldrive")
+                .font(Kit.Font.name)
+                .foregroundStyle(Kit.Text.tertiary)
+        }
+        .contextMenu {
+            Button(UIText.Inspector.Backup.moveBack) { model.bringBack([note]) }.disabled(!connected || model.isCleaning)
+            Button(UIText.Inspector.Backup.verify) { model.verifyMoved([note]) }.disabled(!connected || model.isCleaning)
+            if model.noteFiles.contains(note.notePath) {
+                Button(UIText.Inspector.Backup.showNoteInFinder) {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: note.notePath)])
+                }
+            }
+            if let drive = model.drive(of: note) {
+                Button(UIText.Inspector.Backup.showOn(drive.name)) {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: note.pathOnDrive(mountedAt: drive.mountPath))])
+                }
+            }
+            Divider()
+            Button(UIText.Inspector.Backup.removeFromList) { model.removeFromMoved(note) }.disabled(model.isCleaning)
+            Button(UIText.Inspector.Backup.deleteFrom(note.driveName), role: .destructive) {
+                lastCopies = [note]
+                asksLastCopies = true
+            }
+            .disabled(!connected || model.isCleaning)
         }
     }
 

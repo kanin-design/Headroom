@@ -428,7 +428,7 @@ extension AppModel {
         if new == .freeUp, !plan.isEmpty { runChecks() }
         chart.calm = calmForView
         if new == .backup {
-            refreshDrives()
+            refreshDrivesSoon()
             dropGoneFromBackup()
         }
         // A new picture drawn for both disks, or for the map back in their place, already stripes this mode's selection.

@@ -190,6 +190,8 @@ final class AppModel {
     /// How far each panel's list is scrolled, by panel. With what's open kept here too, and not in the views, switching
     /// mode, view or search and back finds each list as you left it.
     @ObservationIgnored var panelScroll: [String: CGFloat] = [:]
+    /// Which rows of each long list were in sight (`LongRows`), so a list you come back to is made with those at once.
+    @ObservationIgnored var rowsInSight: [String: Range<Int>] = [:]
     /// What you're pointing at in the panel, so the ring and its middle can say so too.
     var pointing: Pointing?
     /// Which row in the panel lit the ring last. See `PanelLight`.
@@ -423,6 +425,8 @@ final class AppModel {
     var notesTask: Task<Void, Never>?
     /// The drives connected now.
     var drives: [DriveInfo] = []
+    /// How many times the drives have been read, so an answer that comes late doesn't replace a newer one.
+    @ObservationIgnored var driveReads = 0
     /// A move, copy, bring back or check that's running, or the last one, until it's put away.
     var driveJob: DriveJob?
     /// Moved files drawn back where they were, in Backup.

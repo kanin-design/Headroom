@@ -41,23 +41,16 @@ struct Segmented<Value: Hashable>: View {
         if let widest = Self.widest(allTitles) {
             // A stand-in that's never seen, SwiftUI's own control with the widest title on every segment, gives the size,
             // as the toolbar lays such a control out. The control fills it, in equal segments.
-            Picker(name, selection: .constant(0)) {
-                ForEach(options.indices, id: \.self) { Text(widest).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .hidden()
-            .accessibilityHidden(true)
-            .overlay {
-                SteadySegments(
-                    name: name, titles: options.map(title), helps: options.map { help?($0) ?? "" },
-                    selected: options.firstIndex(of: selection)
-                ) { index in
-                    if options.indices.contains(index) { select(options[index]) }
+            WidestSegments(name: name, title: widest, count: options.count)
+                .overlay {
+                    SteadySegments(
+                        name: name, titles: options.map(title), helps: options.map { help?($0) ?? "" },
+                        selected: options.firstIndex(of: selection)
+                    ) { index in
+                        if options.indices.contains(index) { select(options[index]) }
+                    }
+                    .glassRound(glass)
                 }
-                .glassRound(glass)
-            }
         } else {
             picker.fixedSize().glassRound(glass)
         }
@@ -68,6 +61,25 @@ struct Segmented<Value: Hashable>: View {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
         func width(_ title: String) -> CGFloat { (title as NSString).size(withAttributes: [.font: font]).width }
         return titles.max { width($0) < width($1) }
+    }
+}
+
+/// SwiftUI's own control with one title on every segment, never seen: it gives a control in equal segments its size. A view
+/// of its own, so a new choice doesn't have it made and laid out again.
+private struct WidestSegments: View {
+    let name: String
+    let title: String
+    let count: Int
+
+    var body: some View {
+        Picker(name, selection: .constant(0)) {
+            ForEach(0..<count, id: \.self) { Text(title).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .hidden()
+        .accessibilityHidden(true)
     }
 }
 
@@ -116,12 +128,14 @@ private struct SteadySegments: NSViewRepresentable {
 
     func updateNSView(_ control: NSSegmentedControl, context: Context) {
         context.coordinator.select = select
-        control.controlSize = Self.size(context.environment.controlSize)
+        let size = Self.size(context.environment.controlSize)
+        if control.controlSize != size { control.controlSize = size }
+        // Only what changed: a title set again, the same, has the toolbar laid out again.
         for (index, title) in titles.enumerated() where index < control.segmentCount {
-            control.setLabel(title, forSegment: index)
-            control.setToolTip(helps[index], forSegment: index)
+            if control.label(forSegment: index) != title { control.setLabel(title, forSegment: index) }
+            if control.toolTip(forSegment: index) != helps[index] { control.setToolTip(helps[index], forSegment: index) }
         }
-        control.selectedSegment = selected ?? -1
+        if control.selectedSegment != selected ?? -1 { control.selectedSegment = selected ?? -1 }
     }
 
     /// As wide as the stand-in, and its own height: SwiftUI lays the stand-in out by the control's outline, which is less
