@@ -82,6 +82,8 @@ enum UIText {
         static let thisMac = "This Mac"
         /// The same inside a sentence: "Frees 2 GB on this Mac", on the cards for what's selected in Free Up and Backup.
         static let thisMacInText = "this Mac"
+        /// The same in Backup's actions: "Copy to Mac", "Keep on Mac".
+        static let macInAction = "Mac"
         /// The disk shown, before its name is known: the disk selector's title, the room bar on Free Up's card, and the name
         /// Copy Name copies for the whole disk.
         static let disk = "Disk"
@@ -238,6 +240,10 @@ enum UIText {
         /// The same when other copies keep some of it. freesSharedWith("200 MB", "~/Movies") →
         /// "Frees 200 MB: hardlinked or cloned with ~/Movies"
         static func freesSharedWith(_ size: String, _ place: String) -> String { "Frees \(size): hardlinked or cloned with \(place)" }
+        /// The submenu of the disks that aren't plugged in, under Move to for those that are.
+        static let moveToNotConnected = "Move to Disk Not Connected"
+        /// That submenu's last line: takes them off the list.
+        static let forgetTheseDisks = "Forget These Disks"
         /// Delete's submenu: adds it to the list of the mode you're in (Free Up's or Backup's).
         static let select = "Select"
         /// The same once it's on the list.
@@ -291,9 +297,9 @@ enum UIText {
         /// freeChangeSinceYesterday("5.2 GB") → "5.2 GB since yesterday"
         static func freeChangeSinceYesterday(_ size: String) -> String { "\(size) since yesterday" }
         /// The same, over days. freeChangeInDays("5.2 GB", 3) → "5.2 GB in 3 days"
-        static func freeChangeInDays(_ size: String, _ days: Int) -> String { "\(size) in \(days) days" }
+        static func freeChangeInDays(_ size: String, _ days: Int) -> String { days == 1 ? "\(size) in 1 day" : "\(size) in \(days) days" }
         /// The same, over weeks. freeChangeInWeeks("5.2 GB", 2) → "5.2 GB in 2 weeks"
-        static func freeChangeInWeeks(_ size: String, _ weeks: Int) -> String { "\(size) in \(weeks) weeks" }
+        static func freeChangeInWeeks(_ size: String, _ weeks: Int) -> String { weeks == 1 ? "\(size) in 1 week" : "\(size) in \(weeks) weeks" }
 
         // Free Up, with something selected
 
@@ -310,9 +316,9 @@ enum UIText {
         static func backupSelected(_ count: Int) -> String { "\(count) selected" }
         /// Where the size above is: on the Mac. Under the number with nothing selected, and which side of both disks the
         /// folder in the middle is on.
-        static let onThisMac = "on this Mac"
-        /// The Mac's side of both disks, under the selection. macSideSize("459 GB") → "459 GB on this Mac"
-        static func macSideSize(_ size: String) -> String { "\(size) on this Mac" }
+        static func onSource(_ mac: String) -> String { "on \(mac)" }
+        /// The Mac's side of both disks, under the selection. sourceSideSize("459 GB", "this Mac") → "459 GB on this Mac"
+        static func sourceSideSize(_ size: String, _ mac: String) -> String { "\(size) on \(mac)" }
         /// The drive's side, under the selection. driveSideSize("82.5 MB", "Spare") → "82.5 MB on Spare"
         static func driveSideSize(_ size: String, _ drive: String) -> String { "\(size) on \(drive)" }
         /// Which side of both disks the folder in the middle is on: the drive. onDrive("Spare") → "on Spare"
@@ -397,8 +403,9 @@ enum UIText {
 
         // Pointing in Copies
 
-        /// The copy that stays. keepDuplicates(1) → "Keep · 1 duplicate"; keepDuplicates(3) → "Keep · 3 duplicates"
-        static func keepDuplicates(_ count: Int) -> String { count == 1 ? "Keep · 1 duplicate" : "Keep · \(count) duplicates" }
+        /// The copy that stays. keptWithDuplicates(1) → "Kept · 1 duplicate"; keptWithDuplicates(3) →
+        /// "Kept · 3 duplicates"
+        static func keptWithDuplicates(_ count: Int) -> String { count == 1 ? "Kept · 1 duplicate" : "Kept · \(count) duplicates" }
         /// A file that's a hard link or a clone.
         static let hardlinkedOrCloned = "Hardlinked or cloned"
         /// A folder: what its duplicates come to. sizeInDuplicates("2 GB") → "2 GB in duplicates"
@@ -475,8 +482,11 @@ enum UIText {
         static let files = "Files"
         /// A cache folder named for its app: on the ring, and its row in Free Up. appCache("Spotify") → "Spotify cache"
         static func appCache(_ app: String) -> String { "\(app) cache" }
-        /// Both disks in Backup, at the middle of the ring and in the path bar. bothDisks("Spare") → "This Mac and Spare"
-        static func bothDisks(_ drive: String) -> String { "This Mac and \(drive)" }
+        /// The app part of that name, for the cache of an updater inside an app. updater(of: "Slack") → "Slack updater"
+        static func updater(of app: String) -> String { "\(app) updater" }
+        /// Both disks in Backup, at the middle of the ring and in the path bar. bothDisks("This Mac", "Spare") →
+        /// "This Mac and Spare"
+        static func bothDisks(_ mac: String, _ drive: String) -> String { "\(mac) and \(drive)" }
         /// In Changes, a folder whose name says little ("final", "8.14"), with the folder it's in. inParent("Renders", "final") →
         /// "Renders › final"
         static func inParent(_ parent: String, _ name: String) -> String { "\(parent) › \(name)" }
@@ -490,7 +500,7 @@ enum UIText {
         // Pointing at a set in Copies, beside each copy's name
 
         /// The duplicate that stays.
-        static let keep = "keep"
+        static let kept = "kept"
         /// A hardlink to the same file.
         static let hardlink = "hardlink"
         /// A clone sharing the same blocks.
@@ -657,6 +667,8 @@ enum UIText {
             static func couldntBeMoved(_ count: Int) -> String { "\(count) couldn't be moved" }
             /// A line on the card when the checks held some back. skipped(2) → "2 skipped"
             static func skipped(_ count: Int) -> String { "\(count) skipped" }
+            /// A line on the selection's card: what won't go until what needs attention is seen to. heldBack("310 MB") → "310 MB held back"
+            static func heldBack(_ size: String) -> String { "\(size) held back" }
             /// The card's title while the Trash is emptied.
             static let emptyingTheTrash = "Emptying the Trash"
             /// Under that title. toFree("9.6 GB") → "9.6 GB to free"
@@ -788,12 +800,12 @@ enum UIText {
             static let trashInstead = "Trash instead"
             /// The same in the Move menu, for a disk that isn't plugged in. moveToNotConnected("Spare") → "Move to Spare (not connected)"
             static func moveToNotConnected(_ disk: String) -> String { "Move to \(disk) (not connected)" }
+            /// The last line of the Move menu, when some disks in it aren't plugged in: takes them off the list.
+            static let forgetDisksNotConnected = "Forget Disks Not Connected"
             /// A row's menu button when there are several disks to move to.
             static let move = "Move"
             /// Move to's tooltip. copyVerifyThenTrash("Spare") → "Copy to Spare, verify, then move the original to the Trash"
             static func copyVerifyThenTrash(_ disk: String) -> String { "Copy to \(disk), verify, then move the original to the Trash" }
-            /// Move to's tooltip while the disk is unplugged. connectBeforeCleaning("Spare") → "Connect Spare before cleaning"
-            static func connectBeforeCleaning(_ disk: String) -> String { "Connect \(disk) before cleaning" }
             /// Under a row set to move: where to. movesTo("Archive/Films") → "Moves to Archive/Films"
             static func movesTo(_ place: String) -> String { "Moves to \(place)" }
             /// Under a row with other copies that may be torrents.
@@ -839,8 +851,6 @@ enum UIText {
             static let otherActions = "Other actions"
             /// That heading's tooltip.
             static let doneOutsideHeadroom = "Done outside Headroom"
-            /// That heading's count. otherActionsCount(3) → "3 items"
-            static func otherActionsCount(_ count: Int) -> String { count == 1 ? "1 item" : "\(count.formatted()) items" }
             /// The heading of what you chose to keep.
             static let kept = "Kept"
             /// The card that selects what's safe to clean, at the top of the list.
@@ -863,19 +873,19 @@ enum UIText {
             static let noDriveChosen = "No drive chosen"
             /// The note when the drive's file system can't take big files. noFilesOver4GB("Spare") → "No files over 4 GB on Spare"
             static func noFilesOver4GB(_ drive: String) -> String { "No files over 4 GB on \(drive)" }
-            /// Over the colours of both halves while the drive is unplugged: when it was read. lastRead("3 hours ago") →
-            /// "Last read 3 hours ago"
-            static func lastRead(_ ago: String) -> String { "Last read \(ago)" }
+            /// Over the colours of both halves while the drive is unplugged: when it was read. lastRead("Spare", "3 hours ago") →
+            /// "Spare last read 3 hours ago"
+            static func lastRead(_ drive: String, _ ago: String) -> String { "\(drive) last read \(ago)" }
             /// The same before it was ever read.
-            static let notReadYet = "Not read yet"
+            /// notReadYet("Spare") → "Spare not read yet"
+            static func notReadYet(_ drive: String) -> String { "\(drive) not read yet" }
             /// The link by "only on this Mac" that selects those files. Also the tooltip on a big file's tick.
             static let select = "Select"
             /// That link's tooltip.
-            static let selectOnlyOnThisMacHelp = "Select every file only on this Mac"
+            /// selectOnlyOnHelp("this Mac") → "Select every file only on this Mac"
+            static func selectOnlyOnHelp(_ mac: String) -> String { "Select every file only on \(mac)" }
             /// Both disks' colours, in the legend and pointing at a piece: on both.
             static let onBoth = "On both"
-            /// The same: only on this Mac.
-            static let onlyOnThisMac = "Only on this Mac"
             /// The same: only on the drive. onlyOn("Spare") → "Only on Spare"
             static func onlyOn(_ drive: String) -> String { "Only on \(drive)" }
             /// The same: moved to the drive, with a note left here. movedTo("Spare") → "Moved to Spare"
@@ -906,11 +916,13 @@ enum UIText {
             /// The button on that note, and in a folder's right-click menu, and the tooltip on a pick's tick: takes it off the list.
             static let deselect = "Deselect"
             /// The drive half's card: none of it is only on the drive.
-            static let allOnThisMacToo = "All on this Mac too"
+            /// allOnToo("this Mac") → "All on this Mac too"
+            static func allOnToo(_ mac: String) -> String { "All on \(mac) too" }
             /// The same: all of it is only on the drive.
-            static let noneOnThisMac = "None on this Mac"
-            /// The same: some of it is. notOnThisMac(3) → "3 not on this Mac"
-            static func notOnThisMac(_ count: Int) -> String { "\(count) not on this Mac" }
+            /// noneOn("this Mac") → "None on this Mac"
+            static func noneOn(_ mac: String) -> String { "None on \(mac)" }
+            /// The same: some of it is. notOn("this Mac", 3) → "3 not on this Mac"
+            static func notOn(_ mac: String, _ count: Int) -> String { "\(count) not on \(mac)" }
 
             // What can be done
 
@@ -921,7 +933,7 @@ enum UIText {
             /// The action that copies it and leaves it on the Mac. copyTo("Spare") → "Copy to Spare"; with no location → "Copy to Drive"
             static func copyTo(_ drive: String?) -> String { drive.map { "Copy to \($0)" } ?? "Copy to Drive" }
             /// The action for files picked on the drive's half: copies them back.
-            static let copyToMac = "Copy to Mac"
+            static func copyBack(to mac: String) -> String { "Copy to \(mac)" }
             /// An action's line when it's for some of what's selected. actionFiles(3, "2 GB") → "3 files · 2 GB"
             static func actionFiles(_ count: Int, _ size: String) -> String {
                 count == 1 ? "1 file · \(size)" : "\(count.formatted()) files · \(size)"
@@ -1004,9 +1016,7 @@ enum UIText {
             static let verified = "Verified"
             /// A file in the list that came back to the Mac.
             static let movedBack = "Moved back"
-            /// A file in the list the Mac already had.
-            static let alreadyOnThisMac = "Already on this Mac"
-            /// A file in the list the drive already had. alreadyOn("Spare") → "Already on Spare"
+            /// A file in the list the Mac or the drive already had. alreadyOn("Spare") → "Already on Spare"
             static func alreadyOn(_ drive: String) -> String { "Already on \(drive)" }
             /// A file in the list deleted from the drive. inDriveTrash("Spare") → "In Spare's Trash"
             static func inDriveTrash(_ drive: String) -> String { "In \(drive)'s Trash" }
@@ -1022,11 +1032,11 @@ enum UIText {
             /// The copy's checksum differs.
             static let doesntMatch = "Doesn't match"
             /// Deleting from the drive: the Mac's copy is gone, so the drive's is the last.
-            static let notOnThisMacAnyMore = "Not on this Mac any more, so it stays"
+            static func notOnAnyMore(_ mac: String) -> String { "Not on \(mac) any more, so it stays" }
             /// The same: the Mac's copy changed size since.
-            static let macCopyChanged = "This Mac's copy is different now, so it stays"
+            static func sourceCopyChanged(_ mac: String) -> String { "\(mac)'s copy is different now, so it stays" }
             /// The same: the Mac's copy's checksum differs.
-            static let macCopyDiffers = "This Mac's copy is different, so it stays"
+            static func sourceCopyDiffers(_ mac: String) -> String { "\(mac)'s copy is different, so it stays" }
             /// Moving: it's gone from the Mac.
             static let notFound = "Not found."
             /// Moving: it's a folder or a link.
@@ -1038,8 +1048,9 @@ enum UIText {
             static func somethingAt(_ path: String) -> String { "Something is already at \(path)." }
             /// Moving: no room. needsRoom("12 GB", free: "3 GB") → "Needs 12 GB. The drive has 3 GB free."
             static func needsRoom(_ needed: String, free: String) -> String { "Needs \(needed). The drive has \(free) free." }
-            /// Moving back, or copying to the Mac: no room. needsRoomOnMac("12 GB", free: "3 GB") → "Needs 12 GB. This Mac has 3 GB free."
-            static func needsRoomOnMac(_ needed: String, free: String) -> String { "Needs \(needed). This Mac has \(free) free." }
+            /// Moving back, or copying to the Mac: no room. needsRoom("12 GB", on: "This Mac", free: "3 GB") →
+            /// "Needs 12 GB. This Mac has 3 GB free."
+            static func needsRoom(_ needed: String, on mac: String, free: String) -> String { "Needs \(needed). \(mac) has \(free) free." }
             /// Moving: the copy's checksum didn't match.
             static let theCopyDidntMatch = "The copy didn't match, so it was removed."
             /// Moving: it changed while it was copied.
@@ -1050,8 +1061,8 @@ enum UIText {
             static let protected = "Protected."
             /// Moving: the drive filled up.
             static let theDriveIsFull = "The drive is full."
-            /// Moving back, or copying to the Mac: the Mac filled up.
-            static let thisMacIsFull = "This Mac is full."
+            /// Moving back, or copying to the Mac: the Mac filled up. isFull("This Mac") → "This Mac is full."
+            static func isFull(_ mac: String) -> String { "\(mac) is full." }
             /// Moving: it couldn't be written. couldntWrite("Spare/Headroom/film.mov") → "Couldn't write Spare/Headroom/film.mov."
             static func couldntWrite(_ path: String) -> String { "Couldn't write \(path)." }
             /// Verifying a moved file: it's gone from the drive.
@@ -1071,11 +1082,8 @@ enum UIText {
             static func copiedButOriginalStays(_ why: String) -> String { "Copied, but the original couldn't go to the Trash. \(why)" }
             /// A file in the list that wasn't done because the run was stopped.
             static let skipped = "Skipped"
-            /// What the move gave back on this Mac. freedOnThisMac("12 GB", running: true) → "Freed 12 GB on this Mac so far";
-            /// running: false → "Freed 12 GB on this Mac"
-            static func freedOnThisMac(_ size: String, running: Bool) -> String {
-                running ? "Freed \(size) on this Mac so far" : "Freed \(size) on this Mac"
-            }
+            /// What the move gave back, once the Trash is emptied. freed("12 GB", on: "this Mac") → "Freed 12 GB on this Mac"
+            static func freed(_ size: String, on mac: String) -> String { "Freed \(size) on \(mac)" }
             /// At the end of the room bar on the run's card: the drive's free space. free("1.2 TB") → "1.2 TB free"
             static func free(_ size: String) -> String { "\(size) free" }
             /// A folder in the run's list: how many of its files are done. folderProgress(3, of: 10) → "3 of 10"
@@ -1104,11 +1112,11 @@ enum UIText {
             static func copiedFiles(_ count: Int, to drive: String) -> String {
                 count == 1 ? "1 file copied to \(drive)" : "\(count) files copied to \(drive)"
             }
-            /// The same for Move Back. filesBackOnMac(3) → "3 files back on this Mac"
-            static func filesBackOnMac(_ count: Int) -> String { count == 1 ? "1 file back on this Mac" : "\(count) files back on this Mac" }
-            /// The same for Copy to Mac. filesCopiedToMac(3) → "3 files copied to this Mac"
-            static func filesCopiedToMac(_ count: Int) -> String {
-                count == 1 ? "1 file copied to this Mac" : "\(count) files copied to this Mac"
+            /// The same for Move Back. filesBack(3, on: "this Mac") → "3 files back on this Mac"
+            static func filesBack(_ count: Int, on mac: String) -> String { count == 1 ? "1 file back on \(mac)" : "\(count) files back on \(mac)" }
+            /// The same for Copy to Mac. filesCopied(3, to: "this Mac") → "3 files copied to this Mac"
+            static func filesCopied(_ count: Int, to mac: String) -> String {
+                count == 1 ? "1 file copied to \(mac)" : "\(count) files copied to \(mac)"
             }
             /// The same for Verify. filesVerified(3) → "3 files verified"
             static func filesVerified(_ count: Int) -> String { count == 1 ? "1 file verified" : "\(count) files verified" }
@@ -1143,7 +1151,7 @@ enum UIText {
             /// "Movies · 3 months ago"
             static func folderAndAge(_ folder: String, _ age: String) -> String { "\(folder) · \(age)" }
             /// Keeps it on the Mac and off Backup's suggestions: a big file's right-click menu, and the action for what's selected.
-            static let keepOnMac = "Keep on Mac"
+            static func keepOn(_ mac: String) -> String { "Keep on \(mac)" }
             /// The list with no big files in the folder at all. noFilesOverHere("10 MB") → "No files over 10 MB here"
             static func noFilesOverHere(_ size: String) -> String { "No files over \(size) here" }
             /// The list when every big file is picked or on the drive already.
@@ -1173,7 +1181,7 @@ enum UIText {
             /// The same menu: the file on its drive. showOn("Spare") → "Show on Spare"
             static func showOn(_ drive: String) -> String { "Show on \(drive)" }
             /// The heading of files you keep on the Mac, folded.
-            static let keptOnMac = "Kept on Mac"
+            static func keptOn(_ mac: String) -> String { "Kept on \(mac)" }
         }
 
         /// The panel in Changes: which changes the ring colours.
@@ -1220,6 +1228,18 @@ enum UIText {
             static let canCompareOnceFinished = "This can compare once the scan has finished."
             /// Last scan, with no earlier scan.
             static let noEarlierScan = "There's no earlier scan to compare with yet. Come back after your next scan."
+            /// The list's heading, against an earlier scan: what takes more than it did.
+            static let grew = "Grew"
+            /// The same for what takes less. Also beside its colour, by the scale under the pickers.
+            static let shrank = "Shrank"
+            /// The list's heading, going by file dates.
+            static let newOrChanged = "New or changed"
+            /// The list with nothing in it. It leaves out what's under 100 MB.
+            static let nothingChanged = "No changes over 100 MB"
+            /// The same for Untouched.
+            static let nothingUntouched = "Nothing untouched over 100 MB"
+            /// The same for Last scan, before there's an earlier one.
+            static let noScanToCompare = "No earlier scan"
             /// The low end of the colour scale under the pickers.
             static let scaleLow = "0%"
             /// The high end.
@@ -1265,8 +1285,10 @@ enum UIText {
             static let hardlinkHelp = "Replace the other copies with hard links to the one you keep"
             /// The tooltip on Symlink.
             static let symlinkHelp = "Replace the other copies with symlinks to the one you keep"
-            /// By the copy that stays, and under the pointer on the others: click to keep that one.
-            static let keep = "Keep"
+            /// By the copy that stays.
+            static let kept = "Kept"
+            /// By any other, under the pointer: a click on the line keeps that one instead.
+            static let keepThis = "Keep this"
             /// Under a copy that's a folder's files: how many and how much. folderFiles(3, "2 GB") → "3 files · 2 GB"
             static func folderFiles(_ count: Int, _ size: String) -> String { count == 1 ? "1 file · \(size)" : "\(count) files · \(size)" }
             /// Under a copy's name, which shortens first: its date and size. copyFacts("12 Nov 2025", "2 GB") → " · 12 Nov 2025 · 2 GB"
@@ -1364,10 +1386,8 @@ enum UIText {
             static let smallFilesNotSearched = "Small files on the drive aren't searched"
             /// Under the heading, when the last scan didn't read them.
             static let notReadYet = "Not read yet"
-            /// Under that.
-            static let scanAgainReadsThem = "Scan Again reads them"
-            /// Under the heading, when none match.
-            static let noneFound = "None found"
+            /// The title when nothing on the map matches, and under the small files' heading when none of them do.
+            static let noResults = "No results"
         }
     }
     // MARK: - Bar under Free Up's list
@@ -1458,6 +1478,18 @@ enum UIText {
 
             /// In the window, with none.
             static let noAgents = "No agents"
+            /// Under that.
+            static let addAsMCPServer = "Add Headroom to an agent as an MCP server."
+            /// The tooltip on the ? beside it.
+            static let helpButton = "How to add an agent"
+            /// The ?'s rows.
+            static let helpRows: [(term: String, means: String)] = [
+                ("Add", "Add the command below to the agent as an MCP server."),
+                ("Allow", "Headroom asks the first time the agent connects: Allow, Look Only or Don't Allow."),
+                ("Decide", "What the agent selects is listed in Free Up or Backup, with its reasons."),
+            ]
+            /// The ?'s last line.
+            static let helpFooter = "An agent can't delete or move anything."
             /// The heading over the agents connected now.
             static let connected = "Connected"
             /// An agent's state, and the heading over the agents allowed.
@@ -1617,6 +1649,22 @@ enum UIText {
 
     /// Alerts, cards over the map, and the tips at the bottom of the map after something is done.
     enum Messages {
+        // Tips: saving
+
+        /// What's selected in Free Up or Backup couldn't be written down.
+        static let couldntSaveSelection = "Couldn't save your selection."
+        /// The same for which copy you chose to keep, in Copies.
+        static let couldntSaveKeptCopies = "Couldn't save which copies you keep."
+        /// The same for the list of files Backup moved. It's also why an original stays after its copy was made.
+        static let couldntSaveMoved = "Couldn't save the list of moved files."
+
+        // Tips: selecting
+
+        /// Select recommended left out what something was using. skippedInUse(3) → "3 skipped, in use"
+        static func skippedInUse(_ count: Int) -> String { "\(count) skipped, in use" }
+        /// M in Free Up's list with nowhere to move to.
+        static let noOtherDisk = "No other disk is connected."
+
         // Tips: copying (Edit › Copy Name, Copy Path, Copy List)
 
         /// After Copy Name or Copy Path. copied("film.mov") → "Copied: film.mov"
@@ -1648,10 +1696,8 @@ enum UIText {
         static func deselectedFiles(_ count: Int) -> String { count == 1 ? "Deselected 1 file" : "Deselected \(count) files" }
         /// Selecting for Backup where no file is big enough. noFilesOf("10 MB") → "No files of 10 MB or more here"
         static func noFilesOf(_ size: String) -> String { "No files of \(size) or more here" }
-        /// Selecting in Backup's picture where nothing is on that side. nothingHereOn("Spare") → "Nothing here on Spare"
+        /// Clicking a side of both disks with nothing in it: the drive's, or the Mac's. nothingHereOn("Spare") → "Nothing here on Spare"
         static func nothingHereOn(_ drive: String) -> String { "Nothing here on \(drive)" }
-        /// The same on the Mac's side.
-        static let nothingHereOnThisMac = "Nothing here on this Mac"
         /// Selecting a moved file, in Free Up or Backup.
         static let alreadyMoved = "Already moved. Move it back from the Moved list."
         /// Selecting what Headroom can't read.
@@ -1706,6 +1752,8 @@ enum UIText {
         static func wasntMoved(_ title: String) -> String { "\(title) wasn't moved." }
         /// After Undo. putBack(1, first: "Caches") → "Put back: Caches"; putBack(3, …) → "Put back 3 items"
         static func putBack(_ count: Int, first: String) -> String { count == 1 ? "Put back: \(first)" : "Put back \(count) items" }
+        /// Added to it when the files had been copied to another disk first.
+        static let copiesRemain = "The copies on the other disk remain."
         /// The message when a clean couldn't move some. couldntMoveToTrash(1) →
         /// "1 item couldn't be moved to the Trash. Details in Free Up."
         static func couldntMoveToTrash(_ count: Int) -> String {
@@ -1720,8 +1768,6 @@ enum UIText {
                 ? "1 item couldn't be put back. It's still in the Trash."
                 : "\(count) items couldn't be put back. They're still in the Trash."
         }
-        /// The message after Undo of a clean that moved files to another disk.
-        static let everythingIsBack = "Everything is back. The copies on the other disk remain."
 
         // Tips: Backup
 

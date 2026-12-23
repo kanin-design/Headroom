@@ -12,7 +12,8 @@ enum DriveMover {
         case differentFileThere(String)
         case alreadyThere(String)
         case driveMissing(String)
-        case noRoom(needed: UInt64, free: UInt64, onMac: Bool)
+        /// `on`: the Mac or the disk it comes back to; nil for the drive.
+        case noRoom(needed: UInt64, free: UInt64, on: SourceName? = nil)
         case mismatch
         case changedWhileCopying
         case stopped
@@ -26,10 +27,9 @@ enum DriveMover {
             case .differentFileThere(let path): UIText.Inspector.Backup.differentFileAt(DiskTree.friendly(path))
             case .alreadyThere(let path): UIText.Inspector.Backup.somethingAt(DiskTree.friendly(path))
             case .driveMissing(let name): UIText.Inspector.Backup.driveNotConnected(name)
-            case .noRoom(let needed, let free, let onMac):
-                onMac
-                    ? UIText.Inspector.Backup.needsRoomOnMac(formatBytes(needed), free: formatBytes(free))
-                    : UIText.Inspector.Backup.needsRoom(formatBytes(needed), free: formatBytes(free))
+            case .noRoom(let needed, let free, let source):
+                source.map { UIText.Inspector.Backup.needsRoom(formatBytes(needed), on: $0.title, free: formatBytes(free)) }
+                    ?? UIText.Inspector.Backup.needsRoom(formatBytes(needed), free: formatBytes(free))
             case .mismatch: UIText.Inspector.Backup.theCopyDidntMatch
             case .changedWhileCopying: UIText.Inspector.Backup.changedWhileCopying
             case .stopped: UIText.Inspector.Backup.stoppedWhileMoving
@@ -146,10 +146,10 @@ enum DriveMover {
     }
 
     /// Runs something that fails as the system says it, and says why in words.
-    private static func inWords<T>(toMac: Bool, _ body: () throws -> T) throws -> T {
+    private static func inWords<T>(to source: SourceName? = nil, _ body: () throws -> T) throws -> T {
         do { return try body() } catch let error as POSIXError {
             // A disk that filled up, or a drive that went away.
-            throw Failure.io(error.code == .ENOSPC ? fullText(toMac: toMac) : String(cString: strerror(error.code.rawValue)))
+            throw Failure.io(error.code == .ENOSPC ? fullText(source) : String(cString: strerror(error.code.rawValue)))
         }
     }
 
@@ -161,7 +161,7 @@ enum DriveMover {
         var start = stat()
         guard fstat(fd, &start) == 0, start.st_mode & S_IFMT == S_IFREG else { throw Failure.notAFile }
         _ = fcntl(fd, F_NOCACHE, 1)
-        let (digest, total) = try inWords(toMac: false) {
+        let (digest, total) = try inWords {
             try FileBytes.pass(fd) { done in
                 progress?(done)
                 if stop?.value == true { throw Failure.stopped }
@@ -209,7 +209,7 @@ enum DriveMover {
             up = (up as NSString).deletingLastPathComponent
         }
         // Room for it, before anything is written.
-        if let free = DriveInfo.free(at: up), size > free { throw Failure.noRoom(needed: size, free: free, onMac: toMac) }
+        if let free = DriveInfo.free(at: up), size > free { throw Failure.noRoom(needed: size, free: free, on: toMac ? SourceName(of: target) : nil) }
         let keeps = DriveInfo.keepsAttributes(at: up)
         let folderDoubles = keeps ? [] : made.compactMap { appleDouble(for: $0) }
         let targetDouble = keeps ? nil : appleDouble(for: target)
@@ -231,7 +231,7 @@ enum DriveMover {
         _ = fcntl(output, F_NOCACHE, 1)
         let hold = PartFile.Hold(part)
         defer { withExtendedLifetime(hold) {} }
-        let (digest, done) = try inWords(toMac: toMac) {
+        let (digest, done) = try inWords(to: toMac ? SourceName(of: target) : nil) {
             try FileBytes.pass(input, into: output) { done in
                 progress(Progress(phase: .copying, bytes: done, of: size))
                 if stop.value { throw Failure.stopped }
@@ -270,9 +270,9 @@ enum DriveMover {
             target: target, hash: sourceHash, size: size, wasThere: false, sourceVersion: FileVersion(info), targetVersion: version)
     }
 
-    /// What a full disk is called: this Mac, or the drive.
-    static func fullText(toMac: Bool) -> String {
-        toMac ? UIText.Inspector.Backup.thisMacIsFull : UIText.Inspector.Backup.theDriveIsFull
+    /// What a full disk is called: the Mac or the disk a file comes back to, or the drive.
+    static func fullText(_ source: SourceName?) -> String {
+        source.map { UIText.Inspector.Backup.isFull($0.title) } ?? UIText.Inspector.Backup.theDriveIsFull
     }
 
     /// Writes a moved file's note where the file was: whole, or not at all, and never over something else.

@@ -44,8 +44,8 @@ extension AppModel {
         }
         // Whatever has already gone to the Trash in a clean that's still running is on record too, whatever happens next.
         file.cleaned += pendingCleaned
-        PlanStore.save(file) { [weak self] name in
-            self?.showTip(UIText.Inspector.Backup.couldntWrite(name), for: 8)
+        PlanStore.save(file) { [weak self] _ in
+            self?.showTip(UIText.Messages.couldntSaveSelection, for: 8)
         }
     }
 
@@ -244,14 +244,24 @@ extension AppModel {
     // MARK: Recommended
 
     /// What Select recommended would still tick in the picture on screen: caches not in use, and junk.
-    var recommendedLeft: [WinRow] { boxes.flatMap(\.recommended).filter { rowStates[$0.id] != .all } }
+    var recommendedLeft: [WinRow] { boxes.flatMap(\.recommended).filter { rowStates[$0.id] != .all && !recommendedInUse.contains($0.id) } }
 
+    /// Who has what open is looked up first, which takes about 20 ms: what's in use isn't ticked only to be held back.
     func selectRecommended() {
         guard let tree, isCurrent(tree), mayEditPlan() else { return }
         let rows = recommendedLeft
         pointAtRecommended(false)
-        for row in rows { setPlanned(row, true, in: tree) }
-        planChanged()
+        let items = rows.map { item(for: $0, in: tree) }, apps = runningApps()
+        Task { [weak self] in
+            let busy = await Task.detached(priority: .userInitiated) { PlanChecks.inUse(items, runningApps: apps) }.value
+            guard let self, self.tree === tree, self.isCurrent(tree), !self.isCleaning else { return }
+            self.recommendedInUse.formUnion(busy)
+            Motion.animate(.snappy(duration: 0.2)) {
+                for row in rows where !busy.contains(row.id) { self.setPlanned(row, true, in: tree) }
+                self.planChanged()
+            }
+            if !busy.isEmpty { self.showTip(UIText.Messages.skippedInUse(busy.count)) }
+        }
     }
 
     /// Pointing at the button shows what it would take before you press it: its boxes light in the list, its files on the
@@ -505,7 +515,15 @@ extension AppModel {
         Task.detached(priority: .utility) { KnownDisks.note(volumes) }
     }
 
-    /// The disks something could move to: any but the one it's on.
+    /// Takes the disks that aren't connected off the lists of places to move to, until they're connected again.
+    func forgetDisksAway() {
+        let away = Set(facts.knownDisks).subtracting(volumes.map(\.name))
+        guard !away.isEmpty, !HiddenNames.isOn else { return }
+        facts.knownDisks.removeAll(where: away.contains)
+        Task.detached(priority: .utility) { KnownDisks.forget(away) }
+    }
+
+    /// The disks something could move to: any but the one it's on, those connected now first.
     func otherDisks(for path: String) -> [DiskChoice] {
         guard !HiddenNames.isOn else { return [] }
         let here = PathMath.mount(of: PathMath.visible(path))

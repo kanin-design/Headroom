@@ -99,7 +99,7 @@ extension AppModel {
         }
         pairWork.readyPairTask?.cancel()
         pairWork.readyPair = nil
-        let drive = destination.drive
+        let drive = destination.drive, source = sourceName
         let stop = LockedFlag()
         let asked = CACurrentMediaTime()
         pairWork.pairTask = Task { [weak self] in
@@ -108,6 +108,7 @@ extension AppModel {
                     let began = CACurrentMediaTime()
                     let made = PairPicture.build(
                         real: real, macFolder: place.folder, macPath: place.macPath, drivePath: place.drivePath, driveName: drive.name,
+                        source: source,
                         notes: notes, ghosts: ghosts, online: online, listingDrive: drive, stop: stop)
                     if ScriptRunner.path != nil { print(String(format: "both disks built in %.0f ms", (CACurrentMediaTime() - began) * 1000)) }
                     return made
@@ -151,6 +152,7 @@ extension AppModel {
         let destination: BackupDestination
         let online: Bool
         let ghosts: Bool
+        let source: SourceName
         let notes: [MovedNote]
     }
 
@@ -164,7 +166,7 @@ extension AppModel {
         return PairOrder(
             keepPath: realFocus == 0 ? nil : bare.path(realFocus),
             destination: drive.map { BackupDestination(drive: $0, folder: destination.folder) } ?? destination, online: drive != nil,
-            ghosts: showGhosts, notes: movedNotes)
+            ghosts: showGhosts, source: sourceName, notes: movedNotes)
     }
 
     /// Both disks for a new map, as `showPair` makes them, at the same folder if it's still there.
@@ -175,7 +177,7 @@ extension AppModel {
         guard
             let built = PairPicture.build(
                 real: real, macFolder: place.folder, macPath: place.macPath, drivePath: place.drivePath, driveName: drive.name,
-                notes: order.notes, ghosts: order.ghosts, online: order.online, listingDrive: drive,
+                source: order.source, notes: order.notes, ghosts: order.ghosts, online: order.online, listingDrive: drive,
                 stop: LockedFlag())
         else { return nil }
         return ReadyPair(real: real, place: place, online: order.online, ghosts: order.ghosts, notes: order.notes, picture: built)
@@ -225,7 +227,7 @@ extension AppModel {
         if pairWork.readyPair?.fits(real: real, place: place, online: false, ghosts: ghosts, notes: notes) == true { return }
         pairWork.readyPairTask?.cancel()
         pairWork.readyPair = nil
-        let drive = destination.drive
+        let drive = destination.drive, source = sourceName
         let stop = LockedFlag()
         pairWork.readyPairTask = Task { [weak self] in
             await withTaskCancellationHandler {
@@ -234,6 +236,7 @@ extension AppModel {
                 let built = await Task.detached(priority: .utility) {
                     PairPicture.build(
                         real: real, macFolder: place.folder, macPath: place.macPath, drivePath: place.drivePath, driveName: drive.name,
+                        source: source,
                         notes: notes, ghosts: ghosts, online: false, listingDrive: drive, stop: stop)
                 }.value
                 guard let self, let built, !Task.isCancelled, self.workTree === real else { return }

@@ -38,7 +38,7 @@ struct CentreName: View {
             HStack(spacing: 2) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: g.caption, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.42))
+                    .foregroundStyle(Kit.Text.faint)
                 name
             }
         } else {

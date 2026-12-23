@@ -129,10 +129,12 @@ struct LookCard: View {
     private func footer(_ tree: DiskTree) -> some View {
         let node = look.node
         let goesIn = model.lookGoesIn(node, in: tree)
-        // Every button named when the card is wide enough; otherwise the first two keep only their icons, never a cut-off name.
+        // Every button named when the card is wide enough. In a narrow one the folder for the Finder loses its name first,
+        // then the other, never to a cut-off name.
         return ViewThatFits(in: .horizontal) {
-            footerRow(node, goesIn: goesIn, named: true)
-            footerRow(node, goesIn: goesIn, named: false)
+            footerRow(node, goesIn: goesIn, named: 2)
+            footerRow(node, goesIn: goesIn, named: 1)
+            footerRow(node, goesIn: goesIn, named: 0)
         }
         .controlSize(.regular)
         .padding(.horizontal, Kit.Space.section)
@@ -150,21 +152,21 @@ struct LookCard: View {
         }
     }
 
-    private func footerRow(_ node: UInt32, goesIn: Bool, named: Bool) -> some View {
+    private func footerRow(_ node: UInt32, goesIn: Bool, named: Int) -> some View {
         HStack(spacing: Kit.Space.regular) {
             Button {
                 model.openLooked()
             } label: {
                 footerLabel(
                     goesIn ? UIText.Card.goInto : UIText.Shared.open, goesIn ? "arrow.right.circle" : "arrow.up.forward.app",
-                    named: named)
+                    named: named > 0)
             }
             .buttonStyle(.glass)
             if node != 0 {
                 Button {
                     model.reveal(node)
                 } label: {
-                    footerLabel(UIText.Shared.showInFinder, "folder", named: named)
+                    footerLabel(UIText.Shared.showInFinder, "folder", named: named > 1)
                 }
                 .buttonStyle(.glass)
             }

@@ -31,6 +31,14 @@ struct AfterClean: Equatable {
     var notDeleted = 0
     var state: State = .waiting
     var isEmptying: Bool { state == .emptying }
+
+    /// Whether what a move to a drive sent to the Trash is part of this.
+    @MainActor
+    func holds(_ job: DriveJob) -> Bool {
+        guard job.kind == .move else { return false }
+        let moved = Set(job.entries.map { PlanItem.id(movedToDrive: $0.id) })
+        return things.contains { moved.contains($0.itemID) }
+    }
 }
 
 /// Everything that takes things off the disk or brings them back: a clean, a Send to Trash, taking out copies, Undo,
@@ -389,7 +397,6 @@ extension AppModel {
         }
         guard let after = afterClean, after.state == .waiting, !after.things.isEmpty, mayEditPlan() else { return }
         undoClean()
-        showTip(UIText.Messages.putBack(after.things.count, first: after.things[0].title))
     }
 
     // MARK: What a clean, a Send to Trash and taking out copies share

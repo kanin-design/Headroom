@@ -29,9 +29,7 @@ struct DriveJobCard: View {
             }
         } lines: {
             CardLine(text: job.status)
-            if job.kind == .move, job.freed > 0 {
-                CardLine(text: UIText.Inspector.Backup.freedOnThisMac(formatBytes(job.freed), running: job.isRunning))
-            }
+            if job.kind == .move, job.released > 0 { originals }
             if let agent = job.agent { AgentChip(name: agent) }
         } content: {
             if let room = job.room {
@@ -62,8 +60,40 @@ struct DriveJobCard: View {
                 .padding(.horizontal, -Kit.rowInset)
             // Stop is the button under the inspector while it runs.
             if !job.isRunning {
-                Button(UIText.Inspector.Backup.done) { model.dismissDriveJob() }
-                    .buttonStyle(.pill)
+                HStack(spacing: Kit.Space.medium) {
+                    Button(UIText.Inspector.Backup.done) { model.dismissDriveJob() }
+                        .buttonStyle(.pill)
+                    if let waiting {
+                        Button(UIText.Shared.undo) { model.undoClean() }
+                            .buttonStyle(.pill)
+                        Button(waiting.includesOldTrash ? UIText.BottomBar.emptyTrash : UIText.BottomBar.deletePermanently) { model.emptyNow() }
+                            .buttonStyle(.pill(Kit.red))
+                    }
+                }
+            }
+        }
+    }
+
+    /// What's in the Trash and waiting for a word, once a move that put something there is over.
+    private var waiting: AfterClean? {
+        guard !job.isRunning, let after = model.afterClean, after.state == .waiting, after.holds(job) else { return nil }
+        return after
+    }
+
+    /// Where the originals are: in the Trash, which frees nothing until it's emptied.
+    @ViewBuilder
+    private var originals: some View {
+        if let freed = job.freed {
+            CardLine(text: UIText.Inspector.Backup.freed(formatBytes(freed), on: job.source.inText))
+        } else if !job.isRunning, model.afterClean?.isEmptying == true {
+            CardLine(text: UIText.Inspector.FreeUp.emptyingTheTrash)
+        } else {
+            CardLine(text: UIText.Inspector.FreeUp.inTheTrash(formatBytes(waiting?.bytes ?? job.released)))
+            if !job.isRunning {
+                CardNote(text: UIText.Inspector.FreeUp.notFreedUntilEmptied) {
+                    Button(UIText.Inspector.FreeUp.openTrash) { model.openTrash() }
+                        .buttonStyle(.textLink)
+                }
             }
         }
     }

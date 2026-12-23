@@ -199,7 +199,7 @@ extension AppModel {
         let n = tree.nodes[Int(node)]
         var name = tree.name(node)
         if n.has(NodeFlag.ruleRoot), rules.rule(n.rule).namedByBundleID {
-            name = UIText.RingNames.appCache(Wins.appName(forFolder: name))
+            name = UIText.RingNames.appCache(Wins.cacheOwner(forFolder: name))
         }
         // The names already live in the tree. Keep only a working set for labels and repeated hovers.
         if mapWork.nameCache.count >= 4096 { mapWork.nameCache.removeAll(keepingCapacity: true) }

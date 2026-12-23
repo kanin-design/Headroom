@@ -28,6 +28,8 @@ final class RingPlaceTests: XCTestCase {
         }
         XCTAssertEqual(RingGeometry.sideRoom(mapWidth: 600), 40)
         XCTAssertEqual(RingGeometry.sideRoom(mapWidth: 1056), 168)
+        // The names at the sides need more than 100 points, also on the narrowest map beside the inspector.
+        XCTAssertGreaterThan(RingGeometry.sideRoom(mapWidth: RootView.mapMinWidth), 100)
     }
 
     func testTheRingSitsUnderTheToolbarAndMovesUpWithoutOne() {

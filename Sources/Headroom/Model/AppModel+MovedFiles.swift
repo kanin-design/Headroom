@@ -41,7 +41,7 @@ extension AppModel {
         guard !HiddenNames.isOn else { return false }
         let next = MovedState(files: files, leavesNotes: leavingNotes ? nil : false)
         guard MovedStore.save(next) else {
-            showTip(UIText.Inspector.Backup.couldntWrite(MovedStore.url.lastPathComponent), for: 8)
+            showTip(UIText.Messages.couldntSaveMoved, for: 8)
             return false
         }
         movedNotes = files

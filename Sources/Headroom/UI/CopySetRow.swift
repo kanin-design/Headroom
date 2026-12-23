@@ -19,7 +19,7 @@ struct CopySetRow: View {
     var body: some View {
         let state = model.duplicateTick(group)
         let colour = group.colour.swiftUI
-        let isLit = isHovered || model.litCopyGroup.isLit(group.id)
+        let isLit = isHovered || model.litCopyGroup.isLit(group.id) || model.listCursor.isLit(group.id)
         VStack(alignment: .leading, spacing: 0) {
             head(state, colour, isLit)
             if isOpen { inside(colour) }
@@ -35,6 +35,7 @@ struct CopySetRow: View {
     }
 
     private func toggle() {
+        model.dropCursor()
         Motion.animate(.snappy(duration: 0.18)) { model.toggleDuplicate(group) }
     }
 
@@ -67,16 +68,14 @@ struct CopySetRow: View {
         .accessibilityAddTraits(state == .all ? .isSelected : [])
         .accessibilityAction { toggle() }
         .accessibilityActions {
-            Button(isOpen ? UIText.Inspector.Copies.hideCopies : UIText.Inspector.Copies.showCopies) {
-                if isOpen { model.copiesOpen.remove(group.id) } else { model.copiesOpen.insert(group.id) }
-            }
+            Button(isOpen ? UIText.Inspector.Copies.hideCopies : UIText.Inspector.Copies.showCopies) { model.toggleOpen(group) }
         }
     }
 
     private var chevron: some View {
         DisclosureButton(isOpen: isOpen, isLit: isHovered, help: (UIText.Inspector.Copies.hideCopies, UIText.Inspector.Copies.showCopies), width: 20)
         {
-            if isOpen { model.copiesOpen.remove(group.id) } else { model.copiesOpen.insert(group.id) }
+            model.toggleOpen(group)
         }
     }
 
@@ -102,15 +101,20 @@ struct CopySetRow: View {
                 CopiesMap.places(
                     shown.map { tree.nodes[Int($0.node)].has(NodeFlag.directory) ? $0.node : tree.nodes[Int($0.node)].parent }, in: tree, short: true)
             } ?? []
+        // Names cut among those in the same folder, as every list cuts them: two copies in one folder differ in part of a name.
+        let names =
+            model.tree.map { tree in
+                ListNames.forms(shown.map { tree.name($0.node) }, inFolders: shown.map { tree.path(tree.nodes[Int($0.node)].parent) ?? "" })
+            } ?? []
         return VStack(alignment: .leading, spacing: Kit.Space.hairline) {
             ForEach(Array(shown.enumerated()), id: \.element.node) { at, line in
                 CopyLine(
                     model: model, group: group, node: line.node, stays: line.stays, colour: colour, place: at < places.count ? places[at] : "",
-                    set: here
+                    names: at < names.count ? names[at] : [], set: here
                 )
                 .padding(.top, line.opensSet ? 6 : 0)
             }
-            // What happens to every copy not marked Keep.
+            // What happens to every copy not marked Kept.
             HStack(spacing: Kit.Space.medium) {
                 ForEach(AppModel.CopyAction.allCases, id: \.self) { action in
                     Button(action.title) { model.takeCopies(group, action) }
@@ -196,6 +200,8 @@ private struct CopyLine: View {
     let colour: Color
     /// The folder it's in, or for a row of many files, the folder itself, said apart from the other lines' places.
     let place: String
+    /// Its name, then shorter ways to write it.
+    let names: [String]
     /// Whether the pointer is still on the set's row, for when it leaves this line.
     let set: PointedAt
     @State private var isHovered = false
@@ -207,29 +213,23 @@ private struct CopyLine: View {
                 .background(Circle().fill(stays ? colour : colour.opacity(isHovered ? 0.4 : 0)))
                 .frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 0) {
-                Text(place)
-                    .font(Kit.Font.name)
-                    .foregroundStyle(Kit.Text.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                // A long name gives way; its date and size are what tell the copies apart, so they stay whole.
-                HStack(spacing: 0) {
-                    Text(info.name)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(info.facts)
-                        .lineLimit(1)
-                        .fixedSize()
+                HStack(spacing: Kit.Space.small) {
+                    FittedText(forms: ListNames.folderForms(place), font: FittedText.title)
+                        .foregroundStyle(Kit.Text.primary)
+                    // The one that stays is marked; any other says it can be, under the pointer. The whole line is the choice.
+                    // Its room is kept on every line, so the line doesn't change as the pointer passes. Beside the folder, so
+                    // the name under it has the whole width.
+                    PillLabel(
+                        text: stays ? UIText.Inspector.Copies.kept : UIText.Inspector.Copies.keepThis, tint: stays ? colour : nil,
+                        prominence: .tinted
+                    )
+                    .opacity(stays || isHovered ? 1 : 0)
+                    .accessibilityHidden(!stays)
                 }
-                .font(Kit.Font.detail.monospacedDigit())
-                .foregroundStyle(Kit.Text.tertiary)
+                // A long name gives way; its date and size are what tell the copies apart, so every form has them whole.
+                FittedText(forms: said, font: FittedText.detail)
+                    .foregroundStyle(Kit.Text.tertiary)
             }
-            Spacer(minLength: Kit.Space.small)
-            // The one that stays is marked; any other says it can be, under the pointer. The whole line is the choice. Its
-            // room is kept on every line, so the line doesn't change as the pointer passes.
-            PillLabel(text: UIText.Inspector.Copies.keep, tint: stays ? colour : nil, prominence: .tinted)
-                .opacity(stays || isHovered ? 1 : 0)
-                .accessibilityHidden(!stays)
         }
         .padding(.horizontal, Kit.Space.regular)
         .padding(.vertical, 5)
@@ -245,7 +245,7 @@ private struct CopyLine: View {
         .help(wholePlace)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(stays ? [.isSelected] : [.isButton])
-        .accessibilityAction(named: UIText.Inspector.Copies.keep) { keep() }
+        .accessibilityAction(named: UIText.Inspector.Copies.keepThis) { keep() }
     }
 
     private func keep() {
@@ -260,15 +260,17 @@ private struct CopyLine: View {
         return tree.friendlyPath(n.has(NodeFlag.directory) ? node : n.parent)
     }
 
-    private var info: (name: String, facts: String) {
-        guard let tree = model.tree else { return ("", "") }
+    /// Its name with its date and size, then the same with shorter names. A folder's: how many files and how much.
+    private var said: [String] {
+        guard let tree = model.tree else { return [""] }
         let n = tree.nodes[Int(node)]
         if n.has(NodeFlag.directory) {
             let files = (group.keepers + group.extras).filter { tree.nodes[Int($0)].parent == node }
             let bytes = files.reduce(UInt64(0)) { $0 &+ tree.nodes[Int($1)].bytes }
-            return (UIText.Inspector.Copies.folderFiles(files.count, formatBytes(bytes)), "")
+            return [UIText.Inspector.Copies.folderFiles(files.count, formatBytes(bytes))]
         }
         let when = Date(timeIntervalSince1970: TimeInterval(n.modTime)).formatted(.dateTime.day().month(.abbreviated).year().locale(Titles.locale))
-        return (tree.name(node), UIText.Inspector.Copies.copyFacts(when, formatBytes(n.bytes)))
+        let facts = UIText.Inspector.Copies.copyFacts(when, formatBytes(n.bytes))
+        return (names.isEmpty ? [tree.name(node)] : names).map { $0 + facts }
     }
 }

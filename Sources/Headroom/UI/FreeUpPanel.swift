@@ -9,10 +9,10 @@ struct FreeUpPanel: View {
         let boxes = model.boxes
         // The shortlist's total isn't a suggestion, so it doesn't set the scale of the bars.
         let scale = max(boxes.filter { !$0.isShortlist }.map(\.bytes).max() ?? 1, 1)
-        let others = model.shownRows.filter { !$0.isPlannable }
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: Kit.Space.hairline) {
+                    if model.view == .changes { ChangesList(model: model) }
                     FreeUpTopCard(model: model)
                     NeedsALook(model: model)
                     RecommendedButton(model: model)
@@ -20,14 +20,8 @@ struct FreeUpPanel: View {
                         BoxView(model: model, box: box, scale: scale)
                             .id(box.id)
                     }
-                    if boxes.isEmpty { emptyState }
-                    if !others.isEmpty {
-                        TuckedAway(
-                            model: model, title: UIText.Inspector.FreeUp.otherActions, promise: UIText.Inspector.FreeUp.doneOutsideHeadroom,
-                            rows: others
-                        ).padding(
-                            .top, Kit.Space.regular)
-                    }
+                    // Without access the disk isn't read, and Other actions can still be there: the way to the rest goes under them.
+                    if boxes.isEmpty || !model.hasFullAccess { emptyState }
                     keptLink
                 }
                 .padding(Kit.panelInset)
@@ -43,13 +37,16 @@ struct FreeUpPanel: View {
         }
     }
 
+    @ViewBuilder
     private var emptyState: some View {
         // With nothing read, there's no knowing what could go.
-        EmptyNote(
-            title: !model.hasFullAccess
-                ? UIText.Shared.needsFullDiskAccess
-                : model.focus == 0 ? UIText.Inspector.FreeUp.noSuggestions : UIText.Inspector.FreeUp.noSuggestionsHere,
-            detail: model.hasFullAccess ? UIText.Inspector.FreeUp.pointAndPressSpace : nil)
+        if model.hasFullAccess {
+            EmptyNote(
+                title: model.focus == 0 ? UIText.Inspector.FreeUp.noSuggestions : UIText.Inspector.FreeUp.noSuggestionsHere,
+                detail: UIText.Inspector.FreeUp.pointAndPressSpace)
+        } else {
+            AccessNote(model: model)
+        }
     }
 
     @ViewBuilder
@@ -76,7 +73,7 @@ private struct RecommendedButton: View {
         let rows = model.recommendedLeft
         if !rows.isEmpty, !model.isCleaning {
             Button {
-                Motion.animate(.snappy(duration: 0.2)) { model.selectRecommended() }
+                model.selectRecommended()
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "sparkles")
@@ -93,28 +90,6 @@ private struct RecommendedButton: View {
             .onHover { inside in model.pointAtRecommended(inside) }
             .help(UIText.Inspector.FreeUp.recommendedHelp)
             .padding(.bottom, Kit.Space.medium)
-        }
-    }
-}
-
-/// What can't be ticked, folded away until it's wanted.
-private struct TuckedAway: View {
-    let model: AppModel
-    let title: String
-    let promise: String
-    let rows: [WinRow]
-
-    var body: some View {
-        Fold(
-            title: title, count: UIText.Inspector.FreeUp.otherActionsCount(rows.count),
-            trailing: formatBytes(rows.reduce(UInt64(0)) { $0 &+ $1.gain }), help: promise, isOpen: model.fold("other")
-        ) {
-            let forms = ListNames.forms(rows.map(\.title))
-            VStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    ThingRow(model: model, row: row, color: Palette.Box.other, titles: forms[index])
-                }
-            }
         }
     }
 }

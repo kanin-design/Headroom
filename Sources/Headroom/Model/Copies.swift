@@ -168,6 +168,7 @@ struct CopiesMap {
                 add(nodes[Int(keeper)].bytes, to: keeper, in: &map.held)
             }
         }
+        let folderNames = Self.folderNames(order.filter { $0.count == 1 && (byExtras[$0]?.count ?? 0) >= Self.mergeAt }.map { $0[0] }, in: tree)
         for key in order {
             guard let sets = byExtras[key] else { continue }
             // The extra copies of each set right after its original, so they can be told apart in an open row.
@@ -183,7 +184,7 @@ struct CopiesMap {
                     CopyGroup(
                         id: "dups:\((keepers + extras).min() ?? 0)", kind: .duplicate,
                         title: key.count == 1
-                            ? UIText.Inspector.Copies.duplicatesIn(sets.count, tree.name(key[0]))
+                            ? UIText.Inspector.Copies.duplicatesIn(sets.count, folderNames[key[0]] ?? tree.name(key[0]))
                             : UIText.Inspector.Copies.duplicatesInFolders(sets.count, key.count),
                         size: size, back: back, home: byCount[0], others: key, isFiles: true, keepers: keepers, extras: extras,
                         extrasPer: ordered.map(\.extras.count), homes: byCount))
@@ -224,6 +225,7 @@ struct CopiesMap {
             map.storedOnce &+= h.bytes &* UInt64(others.count)
             add(h.bytes, to: homeNode, in: &map.held)
         }
+        let linkFolders = Self.folderNames(familyOrder.filter { (families[$0]?.count ?? 0) >= Self.mergeAt }.map { $0[1] }, in: tree)
         for places in familyOrder {
             guard let all = families[places] else { continue }
             let kind: CopyGroup.Kind = places[0] == 1 ? .sharedCopy : .sameFile
@@ -234,7 +236,8 @@ struct CopiesMap {
                 }
                 map.groups.append(
                     CopyGroup(
-                        id: "links:\(all[0].key)", kind: kind, title: UIText.Inspector.Copies.filesIn(all.count, tree.name(places[1])),
+                        id: "links:\(all[0].key)", kind: kind,
+                        title: UIText.Inspector.Copies.filesIn(all.count, linkFolders[places[1]] ?? tree.name(places[1])),
                         size: all.reduce(UInt64(0)) { $0 &+ $1.bytes }, home: places[1], others: folders, isFiles: true,
                         keepers: all.map(\.home), extras: all.flatMap(\.others)))
             } else {
@@ -476,7 +479,7 @@ struct CopiesMap {
         let isFile = !tree.nodes[Int(node)].has(NodeFlag.directory)
         if isFile {
             if let keeper = keeperOf[node] { return UIText.Shared.duplicateOf(tree.friendlyPath(keeper)) }
-            if let count = duplicatesOf[node] { return UIText.Middle.keepDuplicates(count) }
+            if let count = duplicatesOf[node] { return UIText.Middle.keptWithDuplicates(count) }
             return UIText.Middle.hardlinkedOrCloned
         }
         if e > 0 { return UIText.Middle.sizeInDuplicates(formatBytes(e)) }
@@ -545,6 +548,17 @@ struct CopiesMap {
             said = all.indices.map(say)
         }
         return said
+    }
+
+    /// What to call these folders in rows' titles: by name, and those that share one by enough of where they are to tell
+    /// them apart ("a/media/blobs", "b/media/blobs").
+    static func folderNames(_ folders: [UInt32], in tree: DiskTree) -> [UInt32: String] {
+        var names: [UInt32: String] = [:]
+        for (name, same) in Dictionary(grouping: Set(folders).sorted(), by: { tree.name($0) }) {
+            let said = same.count == 1 ? [name] : places(same, in: tree, short: true)
+            for (folder, words) in zip(same, said) { names[folder] = words }
+        }
+        return names
     }
 
     /// The line under a row of duplicates: how many copies and where, the one to keep first, so the row says it without being

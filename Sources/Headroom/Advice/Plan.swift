@@ -55,6 +55,8 @@ extension PlanItem {
     static func id(pickedByHand path: String) -> String { "path:" + path }
     /// Something sent straight to the Trash from a menu.
     static func id(sent path: String) -> String { "sent:" + path }
+    /// The original of a file Backup moved to a drive, on its way to the Trash.
+    static func id(movedToDrive path: String) -> String { "backup:" + path }
     /// The other copy of a suggestion's files, planned with it.
     static func otherCopyID(of id: String) -> String { id + ":other-copy" }
     /// A suggestion's data, such as an app's, planned with it.

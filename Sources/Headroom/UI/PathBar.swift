@@ -134,19 +134,21 @@ private struct Breadcrumbs: View {
             }
             // Each step marked in its colour on the ring.
             ForEach(nodes, id: \.self) { node in
+                let name = node == nodes.last ? last : aheadName(node)
                 Self.chevron(0.2)
                 HStack(spacing: 5) {
                     if let colour = colour(of: node) {
                         Circle().fill(colour).frame(width: 7, height: 7)
                     }
-                    Text(node == nodes.last ? last : aheadName(node))
+                    Text(name)
                         .font(Kit.Font.name)
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(Kit.Text.faint)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 .padding(.horizontal, 4)
-                .frame(maxWidth: 220)
+                // Its own width and no more, so the steps read as one line; less where the line is out of room.
+                .frame(maxWidth: min(Self.textWidth(name, bold: false) + 12 + 8, 220), alignment: .leading)
                 .frame(height: DriveRow.height)
             }
         }
@@ -283,7 +285,7 @@ private struct CrumbChain: View, Equatable {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .foregroundStyle(.white.opacity(here ? 0.92 : (pointed == index && step.go != .nowhere ? 0.85 : 0.55)))
+        .foregroundStyle(here ? Kit.Text.primary : (pointed == index && step.go != .nowhere ? Color.white.opacity(0.85) : Kit.Text.middle))
         .padding(.horizontal, 4)
         .frame(maxWidth: 220)
         .frame(height: DriveRow.height)

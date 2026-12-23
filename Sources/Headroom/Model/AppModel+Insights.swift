@@ -36,6 +36,7 @@ extension AppModel {
     func adopt(_ worked: WorkedOut) {
         reclaim = worked.reclaim
         suggestions = worked.suggestions
+        recommendedInUse = []
         winsScanID = tree?.scanID
         // Another window may have been picked while this was worked out, and then that one is worked out again.
         if worked.window == changeWindow {
@@ -117,11 +118,18 @@ extension AppModel {
         refreshChangeRows(wholeDisk: rows)
     }
 
+    /// What the inspector lists of it: the biggest, until you ask for the rest.
+    func changesListed(shrinking: Bool) -> [ChangeRow] {
+        let rows = shrinking ? changeShrank : changeRows
+        return changesListedInFull.contains(shrinking ? "shrank" : "grew") ? rows : Array(rows.prefix(shrinking ? 4 : 8))
+    }
+
     /// What grew, shrank or went untouched in the folder you're in, as on the ring. The whole disk's list comes with its map.
     /// A folder's is worked out here, and quickly, because only what changed by 100 MB or more is looked into.
     func refreshChangeRows(wholeDisk: [ChangeRow]? = nil) {
         // A map made for an earlier scan numbers things differently, so its rows wait for the map of this one.
         guard let tree, let changes, changesScanID == tree.scanID else { return }
+        changesListedInFull = []
         changeRows = focus == 0 ? (wholeDisk ?? changes.rows(tree: tree, rules: rules)) : changes.rows(tree: tree, rules: rules, under: focus)
         changeShrank = changes.usesHistory ? changes.rows(tree: tree, rules: rules, shrinking: true, under: focus) : []
     }

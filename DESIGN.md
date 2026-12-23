@@ -95,7 +95,10 @@ sunburst in the reference:
   every step, so the two read the same way. What you're known to have used in that time counts as touched, however
   old its files: an app you opened, a film Plex says you watched, a game Steam started, a video Spotlight saw you open.
   macOS's own parts and what Headroom leaves alone never count. The scale in the inspector is drawn from the ring's own
-  colours, starting from the quiet grey of a piece with none of it.
+  colours, starting from the quiet grey of a piece with none of it, and names the blue of what shrank when there's an
+  earlier scan to compare with.
+  Under the scale the inspector lists it: the 8 folders and files that grew most (or were new or changed, or untouched),
+  then the 4 that shrank most, each with "N more" under it. Then the mode's own list.
 - **Free Up:** things you may want to delete, in boxes named for what they are: Caches, Junk, Developer, AI models, Games,
   Unused apps, Leftover app data, iPhone backups, Old installers, Screenshots, Project leftovers. Biggest first, and
   only the boxes this Mac has something for. A box earns its place by size, or by being something you'd clear anyway:
@@ -108,9 +111,11 @@ sunburst in the reference:
   files, so it isn't one.
 
   **Select recommended** ticks caches not in use and junk, and nothing is ticked before it's pressed, the Trash included.
-  Pointing at it shows what it would take. A tick on a box skips what's in use. **Largest files** is a shortlist under
+  Pointing at it shows what it would take. It looks up which files are open first, leaves out what's in use, and says how
+  many it left out. What's only partly in use is ticked, and the files in use stay. A tick on a box skips what's in use too. **Largest files** is a shortlist under
   the boxes: the 20 biggest files over 1 GB in your own folders that no box covers. It has no tick of its own and no
-  total, and it's never recommended.
+  total, and it's never recommended. **Other actions**, what only a restart, an update or its own app clears, is a box like
+  the rest, in its place by size, without a tick.
 
   Boxes span folders, so `node_modules` in 14 projects lights up all 14 places at once. Name-based rules only apply inside
   your own folders. The same name inside an app, Homebrew or a tool's install is part of something that would stop
@@ -119,12 +124,12 @@ sunburst in the reference:
   lists the sets in place of the suggestions. Sets are rows like Free Up's boxes, each with its own colour, which every copy wears on the ring. A folder that's mostly one set wears it too.
   Pointing at a set lights its copies in that colour and tints the folders leading to each, more toward the copy; a lit
   piece is drawn at least 4 pt wide, on top, so a copy too small to draw still shows. Ring labels give each copy's last two
-  folders, plus the folder where two paths differ when they'd read the same, and mark the copy to keep. The row says the
-  same in one line. Duplicates of many files in the same folders are one set, and a set keeps its colour while others
-  change.
+  folders, plus the folder where two paths differ when they'd read the same, and mark the copy that's kept. The row says the
+  same in one line. Duplicates of many files in the same folders are one set, named for the folder: two folders of one
+  name are told apart by the folders above them. A set keeps its colour while others change.
 
-  An open set lists every copy: folder, name, date, size, with **Keep** on the one to keep. Clicking another copy keeps it
-  instead, and Headroom remembers. **Delete**, **Hardlink** and **Symlink** act on the rest. Ticking a set instead puts
+  An open set lists every copy: its folder, and under it its name, date and size, with **Kept** on the one that stays and
+  **Keep this** on another under the pointer. Clicking another copy keeps it instead, and Headroom remembers. **Delete**, **Hardlink** and **Symlink** act on the rest. Ticking a set instead puts
   its duplicates in the plan, for the next Clean. A **?** at the top says what each action does, in a line each. Labels use
   the standard terms and say no more than they need to.
 
@@ -147,7 +152,7 @@ of something bigger, lights the piece that holds it, so pointing at something al
 
 **One tick, or as much control as you want.**
 
-1. **A box.** One click selects the whole section. What you set up by hand, such as a model you put in `~/LLM`, or what
+1. **A box.** Its tick selects the whole section; a click anywhere else on it opens it. What you set up by hand, such as a model you put in `~/LLM`, or what
    you'd be sorry to lose, stays out of that click unless it's all there is.
 2. **A piece of its bar.** Each piece is one thing, to scale. Point at it to see what it is, and click to take just that.
 3. **Inside a box.** Open it to see each thing, with its evidence, Keep and Move. Open a thing to tick single files.
@@ -164,12 +169,18 @@ folder that's all one kind of thing, such as `~/LLM`, each thing is its own box.
 inside a folder shows as partly ticked from the whole disk.
 
 **One button, in one place.** It does what the ticks say: clean, then empty. A safe cleanup is the same spot pressed twice,
-with the ring showing what each press did.
+with the ring showing what each press did. The second press deletes for good, so there the button is red, says Delete
+permanently, and doesn't take a click for its first second: a double-click on Clean can't empty the Trash.
+
+**The keys go through the list.** ↓ and ↑ go through the rows of the list on screen, in Free Up, Backup, Copies and
+Changes, and light each on the ring. → opens a row and ← closes it, or goes back to the box it's in. ⌫ ticks, K keeps,
+M moves to a connected disk, Space opens Quick Look, and Return cleans, in Free Up only.
 
 **Checks run as you tick.** Each selected thing is looked at as soon as the ticking stops, and again just before anything
 moves. Is it still there? Is something running from it, or holding a file open in it? Has it changed since you selected it?
 Is the other disk connected, with room? Whatever needs attention shows at the top of the inspector with a reason and a fix (Quit
-Chrome, Clean anyway). Whatever isn't ready stays ticked, and everything else goes ahead. A check never has the last word on
+Chrome, Clean anyway), in Copies as in Free Up. Whatever isn't ready stays ticked, everything else goes ahead, and the
+button and the middle count only what will go, with what's held back beside it. A check never has the last word on
 something that can be put back: something using a folder is a reason to ask, and the answer is yours. Move to Trash asks the
 same thing straight away.
 
@@ -250,6 +261,10 @@ duplicates instead of the suggestions.
 - **Two lists, one at a time.** Each mode has its own list, kept between launches. A file is on one of them at a time:
   selecting it for one takes it off the other, and says so. Each button does one thing and says it: **Clean** (green, to
   the Trash) and **Move … to <drive>** (blue).
+- **A move frees nothing by itself.** When it's done, the card says how much is in the Trash and that it isn't freed until
+  the Trash is emptied; after that, how much was freed.
+- **An external disk goes by its name.** With another disk than the Mac's on the left, everything that says "this Mac"
+  says that disk's name: "Only on Films", "Copy to Films".
 - **Big files only.** Backup offers and takes files of 10 MB and up. On an exFAT drive every file takes at least a
   cluster, 128 KB on a large one, so a smaller file costs too much next to what it frees.
 - **Where it goes.** In `Backup from <Mac>` on the drive, named as Sharing names the Mac, at the file's full path on the
@@ -291,7 +306,8 @@ duplicates instead of the suggestions.
   of the drive.
 - **The drive unplugged.** Whenever the drive is plugged in, this Mac's whole backup folder is read once in the
   background, and every folder read since is kept too, by the drive's ID. Unplugged, its
-  half is drawn from that, dimmed, with when it was last read; selecting works, and what needs the drive says so.
+  half is drawn from that, dimmed, with when it was last read ("Spare last read 3 hours ago"); selecting works, and what needs
+  the drive says so.
 - **One selection, the actions that fit.** Files can be picked on either half, and both are kept between launches, as
   Free Up's list is; with anything picked, the middle of both disks says how much. The panel lists what can be done with
   them, with how many and how much: for files on this Mac Move, Copy and Keep on Mac; for files on the drive Copy to Mac
@@ -447,7 +463,8 @@ Underneath:
 - Full Disk Access is the one permission Headroom asks for. Without it, Headroom reads nothing at all: no scan, no saved
   map, nothing about apps or files. Reading around the private folders wasn't enough, because a map read with access
   names what's inside them, and looking up any of it brings up a prompt. The ring shows what the disk itself reports, and
-  a guide explains what's private and where to switch access on, once per version unless you say not now. Every version is signed with one certificate made for Headroom, rather than ad hoc, so macOS
+  a guide explains what's private and where to switch access on, once per version unless you say not now. Each list that
+  needs it says so where its rows would be, with Allow…. Every version is signed with one certificate made for Headroom, rather than ad hoc, so macOS
   sees each one as the same app: access granted once survives updates, and the updater can tell a real update from
   anything else. It isn't a developer certificate, so no name is in it, and macOS still asks you to open the first one.
 - The inspector only makes the rows you can see.
@@ -556,12 +573,12 @@ under the number that's too long is cut once, in the middle.
 
 | Text | Size | Weight | Colour |
 |---|---|---|---|
-| Number, digits | 0.235 u, rounded, digits of equal width | semibold | white, or the state's colour (below) |
+| Number, digits | 0.235 u, rounded, digits of equal width; the decimal sign is the region's, and a comma is 0.8 of the size and 0.015 u higher, clear of the line under it | semibold | white, or the state's colour (below) |
 | Number, unit | 0.105 u, rounded | semibold | white at 0.55 |
 | Name | 0.072 u | semibold | white at 0.95 pointing, 0.92 at rest |
 | The line under the number while pointing | 0.072 u, as large as the name | medium (semibold for links and changes) | below |
 | Detail | 0.060 u | medium | white at 0.5–0.55 |
-| Third line | 0.050 u | medium or semibold | white at 0.36, or its own colour |
+| Third line | 0.050 u | medium or semibold | white at 0.46, or its own colour |
 | Icon | a symbol at 0.060 u, regular | | white at 0.5 |
 
 **What each state says**
@@ -570,7 +587,7 @@ under the number that's too long is cut once, in the middle.
 |---|---|---|---|---|
 | Pointing at something | its kind (below) | its name | its size | One line, as large as the name: its other paths (amber, semibold, up to two lines), else when it was last used, else in Changes what changed (semibold, in the view's colours). While a scan is under way: "so far" or "not scanned yet" |
 | The whole disk, at rest | none | none: the disk selector names it | free space (green when Free Up has something to clean: the free space after) | "free of 494 GB" or "free after cleaning"; then one of: what's pointed at in the panel, in its colour; "+X" in green; the change since yesterday with an arrow (green up, salmon down); "N% full" |
-| Inside a folder | its kind | "‹" (0.050 u bold, white at 0.42) and its name | its size | its share of the disk, or "so far", or which side of both disks; then "+ X moved" if files were moved out |
+| Inside a folder | its kind | "‹" (0.050 u bold, white at 0.46) and its name | its size | its share of the disk, or "so far", or which side of both disks; then "+ X moved" if files were moved out |
 | Both disks (Backup) | none | the folder's name; none at the top of the disk | on this Mac, or what's selected in blue | "on this Mac" or "N selected"; then what's on the drive |
 | Changes | none | none | how much changed, with its sign and colour | "free space since …" or "modified in …"; "by date modified" |
 | Copies (Free Up) | none | none | what duplicates take, or a set's in its colour | "in duplicates", or the set's name; then "reclaimable" or how many are elsewhere |
@@ -611,6 +628,8 @@ times the symbol's size, read off the main thread with a plain app symbol until 
 | 2026-11-23 | Both disks at the top of the disk: no disk name either | The same rule as the line above, found in the recheck: the name was in the title, the selector and the middle |
 | 2026-11-26 | A fix, not a change: nothing shrinks to fit. The name follows *The name, when it doesn't fit* in every state that has one; the lines under the number keep their sizes; the unit is white at 0.55 and the name at rest 0.92 | Found in a review of the layout code. Names still shrank to 0.7 of their size and lines to 0.8, the 2026-11-06 way, though the grid of 2026-11-23 has three sizes and no others; the folder you're in was cut by letters; a name of 48 characters or fewer that needed three lines lost its end; the unit was in the number's colour at 0.62 |
 | 2026-11-26 | Proposal: the lines under the number 0.95 u wide, not 0.86 u | Claude's. Without shrinking, lines the app writes would be cut: "Last commit 2 weeks ago" is 0.87 u, "free space in the last 24 hours" 0.89 u. Where the lines are, the hole is at least 1.05 u wide |
+| 2026-12-24 | The third line and "‹" white at 0.46, not 0.36 and 0.42 | From the review of the interface, which the owner asked to have fixed: "everything really". At 0.36 the text was 3.2 to 1 against the map; 0.46 is the faintest white with 4.5 to 1, what small text needs. The value is Claude's |
+| 2026-12-24 | Decimals as the region in System Settings writes them, in the ring and the lists; a comma in the number smaller and higher | From the review of the interface, which the owner asked to have fixed: "everything really". Finder wrote 4,33 GB where Headroom wrote 4.33 GB. At full size the comma touched the line under the number. The comma's size and height are Claude's |
 
 ### The path bar
 
@@ -625,7 +644,7 @@ information you can click, in plain text, and looks the same at rest and while p
   click goes there, and under the pointer one brightens to 0.85; the folder you're in 12 points semibold, white at 0.92,
   and a click copies its name. On the whole disk with nothing pointed at, there's no path: the selector alone.
 - **While pointing**: the way on to what's pointed at continues the same line, in the same type: each step a chevron
-  (white at 0.2), a 7-point dot in the piece's colour as drawn, and its name, white at 0.45. What's pointed at is
+  (white at 0.2), a 7-point dot in the piece's colour as drawn, and its name, white at 0.46. What's pointed at is
   written with its cut forms (see *Names*), as short as it needs to be before a folder is left out. The folders nearest
   it stay; when the line is too long, the steps nearest the top fold into "…". Where you are is folded to leave 160
   points for the way on, so it doesn't refold as the pointer moves.
@@ -645,6 +664,8 @@ information you can click, in plain text, and looks the same at rest and while p
 | 2026-11-23 | Plain text, the same look at rest and pointing, continuing from the disk selector with no disk step | "The file path can obviously just share the disk from the disk selector"; "I dont want this to be glass … it should have the hover look at all times" |
 | 2026-11-23 | "Both disks" and the drive's step never fold; no step for the Mac's disk when pointing from both disks; 160 points kept for the way on | Found in the recheck: "Both disks" folded away, "Macintosh HD" came right after its own selector, and paths folded with room to spare |
 | 2026-11-23 | No "Both disks" step | "[Macintosh HD ▾] › Both disks" read as both disks inside Macintosh HD; the owner: "drop for now" |
+| 2026-12-24 | The way on white at 0.46, not 0.45 | One faint white everywhere, with the middle's (above) |
+| 2026-12-24 | A fix: each step of the way on is as wide as its name, up to 220 points | Every step took the 220 points it may have at most, so the steps stood far apart and didn't read as one line |
 
 ### Sort By
 
@@ -689,7 +710,8 @@ a few keys get from 1,500 files to the one you want, playing.
   counted once.
 - **The list**: the first 120 in the order chosen (*Sort By*). A row's folder is only written where it changes from the
   row above, so a season's episodes read as one group. Sorted by date, each row starts its line with its date. A folder
-  has an open dot and a file a solid one. A ? beside the title lists the rules and keys, a line each.
+  has an open dot and a file a solid one, in the colour its piece has on the ring. A ? beside the title lists the rules and
+  keys, a line each.
 - **A click** on a file shows where it is: the ring goes to its folder, and the list stays as it was, so you can click
   through what was found. A click on a folder goes in, and the search with it. The list follows the folder in view when
   you go there yourself: the ring, the path bar, Back and Forward. A double-click on a file opens it.
@@ -705,6 +727,8 @@ a few keys get from 1,500 files to the one you want, playing.
   moves only as far as the lit row has gone past its top or its foot. ⌘Y on a row the pointer is on lights that row
   too. Dragged, it stays where you put it until it closes. Opened from the ring, it's where you left it, as before:
   where it sat beside the list isn't kept.
+- **In a narrow card** the buttons along its foot lose their words one at a time, Show in Finder first, and keep their
+  symbols; no word is cut.
 - **Drag a row out** onto a player, Mail or the Finder. Onto a Finder folder it moves on the same disk and copies to
   another, as from the Finder; what Headroom wouldn't put in the Trash only copies; it can't go onto the Trash. After a
   move the disk is read again when you come back.
@@ -720,6 +744,7 @@ a few keys get from 1,500 files to the one you want, playing.
 | 2026-11-29 | A click on a file keeps the list; the folder line only where it changes; open dots for folders; the total in the title; a ? with the rules | The owner: "think about how the file list itself can look better without bloat". Claude's proposals in the plan, agreed with it |
 | 2026-11-29 | Proposal: Space isn't Quick Look in the search field, where it types the space between words; ⌘Y is | Found while planning the keys |
 | 2026-11-29 | The card beside the row it shows, still while the row is beside it | The owner: "The "preview" window should pop up next to the hover or selected item no? At least not far away? Think". It opened where it was last left, often across the map. Level names, staying still until the row passes an edge, and not keeping the list's place for the ring: Claude's |
+| 2026-12-24 | The dots in the colours of the ring, not of the kind of file | From the review of the interface, which the owner asked to have fixed: "everything really". A row and its lit piece had two colours |
 
 ### The window's title
 
@@ -751,7 +776,7 @@ macOS's own, with no background of its own over the map and no title (above). It
 - **At the narrowest window** nothing goes into the overflow menu, and the switches stay over the middle of the map
   (within 9 points: at its narrowest the inspector is a little narrower than its button and search field, which reach
   over the map). The window is at least 860 points wide; with the inspector open, the map is at least 800 and the
-  inspector at least 340, so the window is at least 1140 (or the screen's width, on a narrower screen), and opening the
+  inspector 340 to 520, narrowing before the map does, so the window is at least 1140 (or the screen's width, on a narrower screen), and opening the
   inspector in a narrower window widens it.
 - **Checked** by ScriptRunner's `toolbar` step: each item, the switches' sizes, the room between them, how far they sit
   off the map's middle, and the search field.
@@ -762,6 +787,7 @@ macOS's own, with no background of its own over the map and no title (above). It
 | 2026-11-26 | A fix: the View switch's segments all as wide as "Backed Up", so it's one size in both modes | It changed width with the mode, by about 44 points against a 16-point gap. From the layout review the owner asked to have fixed ("Fix everything that is broken"); one word for both modes would also do it, and is the owner's call |
 | 2026-11-26 | A fix: at least 1140 points wide with the inspector open | At 860 the Mode switch, Sort By and Scan Again went into the overflow menu, and the map was 340 to 520 points wide, too narrow for Backup's row along its bottom |
 | 2026-11-26 | A fix: both switches in one toolbar item, 16 points apart, each with its own glass | Two fixed spaces made 16 points, but in a window that opened at its saved size the toolbar packed its items 6 points tighter (10), and kept it so through resizes; with a clear item between, 44 against 38. Inside one item the toolbar can't change it |
+| 2026-12-24 | A fix: the inspector is only as wide as an 800-point map leaves | From the review of the interface: between 1140 and 1183 points wide, the inspector took its usual width and pushed the map under the edge of the window |
 
 ### The rings
 
@@ -788,13 +814,14 @@ folder by folder. Off by default, and kept like Sort By. Turning it on or off gl
 
 In the middle of the map's part of the window, 8 points below the toolbar however tall the toolbar is (with no toolbar
 shown it moves up into the room), and above the row along the bottom. At each side there's room for the names around
-it: 40 points up to a 700-point map, growing by half of each point after that to 100 at 820 (the names at the sides need
-more than 100), then more slowly to 168 at 1040 and wider. It never grows faster than half the map does, so the ring
+it: 40 points up to a 676-point map, growing by half of each point after that to 102 at 800 (the names at the sides need
+more than 100, and with the inspector open the map is 800 at its narrowest), then more slowly to 168 at 1040 and wider. It never grows faster than half the map does, so the ring
 never gets smaller as the window gets wider, and never jumps as the inspector slides or its edge is dragged.
 
 | Date | Decision | Why |
 |---|---|---|
 | 2026-11-26 | A fix: the room at the sides grows smoothly; the ring sits under the toolbar as it is | The room changed in steps at map widths of 820, 900 and 1040, so the ring jumped by up to 90 points and got bigger as the window narrowed; with the toolbar hidden it stayed 60 points down |
+| 2026-12-24 | 102 at an 800-point map, not 100 at 820 | From the review of the interface, which the owner asked to have fixed: "everything really". At the window's own opening size the map was 800 wide with 90 points at the sides, so the ring had no names around it. The numbers are Claude's |
 
 ### Switching between Free Up and Backup
 
@@ -834,9 +861,12 @@ On the ring and in lists, a name that doesn't fit is handled the same way.
 - **On pieces**: only on the first four rings; the outer rings are for the shape. The first ring is set straight,
   12.5 points semibold with the size under it at 11 points, digits of equal width; free space 14 and 13. From the second
   ring out a name runs along its piece, clockwise, turned in the bottom third so it's never upside down, at 11 and 9.5.
+  Dark on a light piece, white on a dark one; on a striped piece always white, with a thin dark edge round the letters, so
+  it reads over both stripes.
 - **At the sides**: the name at 12 points medium (white at 0.88) and its size at 11 regular (white at 0.5), rows 35
   points apart, the column 34 points out from the ring. Never made smaller. Sizes only: no percentages. What can't be read ("Hidden") is
-  named here, so the sizes add up.
+  named here, so the sizes add up. Its line starts with a dot at the outer edge of the piece it names. In Backup's two halves a
+  name stays on its own half's side.
 - **A name that doesn't fit** is the real name cut with "…" (`ShortNames`): it keeps its start, the part that tells it
   apart from its neighbours, and its extension, and leaves out what its neighbours share or the folders around it
   already say. For `Northwater Mysteries (2021) - S01E03 - 1080p WEB-DL.mkv` among its season: `Northwater…S01E03 - 1080p
@@ -859,6 +889,7 @@ On the ring and in lists, a name that doesn't fit is handled the same way.
 | 2026-11-23 | A fix, not a change: names at the side are measured in the font they're drawn in (12 points, medium) | They were measured in the inside names' font, so a cut form that fit was turned down and the whole name was cut in the middle, losing the episode number |
 | 2026-11-24 | A fix, not a change: every list uses the cut forms (a search's finds, the card, Free Up's files and rows, Copies' sets), and a search's finds are cut among the others in their own folder | The owner's screenshot: a search listed ten episodes as `Show (2025) - S0…- 4K DV WEB-DL.mkv`. Among the show's folder and same-named files elsewhere, the only thing all of them shared was the first word, so nothing was cut |
 | 2026-11-26 | A fix, not a change: names at the side keep 12 points, with the longest form that fits at that size; from the second ring out, a name that doesn't fit along its piece isn't written on it | Found in a review of the layout code. A form was taken if 82% of it fit, then drawn smaller to fit, down to 9.6 points, and during a resize cut at any letter; a name on the second to fourth rings could fall back to straight text in the first ring's 12.5 points |
+| 2026-12-24 | Names on striped pieces white with a dark edge; the line's dot on the piece itself; names on two halves stay on their side | From the review of the interface, which the owner asked to have fixed: "everything really". Dark letters disappeared in the dark stripes; the dot sat at the edge of the ring, on whatever was outside the piece; a name from the Mac's half stood beside the drive's. The edge and the dot's place are Claude's proposals |
 
 ### Pointing at a piece
 
@@ -912,7 +943,12 @@ written as the role.
 
 **Text tints**, white at: `primary` 0.92 (names, titles), `secondary` 0.7 (sizes and values, what should still be read),
 `tertiary` 0.5 (the line under a name, a section's name, a count), `quaternary` 0.35 (switched off, a hint, an arrow at
-rest, what hasn't started). Green, amber, blue and red keep their meanings and values.
+rest, what hasn't started). On the map there are two more: `middle` 0.55 (the line under the big number, the path's
+folders) and `faint` 0.46 (the middle's third line, the way on in the path bar), the faintest white text may have there.
+Green, amber, blue and red keep their meanings and values.
+
+**Increase Contrast** (System Settings › Accessibility › Display) makes every text tint halfway stronger toward white (0.5
+becomes 0.75) and the fills and hairlines two to five times as strong.
 
 **Fills**, white at: the bar under the inspector 0.03, a card 0.05, a card's hairline and a row under the pointer 0.07,
 the empty part of a bar 0.08, a control at rest 0.1, under the pointer 0.17, what's on a disk already 0.28. **Corners**: a
@@ -921,7 +957,7 @@ card 12, a row 9, a file's line inside a row 6, the big buttons 15, a pane of gl
 **Controls.** One of a few choices is macOS's own segmented control, in one wrapper (`Segmented`): the toolbar's View and
 Mode at the toolbar's size, and in the inspector, small: Changes' two rows of time windows (sharing one choice, so a value
 from the other row lights none), Large Files' Untouched age, and an agent's access (the Agents window is 480 points wide so its row still fits). Buttons are the Kit's: the big button
-(`GoButton`, blue in Backup), the quieter one beside it (`SoftButton`), pills, text links, and symbols (Close, Back).
+(`GoButton`: green to clean, blue to move, red to delete for good), the quieter one beside it (`SoftButton`), pills, text links, and symbols (Close, Back).
 
 **Building blocks.** One list row (`ListRow`): a mark in a slot of its own, a name, a line under it, a warning, and a value
 at its end; compact for the files inside an opened row. One box head (`BoxHead`) for Free Up's boxes and things and Copies'
@@ -935,3 +971,4 @@ how in a comment where it's written.
 | 2026-11-24 | One type scale, four text tints and native segmented pickers for the panel, from `Kit`; one row, one box head, one card | The owner: "Is the gui built as components sharing code, and no slop there?" and "Do a UI pass where you make everything correctly built before we continue." There were 18 sizes and 33 opacities written by hand, and a hand-made picker beside the toolbar's own |
 | 2026-11-24 | The sizes 18, 13, 12, 11 and 10, and the tints 0.92, 0.7, 0.5 and 0.35 (Claude's proposal) | Taken from the values used most, a clear step apart; each text moved at most a point (but About's stand-in for its logo, shown only when the logo can't be read: 24 to 18). 12 and 11 are the names' specced sizes in lists |
 | 2026-11-26 | A fix, not a change: a row's value stands on its name's baseline, and About's version line takes `Kit.Text.secondary`. Proposal: the play mark on a film in the card (a symbol at 26 points on its 64-point glass button) is a Kit value, `Kit.Font.playMark`, beside the type rather than one of its sizes | Found in a review of the layout code: a size sat a point below its name; the version line had the system's own grey, and the play mark was the one size written in a view, which *Never* above rules out |
+| 2026-12-24 | Red for the button that deletes for good; `faint` 0.46 for the map's text; Increase Contrast | From the review of the interface, which the owner asked to have fixed: "everything really". Delete permanently was the same green as Clean, in the same place; text at 0.36 to 0.45 was under 4.5 to 1; the system's setting changed nothing. The values are Claude's proposals |

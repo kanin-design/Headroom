@@ -29,6 +29,7 @@ extension AppModel {
         // The card it's shown on carries on from the one that was selected: the drive's room, what frees nothing, who picked it.
         job.room = DriveJob.Room(
             place: UIText.Inspector.Backup.place(destination.title, BackupPaths.macFolder), capacity: drive.capacity, free: drive.free)
+        job.source = sourceName
         job.agent = items.compactMap(\.agent).first
         let stop = copyOnly ? job.stop : beginRemoval(CleanProgress(done: 0, total: items.count, title: job.title))
         if !copyOnly {
@@ -100,10 +101,9 @@ extension AppModel {
                 // says where the file is.
                 guard await self.rememberMoved(note) else {
                     if leavingNotes { note.removeNote() }
-                    let reason = UIText.Inspector.Backup.couldntWrite(MovedStore.url.lastPathComponent)
                     await MainActor.run {
                         self.recordCopy(target, on: drive, hash: sent.copied.hash, size: sent.copied.size)
-                        job.finish(index, .failed(UIText.Inspector.Backup.copiedButOriginalStays(reason)))
+                        job.finish(index, .failed(UIText.Inspector.Backup.copiedButOriginalStays(UIText.Messages.couldntSaveMoved)))
                     }
                     // The drive has a verified copy. Keep the original and the rest of the selection intact.
                     break
@@ -119,14 +119,15 @@ extension AppModel {
                     let share = node.map { [$0: released] } ?? [:]
                     await MainActor.run {
                         let plan = PlanItem(
-                            id: "backup:" + item.path, title: item.title, note: drive.name, tierRaw: Tier.yourCall.rawValue, paths: [item.path],
+                            id: PlanItem.id(movedToDrive: item.path), title: item.title, note: drive.name, tierRaw: Tier.yourCall.rawValue,
+                            paths: [item.path],
                             lastKnownBytes: item.bytes)
                         self.didMove(
                             item.path, to: moved.place, identity: moved.identity, item: plan, trueBytes: share, tree: tree, note: note.notePath)
                         self.backup.items.removeAll { $0.path == item.path }
                         job.finish(
                             index, .done(sent.copied.wasThere ? UIText.Inspector.Backup.alreadyOn(drive.name) : UIText.Inspector.Backup.moved),
-                            freed: released)
+                            released: released)
                     }
                 } catch Cleaner.Failure.lostInTrash {
                     // It did leave its place, so it's a moved file like any other. Only Undo can't bring it back.

@@ -96,8 +96,9 @@ private struct CenterReadout: View {
         // Nothing until the disk is known, so the first frame doesn't roll up from zero.
         if let free = model.shownFree {
             let capacity = model.shownCapacity
-            let planning = model.planNumbers.total >= 1_000_000 && model.mode == .freeUp
-            let preview = free &+ model.planNumbers.total
+            let frees = model.mode == .freeUp ? model.cleanFrees : 0
+            let planning = frees >= 1_000_000
+            let preview = free &+ frees
             let usedShare = 1 - Double(free) / Double(max(capacity, 1))
             // No icon and no name: the disk selector names the disk, so the middle says only what's free.
             slots(size, number: bigNumber(planning ? preview : free, size: size, color: planning ? Kit.green : .white, about: "free")) {
@@ -106,11 +107,11 @@ private struct CenterReadout: View {
                 VStack(spacing: CentreGrid(u: size).lineGap) {
                     Text(planning ? UIText.Middle.freeAfterCleaning : UIText.Middle.freeOfDisk(formatBytes(capacity)))
                         .font(.system(size: CentreGrid(u: size).detail, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(Kit.Text.middle)
                     if let pointing = model.pointing, model.mode == .freeUp {
                         pointingLine(pointing, size: size)
                     } else if planning {
-                        Text(UIText.Middle.cleaningAdds(formatBytes(model.planNumbers.total)))
+                        Text(UIText.Middle.cleaningAdds(formatBytes(frees)))
                             .font(.system(size: CentreGrid(u: size).caption, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Kit.green.opacity(0.8))
                     } else if let delta = sinceLast(free) {
@@ -118,7 +119,7 @@ private struct CenterReadout: View {
                     } else {
                         Text(UIText.Middle.diskFull(String(format: "%.0f", usedShare * 100)))
                             .font(.system(size: CentreGrid(u: size).caption, weight: .medium).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.36))
+                            .foregroundStyle(Kit.Text.faint)
                     }
                 }
             }
@@ -144,16 +145,16 @@ private struct CenterReadout: View {
             }
         } below: {
             VStack(spacing: CentreGrid(u: size).lineGap) {
-                Text(picked > 0 ? UIText.Middle.backupSelected(picked) : UIText.Middle.onThisMac)
+                Text(picked > 0 ? UIText.Middle.backupSelected(picked) : UIText.Middle.onSource(pair.source.inText))
                     .font(.system(size: CentreGrid(u: size).detail, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Kit.Text.middle)
                 Text(
                     picked > 0
-                        ? UIText.Middle.macSideSize(formatBytes(pair.macBytes))
+                        ? UIText.Middle.sourceSideSize(formatBytes(pair.macBytes), pair.source.inText)
                         : UIText.Middle.driveSideSize(formatBytes(pair.driveBytes), pair.driveName)
                 )
                 .font(.system(size: CentreGrid(u: size).caption, weight: .medium).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.36))
+                .foregroundStyle(Kit.Text.faint)
             }
         }
     }
@@ -177,7 +178,7 @@ private struct CenterReadout: View {
             VStack(spacing: CentreGrid(u: size).lineGap) {
                 Text(hot.map(\.title) ?? (model.copiesReading ? UIText.Middle.inDuplicatesSoFar : UIText.Middle.inDuplicates))
                     .font(.system(size: CentreGrid(u: size).detail, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Kit.Text.middle)
                 if let hot {
                     let outside = model.copiesOutside(hot)
                     Text(
@@ -213,11 +214,11 @@ private struct CenterReadout: View {
                         ? UIText.Middle.untouched(window.span) : history ? UIText.Middle.freeSpace(since) : UIText.Middle.modified(when)
                 )
                 .font(.system(size: CentreGrid(u: size).detail, weight: .medium))
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(Kit.Text.middle)
                 if !history {
                     Text(UIText.Middle.byDateModified)
                         .font(.system(size: CentreGrid(u: size).caption, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.36))
+                        .foregroundStyle(Kit.Text.faint)
                 }
             }
         }
@@ -268,11 +269,11 @@ private struct CenterReadout: View {
             VStack(spacing: CentreGrid(u: size).lineGap) {
                 Text(tree.isStillGrowing(model.focus) ? UIText.Middle.soFar : side(tree) ?? shareOfDisk(tree))
                     .font(.system(size: CentreGrid(u: size).detail, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Kit.Text.tertiary)
                 if moved > 0 {
                     Text(UIText.Middle.moved(formatBytes(moved)))
                         .font(.system(size: CentreGrid(u: size).caption, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.36))
+                        .foregroundStyle(Kit.Text.faint)
                 }
             }
         }
@@ -281,12 +282,12 @@ private struct CenterReadout: View {
     /// On one side of both disks, which side: the picture is of two disks, so it has no share of one.
     private func side(_ tree: DiskTree) -> String? {
         guard let pair = model.pair, pair.tree === tree else { return nil }
-        return pair.isOnDrive(model.focus) ? UIText.Middle.onDrive(pair.driveName) : UIText.Middle.onThisMac
+        return pair.isOnDrive(model.focus) ? UIText.Middle.onDrive(pair.driveName) : UIText.Middle.onSource(pair.source.inText)
     }
 
     private func shareOfDisk(_ tree: DiskTree) -> String {
         let percent = Double(tree.bytesHere(model.focus)) / Double(max(tree.capacityBytes, 1)) * 100
-        return UIText.Middle.shareOfDisk(percent >= 10 ? String(format: "%.0f%%", percent) : String(format: "%.1f%%", percent))
+        return UIText.Middle.shareOfDisk(SunburstFormat.decimal(percent, places: percent >= 10 ? 0 : 1) + "%")
     }
 
     private func hoverContent(_ hover: HoverInfo, size: CGFloat) -> some View {
@@ -316,7 +317,7 @@ private struct CenterReadout: View {
             } else if !hover.share.isEmpty {
                 Text(hover.share)
                     .font(.system(size: CentreGrid(u: size).status, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Kit.Text.tertiary)
             }
         }
     }

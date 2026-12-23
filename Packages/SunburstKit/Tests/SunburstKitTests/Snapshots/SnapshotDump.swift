@@ -117,7 +117,10 @@ enum SnapshotCases {
             let order = LabelPlacer.order(layout)
             out += "O " + order.prefix(200).map(String.init).joined(separator: ",") + "\n"
             var named = LabelPlacer.Placed()
-            func said(_ p: Piece) -> (title: String, value: String) { (tree.name(of: p.node), SunburstFormat.bytes(p.size)) }
+            // With a point in the numbers, whatever the region: that's how the baseline has them.
+            func said(_ p: Piece) -> (title: String, value: String) {
+                (tree.name(of: p.node), SunburstFormat.bytes(p.size).replacingOccurrences(of: SunburstFormat.decimalSign, with: "."))
+            }
             let inside = LabelPlacer.inside(layout: layout, order: order, area: area, named: &named) { said($0) }
             let picks = LabelPlacer.bigPieces(layout: layout, order: order, named: &named) { said($0) }
             let sides = LabelPlacer.sides(picks, layout: layout, area: area, eachCounts: false)

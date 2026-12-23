@@ -259,6 +259,8 @@ struct BackupState: Codable, Equatable {
     /// Only files this big are offered, or can be selected.
     /// Under this, what a file costs on an exFAT drive with large clusters stops being small next to what it frees.
     static let smallest: UInt64 = 10_000_000
+    /// The most files one of Backup's lists shows before saying how many more.
+    static let mostListed = 80
 
     /// A selected file deleted outside Headroom has nothing left to move: it leaves the selection. Gives whether any did.
     mutating func dropGone(_ isGone: (String) -> Bool) -> Bool {

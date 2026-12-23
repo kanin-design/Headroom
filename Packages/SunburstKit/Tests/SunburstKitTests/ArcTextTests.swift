@@ -293,6 +293,46 @@ struct SideNameTests {
         for side in [SunburstLabel.Place.left, .right] { #expect(tall.filter { $0.place == side }.count <= 7) }
     }
 
+    @Test("With two halves, a name stays on its own half's side")
+    func halvesKeepTheirNames() {
+        // Six things at the foot of the right half. Were it one whole, the left side would take some of them.
+        var files: [(String, UInt64)] = [("A/big.mov", 900 * mb), ("B/other.mov", 400 * mb)]
+        for i in 1...6 { files.append(("A/s\(i).mov", UInt64(20 - i) * mb)) }
+        let tree = TestTree(files)
+        let layout = RingLayout.build(tree: tree, focus: 0, parts: SunburstParts(split: .band), colorer: { _ in .zero })
+        let picks = (1...6).compactMap { i -> LabelPlacer.Pick? in
+            layout.piece(of: tree.node("A/s\(i).mov")).map { LabelPlacer.Pick(index: $0, title: "s\(i)", value: "1 MB", score: Double(16 - i)) }
+        }
+        #expect(picks.count == 6 && picks.allSatisfy { (2.54 ..< .pi).contains(layout.pieces[$0.index].midAngle) })
+        let names = LabelPlacer.sides(picks, layout: layout, area: area, eachCounts: true)
+        #expect(!names.isEmpty && names.allSatisfy { $0.place == .right })
+    }
+
+    @Test("A side name's line starts at its own piece, not at what's outside it")
+    func lineStartsAtItsPiece() throws {
+        let tree = TestTree([("A/in/deep.mov", 500 * mb), ("B.mov", 300 * mb)])
+        let layout = RingLayout.build(tree: tree, focus: 0, parts: tree.parts, colorer: { _ in .zero })
+        let at = try #require(layout.piece(of: tree.node("A")))
+        let name = try #require(
+            LabelPlacer.sides([.init(index: at, title: "A", value: "1 MB", score: 1)], layout: layout, area: area, eachCounts: true).first)
+        let start = try #require(name.start)
+        func out(_ p: CGPoint) -> CGFloat { hypot(p.x - area.center.x, p.y - area.center.y) }
+        #expect(abs(out(start) - CGFloat(layout.pieces[at].r1) * area.radius - 2) < 0.01)
+        #expect(out(name.anchor) > out(start))
+    }
+
+    @Test("A name on a striped piece is light, whatever its colour")
+    func stripedNamesAreLight() throws {
+        let tree = TestTree([("A.mov", 500 * mb), ("B.mov", 300 * mb)])
+        let picked = tree.node("A.mov")
+        let layout = RingLayout.build(tree: tree, focus: 0, parts: tree.parts, colorer: { _ in SIMD3(1, 1, 1) }, marked: { $0 == picked })
+        var named = LabelPlacer.Placed()
+        let names = LabelPlacer.inside(layout: layout, order: LabelPlacer.order(layout), area: area, named: &named) { _ in ("Name", "1 MB") }
+        let striped = try #require(names.first { $0.node == picked })
+        #expect(striped.striped && !striped.dark)
+        #expect(names.contains { !$0.striped && $0.dark })
+    }
+
     @Test("Names pushed far from their pieces go, least important first")
     func farOnesGo() {
         // Twenty things in the last sixth of the right side: far more than fit near them.

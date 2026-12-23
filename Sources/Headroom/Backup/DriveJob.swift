@@ -45,7 +45,10 @@ final class DriveJob {
     private(set) var doneCount = 0
     private(set) var failedCount = 0
     private(set) var doneBytes: UInt64 = 0
-    private(set) var freed: UInt64 = 0
+    /// What a move's originals take in the Trash: what emptying it frees.
+    private(set) var released: UInt64 = 0
+    /// What this Mac got back once the Trash was emptied, when that has been done from here.
+    var freed: UInt64?
     private var completed = 0
     private(set) var workDone: UInt64 = 0
     /// Bytes a second, smoothed, so the time left doesn't jump about.
@@ -58,6 +61,8 @@ final class DriveJob {
         var free: UInt64
     }
     var room: Room?
+    /// What the disk it's moved from, or back to, is called.
+    @ObservationIgnored var source = SourceName.mac
     /// Who picked what's being moved, when an agent did.
     var agent: String?
     /// What's been written to where it goes so far: every file copied there, and as much as has gone of the one it's on.
@@ -114,7 +119,7 @@ final class DriveJob {
         sample()
     }
 
-    func finish(_ index: Int, _ step: Step, freed released: UInt64 = 0) {
+    func finish(_ index: Int, _ step: Step, released bytesLetGo: UInt64 = 0) {
         guard current == index, !entries[index].step.isOver, step.isOver else { return }
         let bytes = entries[index].bytes
         entries[index].step = step
@@ -126,7 +131,7 @@ final class DriveJob {
         if case .done = step {
             doneCount += 1
             doneBytes = doneBytes.addingClamped(bytes)
-            if kind == .move { freed = freed.addingClamped(released) }
+            if kind == .move { released = released.addingClamped(bytesLetGo) }
             if passes == 2 { landedBefore = landedBefore.addingClamped(bytes) }
         } else {
             if case .failed = step { failedCount += 1 }
@@ -194,8 +199,8 @@ final class DriveJob {
             switch kind {
             case .move: UIText.Inspector.Backup.movedFiles(n, to: driveName)
             case .copy: UIText.Inspector.Backup.copiedFiles(n, to: driveName)
-            case .bringBack: UIText.Inspector.Backup.filesBackOnMac(n)
-            case .copyToMac: UIText.Inspector.Backup.filesCopiedToMac(n)
+            case .bringBack: UIText.Inspector.Backup.filesBack(n, on: source.inText)
+            case .copyToMac: UIText.Inspector.Backup.filesCopied(n, to: source.inText)
             case .verify: UIText.Inspector.Backup.filesVerified(n)
             case .deleteFromDrive: UIText.Inspector.Backup.filesInDriveTrash(n, of: driveName)
             }

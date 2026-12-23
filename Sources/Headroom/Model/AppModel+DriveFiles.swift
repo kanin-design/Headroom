@@ -45,7 +45,8 @@ extension AppModel {
                     note.removeNote()
                     await self.forgetMoved([note])
                 }
-                return .done(copied.wasThere ? UIText.Inspector.Backup.alreadyOnThisMac : UIText.Inspector.Backup.copied)
+                return .done(
+                    copied.wasThere ? UIText.Inspector.Backup.alreadyOn(SourceName(of: file.macPath).inText) : UIText.Inspector.Backup.copied)
             } catch {
                 let failure = DriveMover.failure(error, drive: file.driveName, at: file.path)
                 return failure == .stopped ? .stopped : .failed(failure.text)
@@ -189,6 +190,7 @@ extension AppModel {
     ) {
         dropGhosts()
         let job = DriveJob(kind: kind, title: title, driveName: driveName, entries: entries)
+        job.source = sourceName
         driveJob = job
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: title)
         Task {

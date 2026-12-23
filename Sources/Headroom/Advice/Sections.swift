@@ -30,6 +30,14 @@ struct Box: Identifiable {
     var isOneThing = false
     /// A short list to pick from, such as the largest files: no tick for the lot, and it sits under the suggestions.
     var isShortlist = false
+    /// What its tooltip says, when it's more than its title does.
+    var help: String? = nil
+
+    /// Whether it has a tick for all of it.
+    var hasTick: Bool { !isShortlist && rows.contains(where: \.isPlannable) }
+
+    /// The things an open box lists: the first ten, or all of them once you've asked.
+    func listed(inFull: Bool) -> [WinRow] { inFull ? rows : Array(rows.prefix(10)) }
 
     var bytes: UInt64 { rows.reduce(0) { $0 &+ $1.gain } }
 
@@ -257,7 +265,7 @@ enum Sections {
 
     /// The boxes for the picture on screen. On the whole disk, each section is one box. Inside a folder, a section with kinds
     /// within it opens up, and a folder that's all one kind of thing has a box for each thing.
-    static func boxes(from sections: [Section], tree: DiskTree, focus: UInt32, kept: Set<String>) -> [Box] {
+    static func boxes(from sections: [Section], others: [WinRow] = [], tree: DiskTree, focus: UInt32, kept: Set<String>) -> [Box] {
         func rows(_ list: [WinRow]) -> [WinRow] {
             list.compactMap { kept.contains($0.id) ? nil : scoped($0, tree: tree, focus: focus) }
         }
@@ -296,15 +304,23 @@ enum Sections {
         // The Trash first: it's what you've already thrown away. Then biggest first, whatever it is, and the shortlist under
         // them, since it isn't a suggestion.
         func place(_ box: Box) -> Int { box.id == BoxKind.trash.rawValue ? 0 : box.isShortlist ? 2 : 1 }
-        out.sort { a, b in place(a) != place(b) ? place(a) < place(b) : a.bytes > b.bytes }
+        func sorted(_ boxes: [Box]) -> [Box] { boxes.sorted { a, b in place(a) != place(b) ? place(a) < place(b) : a.bytes > b.bytes } }
+        out = sorted(out)
         if focus != 0, out.count == 1, out[0].kids.isEmpty, !out[0].isShortlist, out[0].rows.count > 1, out[0].rows.count <= 16 {
-            return out[0].rows.enumerated().map { at, row in
+            out = out[0].rows.enumerated().map { at, row in
                 Box(
                     id: "thing:" + row.id, title: row.title, detail: row.subtitle, note: row.inUse,
                     color: Palette.Box.spread[at % Palette.Box.spread.count], rows: [row], isOneThing: true)
             }
         }
-        return out
+        // What only a restart, an update or its own app clears is a box like the others, in its place by size.
+        let elsewhere = biggestFirst(rows(others))
+        guard !elsewhere.isEmpty else { return out }
+        out.append(
+            Box(
+                id: "others", title: UIText.Inspector.FreeUp.otherActions, detail: names(elsewhere), color: Palette.Box.other, rows: elsewhere,
+                help: UIText.Inspector.FreeUp.doneOutsideHeadroom))
+        return sorted(out)
     }
 
     /// Each thing's colour on the ring: its box's, a step lighter or darker and a little warmer or cooler, so that neighbours

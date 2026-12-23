@@ -52,13 +52,34 @@ enum Kit {
     /// Text tints, from the most to the least said, a clear step apart.
     enum Text {
         /// Names and titles.
-        static let primary = Color.white.opacity(0.92)
+        static let primary = white(0.92)
         /// Sizes and values, and what's said about a thing that should still be read.
-        static let secondary = Color.white.opacity(0.7)
+        static let secondary = white(0.7)
         /// The line under a name, a section's name, a count.
-        static let tertiary = Color.white.opacity(0.5)
+        static let tertiary = white(0.5)
         /// What's switched off, a hint, an arrow at rest, what hasn't started.
-        static let quaternary = Color.white.opacity(0.35)
+        static let quaternary = white(0.35)
+        /// The line under the big number in the middle, and the path bar's folders above the one you're in.
+        static let middle = white(0.55)
+        /// The least said that still has to be read: the middle's last line, what's beside the path bar and the disk's name.
+        /// The faintest white with 4.5 to 1 against the map.
+        static let faint = white(0.46)
+    }
+
+    /// White this strong, and halfway from there to solid while Increase Contrast is on (System Settings › Accessibility ›
+    /// Display).
+    private static func white(_ strength: Float) -> Color { white(strength, contrast: strength + (1 - strength) / 2) }
+
+    private static func white(_ strength: Float, contrast: Float) -> Color { Color(White(strength: strength, contrast: contrast)) }
+
+    /// White that's stronger with Increase Contrast on.
+    private struct White: ShapeStyle, Hashable {
+        let strength: Float
+        let contrast: Float
+
+        func resolve(in environment: EnvironmentValues) -> Color.Resolved {
+            Color.Resolved(red: 1, green: 1, blue: 1, opacity: environment.colorSchemeContrast == .increased ? contrast : strength)
+        }
     }
 
     // MARK: Colours
@@ -77,24 +98,24 @@ enum Kit {
     /// White fills on the dark window, from the quietest up.
     enum Fill {
         /// The band under the inspector.
-        static let bar = Color.white.opacity(0.03)
+        static let bar = white(0.03, contrast: 0.08)
         /// A card, and a picture before it's read.
-        static let card = Color.white.opacity(0.05)
+        static let card = white(0.05, contrast: 0.12)
         /// A card's hairline, and a divider inside one.
-        static let hairline = Color.white.opacity(0.07)
+        static let hairline = white(0.07, contrast: 0.35)
         /// A row under the pointer.
-        static let hover = Color.white.opacity(0.07)
+        static let hover = white(0.07, contrast: 0.18)
         /// The row the keys act on in a list you can walk through: a step brighter than one under the pointer, so the two
         /// can't be confused.
-        static let lit = Color.white.opacity(0.12)
+        static let lit = white(0.12, contrast: 0.3)
         /// The empty part of a bar or a ring.
-        static let track = Color.white.opacity(0.08)
+        static let track = white(0.08, contrast: 0.22)
         /// A control at rest: a pill, a round button, a chip.
-        static let control = Color.white.opacity(0.1)
+        static let control = white(0.1, contrast: 0.25)
         /// A control under the pointer, or pressed.
-        static let controlLit = Color.white.opacity(0.17)
+        static let controlLit = white(0.17, contrast: 0.38)
         /// What's on a disk already, in a bar of its room.
-        static let used = Color.white.opacity(0.28)
+        static let used = white(0.28, contrast: 0.55)
     }
 
     // MARK: Shapes

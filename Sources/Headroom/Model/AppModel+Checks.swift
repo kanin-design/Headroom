@@ -74,6 +74,18 @@ extension AppModel {
     var readyItems: [PlanItem] { plan.items.filter { checks[$0.id]?.canGo ?? true } }
     var heldBackItems: [PlanItem] { plan.items.filter { !(checks[$0.id]?.canGo ?? true) } }
 
+    /// What a clean would free now: everything selected, less what the checks hold back. The numbers are worked out a moment
+    /// after something is selected; until then, as it was when it was selected, never 0 B.
+    var cleanFrees: UInt64 {
+        let ready = readyItems
+        return ready.count == plan.count && !planNumbers.byItem.isEmpty ? planNumbers.total : bytes(of: ready)
+    }
+
+    /// What these free, as last worked out, or for what isn't on this map, as they were when they were selected.
+    func bytes(of items: [PlanItem]) -> UInt64 {
+        items.reduce(0) { $0 &+ (planNumbers.byItem[$1.id] ?? $1.lastKnownBytes) }
+    }
+
     /// What the last clean couldn't move stays on the list with the reason, until you say try again.
     nonisolated static func adding(_ failures: [String: CheckProblem], to checks: [String: ItemCheck]) -> [String: ItemCheck] {
         var out = checks

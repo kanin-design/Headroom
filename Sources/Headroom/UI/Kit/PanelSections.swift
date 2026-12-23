@@ -68,6 +68,22 @@ struct EmptyNote: View {
     }
 }
 
+/// What a list says while macOS doesn't let Headroom read the disk, with the way to allow it. The card over the map says the
+/// same, and can be closed; this stays for as long as it's so.
+struct AccessNote: View {
+    let model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Kit.Space.small) {
+            EmptyNote(title: UIText.Shared.needsFullDiskAccess)
+            Button(UIText.Messages.allowAccess) { model.accessGuideRequests += 1 }
+                .buttonStyle(.pill)
+                .help(UIText.Messages.allowAccessHelp)
+                .padding(.horizontal, Kit.rowInset)
+        }
+    }
+}
+
 /// A section that stays folded until it's wanted: an arrow, its name, how many, and on the right how much. Free Up's other
 /// actions and kept things, Copies' hardlinks and symlinks, and Backup's kept files all fold this way.
 struct Fold<Content: View>: View {

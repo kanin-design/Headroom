@@ -52,6 +52,14 @@ struct ChangesWindow: View {
                 // The ring's colours give off light, and so does their scale.
                 .shadow(color: colour(0.8).opacity(0.4), radius: 3)
             Text(UIText.Inspector.Changes.scaleHigh)
+            // Only a comparison with an earlier scan knows what's gone.
+            if model.changeUsesHistory, !untouched {
+                HStack(spacing: 5) {
+                    ListDot(colour: Lenses.changeLab(delta: -1_000_000_000, bytes: 1_000_000_000).swiftUI)
+                    Text(UIText.Inspector.Changes.shrank)
+                }
+                .padding(.leading, Kit.Space.large)
+            }
         }
         .font(Kit.Font.caption.weight(.medium).monospacedDigit())
         .foregroundStyle(Kit.Text.tertiary)

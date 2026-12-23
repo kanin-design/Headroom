@@ -578,6 +578,7 @@ extension AppModel {
             return
         }
         dropGoneFromBackup()
+        if !recommendedInUse.isEmpty { recommendedInUse = [] }
         guard !isScanning else { return }
         let age = Date().timeIntervalSince(tree.finishedAt)
         if age > 900 || rescanWhenBack {

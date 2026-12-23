@@ -139,6 +139,19 @@ final class DiskFilesTests: XCTestCase {
 
     // MARK: Disks you've had plugged in
 
+    func testAForgottenDiskIsBackOnceItsConnected() {
+        let films = VolumeFacts(name: "Films", mountPath: "/Volumes/Films", capacity: 1, free: 1, isBoot: false, id: first)
+        let spare = VolumeFacts(name: "Spare", mountPath: "/Volumes/Spare", capacity: 1, free: 1, isBoot: false, id: second)
+        KnownDisks.note([films, spare], in: folder)
+        // Plex's own disk was never plugged in here, and is forgotten by its name.
+        KnownDisks.forget(["Films", "Plex"], in: folder)
+        XCTAssertEqual(KnownDisks.names(in: folder), ["Spare"])
+        XCTAssertEqual(KnownDisks.forgotten(in: folder), ["Films", "Plex"])
+        KnownDisks.note([films], in: folder)
+        XCTAssertEqual(KnownDisks.names(in: folder).sorted(), ["Films", "Spare"])
+        XCTAssertEqual(KnownDisks.forgotten(in: folder), ["Plex"])
+    }
+
     func testDisksAreRememberedByName() throws {
         func volume(_ name: String, _ id: String?, boot: Bool = false) -> VolumeFacts {
             VolumeFacts(name: name, mountPath: boot ? "/" : "/Volumes/" + name, capacity: 1, free: 1, isBoot: boot, id: id)

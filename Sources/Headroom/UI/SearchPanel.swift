@@ -7,6 +7,8 @@ struct SearchPanel: View {
     /// How many, where, and how much they take: in the folder the search keeps to, or on the map when small files are
     /// listed under it too.
     private static func title(_ model: AppModel) -> String {
+        // Small files are counted under their own heading.
+        if model.searchResults.isEmpty { return UIText.Inspector.Search.noResults }
         let count = model.searchResults.count.formatted(), size = formatBytes(model.searchBytes)
         if let folder = model.searchFolderName { return UIText.Inspector.Search.inFolder(count, folder, size) }
         return model.searchesSmallFiles ? UIText.Inspector.Search.onTheMap(count, size) : UIText.Inspector.Search.found(count, size)
@@ -70,7 +72,7 @@ private struct MapFinds: View {
             ForEach(Array(listed.enumerated()), id: \.element) { index, node in
                 let row = SearchRow.map(node)
                 let n = tree.nodes[Int(node)]
-                let colour = Palette.color(tree.dominantKind(node)).swiftUI
+                let colour = model.listColor(node, in: tree)
                 // The folder only where it changes: a row in the same folder as the one above leaves it out.
                 let folder = index > 0 && parents[index - 1] == n.parent ? nil : FindLine.folder(tree.path(n.parent))
                 let line = FindLine(date: byDate ? FindLine.date(tree.newest[Int(node)]) : nil, folder: folder)
@@ -236,9 +238,16 @@ private struct SmallFilesFound: View {
             case .onDrive:
                 EmptyNote(title: UIText.Inspector.Search.onlyOnTheMac, detail: UIText.Inspector.Search.smallFilesNotSearched)
             case .notRead:
-                EmptyNote(
-                    title: model.isScanning ? UIText.Shared.waitingForScan : UIText.Inspector.Search.notReadYet,
-                    detail: model.isScanning ? nil : UIText.Inspector.Search.scanAgainReadsThem)
+                if !model.hasFullAccess {
+                    AccessNote(model: model)
+                } else if model.isScanning {
+                    EmptyNote(title: UIText.Shared.waitingForScan)
+                } else {
+                    EmptyNote(title: UIText.Inspector.Search.notReadYet)
+                    Button(UIText.Shared.scanAgain) { model.scan(hurry: true) }
+                        .buttonStyle(.pill)
+                        .padding(.horizontal, Kit.rowInset)
+                }
             case nil:
                 if let found { rows(found) }
             }
@@ -247,7 +256,7 @@ private struct SmallFilesFound: View {
 
     @ViewBuilder
     private func rows(_ found: SmallFileResults) -> some View {
-        if found.count == 0 { EmptyNote(title: UIText.Inspector.Search.noneFound) }
+        if found.count == 0 { EmptyNote(title: UIText.Inspector.Search.noResults) }
         // The biggest, in the order chosen.
         let files = model.listedSmallFiles
         let biggest = Double(max(found.top.first?.bytes ?? 1, 1))

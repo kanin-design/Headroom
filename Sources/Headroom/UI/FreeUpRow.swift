@@ -14,7 +14,7 @@ struct ThingRow: View {
 
     private var isLarge: Bool { scale != nil }
     private var isOpen: Bool { model.expandedRow == row.id }
-    private var isLit: Bool { isHovered || model.litRow.isLit(row.id) || (box.map { model.cursorRow == $0.id } ?? false) }
+    private var isLit: Bool { isHovered || model.litRow.isLit(row.id) || (box.map { model.listCursor.isLit(ListStop.id(of: row, in: $0)) } ?? false) }
 
     var body: some View {
         let state = model.rowStates[row.id] ?? .none
@@ -29,7 +29,7 @@ struct ThingRow: View {
             } accessory: {
                 // Opened, what can be done has a place of its own; otherwise it's laid over the line, under the pointer.
                 if isOpen { actions(state) }
-                if hasContents { chevron }
+                if row.hasContents { chevron }
             } bar: {
                 if let scale, let box {
                     BoxBar(model: model, box: box, scale: scale, height: 5, isLit: isLit, hovered: { _ in })
@@ -70,6 +70,7 @@ struct ThingRow: View {
     }
 
     private func toggle() {
+        model.dropCursor()
         if row.isPlannable { Motion.animate(.snappy(duration: 0.18)) { model.toggle(row) } }
     }
 
@@ -99,11 +100,13 @@ struct ThingRow: View {
     /// What the buttons under the pointer do, for VoiceOver, which can't point.
     @ViewBuilder
     private var spokenActions: some View {
-        if hasContents { Button(isOpen ? UIText.Inspector.FreeUp.hideContents : UIText.Inspector.FreeUp.showContents) { model.toggleExpanded(row) } }
+        if row.hasContents {
+            Button(isOpen ? UIText.Inspector.FreeUp.hideContents : UIText.Inspector.FreeUp.showContents) { model.toggleExpanded(row) }
+        }
         if model.plan.item(row.id)?.isMove == true {
             Button(UIText.Inspector.FreeUp.trashInstead) { model.setStep(.trash, for: row.id) }
         } else {
-            ForEach(moveDisks, id: \.self) { disk in Button(UIText.Shared.moveTo(disk.name)) { model.planMove(row, to: disk) } }
+            ForEach(moveDisks, id: \.self) { disk in Button(Self.moveTitle(disk)) { model.planMove(row, to: disk) } }
         }
         if row.isPlannable { Button(UIText.Inspector.FreeUp.keep) { model.keep(row) } }
     }
@@ -111,6 +114,10 @@ struct ThingRow: View {
     /// The other disks a move can go to: a move is one thing going to one place.
     private var moveDisks: [AppModel.DiskChoice] {
         row.action == .trash && row.nodes.count == 1 ? (model.tree?.path(row.nodes[0]).map(model.otherDisks) ?? []) : []
+    }
+
+    private static func moveTitle(_ disk: AppModel.DiskChoice) -> String {
+        disk.isPluggedIn ? UIText.Shared.moveTo(disk.name) : UIText.Inspector.FreeUp.moveToNotConnected(disk.name)
     }
 
     private var thing: NamedThing {
@@ -157,17 +164,17 @@ struct ThingRow: View {
             let disks = moveDisks
             if model.plan.item(row.id)?.isMove == true {
                 small(UIText.Inspector.FreeUp.trashInstead) { model.setStep(.trash, for: row.id) }
-            } else if disks.count == 1, let disk = disks.first {
+            } else if disks.count == 1, let disk = disks.first, disk.isPluggedIn {
                 small(UIText.Shared.moveTo(disk.name)) { model.planMove(row, to: disk) }
-                    .help(
-                        disk.isPluggedIn
-                            ? UIText.Inspector.FreeUp.copyVerifyThenTrash(disk.name) : UIText.Inspector.FreeUp.connectBeforeCleaning(disk.name))
-            } else if disks.count > 1 {
+                    .help(UIText.Inspector.FreeUp.copyVerifyThenTrash(disk.name))
+            } else if !disks.isEmpty {
                 Menu {
                     ForEach(disks, id: \.self) { disk in
-                        Button(disk.isPluggedIn ? UIText.Shared.moveTo(disk.name) : UIText.Inspector.FreeUp.moveToNotConnected(disk.name)) {
-                            model.planMove(row, to: disk)
-                        }
+                        Button(Self.moveTitle(disk)) { model.planMove(row, to: disk) }
+                    }
+                    if disks.contains(where: { !$0.isPluggedIn }) {
+                        Divider()
+                        Button(UIText.Inspector.FreeUp.forgetDisksNotConnected) { model.forgetDisksAway() }
                     }
                 } label: {
                     PillLabel(text: UIText.Inspector.FreeUp.move)
@@ -180,9 +187,6 @@ struct ThingRow: View {
             if row.isPlannable { small(UIText.Inspector.FreeUp.keep) { model.keep(row) }.help(UIText.Inspector.FreeUp.keepHelp) }
         }
     }
-
-    /// Whether there's anything to open: what it holds, or where it is.
-    private var hasContents: Bool { !row.nodes.isEmpty || !row.extraPaths.isEmpty }
 
     /// Always there on a row that opens, so you can see that it does. The tick is the row; this is what's inside it.
     private var chevron: some View {

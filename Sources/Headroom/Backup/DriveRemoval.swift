@@ -21,17 +21,18 @@ enum DriveRemoval {
 
         // A confirmed drive-only file may have no record to check against.
         guard file.place == .both || expected != nil else { return nil }
+        let source = SourceName(of: file.macPath)
         let mac = file.place == .both ? FileVersion(regularFile: file.macPath) : nil
         if file.place == .both {
-            guard let mac else { throw Failure.io(Text.notOnThisMacAnyMore) }
-            guard !mac.isSameFile(as: drive), mac.size == drive.size else { throw Failure.io(Text.macCopyChanged) }
+            guard let mac else { throw Failure.io(Text.notOnAnyMore(source.inText)) }
+            guard !mac.isSameFile(as: drive), mac.size == drive.size else { throw Failure.io(Text.sourceCopyChanged(source.title)) }
         }
         let found = try DriveMover.hash(file.path, stop: stop) { progress(mac == nil ? $0 : $0 / 2) }
         if let expected, found.hash != expected { throw Failure.io(Text.changedOnTheDrive) }
         if let mac {
             let local = try DriveMover.hash(file.macPath, stop: stop) { progress((file.bytes + $0) / 2) }
-            guard found.hash == local.hash else { throw Failure.io(Text.macCopyDiffers) }
-            guard mac.stillMatches(file.macPath) else { throw Failure.io(Text.macCopyChanged) }
+            guard found.hash == local.hash else { throw Failure.io(Text.sourceCopyDiffers(source.title)) }
+            guard mac.stillMatches(file.macPath) else { throw Failure.io(Text.sourceCopyChanged(source.title)) }
         }
         guard !stop.value else { throw Failure.stopped }
         guard drive.stillMatches(file.path) else { throw Failure.io(Text.changedOnTheDrive) }

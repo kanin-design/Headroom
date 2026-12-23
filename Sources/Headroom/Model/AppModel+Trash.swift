@@ -10,6 +10,7 @@ extension AppModel {
         let backupItems = lastBackupItems
         lastBackupItems = []
         let hadMoves = items.contains(where: \.isMove) || things.contains { $0.note != nil }
+        let undoesJob = driveJob.map(after.holds) ?? false
         afterClean = nil
         cleanFailures = [:]
         // Until everything is back, nothing else starts, and quitting waits.
@@ -51,8 +52,12 @@ extension AppModel {
                 if self.quitIfWaiting() { return }
                 if !left.isEmpty {
                     self.message = UIText.Messages.couldntPutBack(left.count)
-                } else if hadMoves {
-                    self.message = UIText.Messages.everythingIsBack
+                } else if let first = things.first {
+                    // The run it undid has nothing left to say: its files are where they were.
+                    if undoesJob { self.dismissDriveJob() }
+                    let back = UIText.Messages.putBack(things.count, first: first.title)
+                    self.showTip(
+                        [back, hadMoves ? UIText.Messages.copiesRemain : nil].compactMap { $0 }.joined(separator: ". "), for: hadMoves ? 8 : 3.2)
                 }
                 self.refreshShownRows()
                 if left.isEmpty, self.putBackWhatWasTakenOut() {
@@ -174,6 +179,8 @@ extension AppModel {
 
     private func finishEmpty(got: UInt64, oldTrash: UInt64, failed: Int, tree: DiskTree?) {
         if var after = afterClean {
+            // The run whose originals these were says so on its own card, for as long as that's there.
+            if let driveJob, after.holds(driveJob) { driveJob.freed = got }
             after.state = .done(got: got)
             after.notDeleted = failed
             afterClean = after

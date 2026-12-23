@@ -16,7 +16,7 @@ struct BackupSelectionCard<Content: View>: View {
             CardRing(fraction: share, upTo: 1, accent: Kit.blue, text: "\(summary.files)")
                 .help(UIText.Inspector.Backup.selectedCount(summary.files))
         } lines: {
-            CardLine(text: freesText(summary.frees, on: UIText.Shared.thisMacInText))
+            CardLine(text: freesText(summary.frees, on: model.sourceName.inText))
             if let chip = AgentChip(agents: agents, of: summary.files) { chip }
         } content: {
             if let destination = model.backup.destination {
@@ -67,13 +67,14 @@ struct DriveSelectionCard<Content: View>: View {
         } lines: {
             CardLine(
                 text: away.isEmpty
-                    ? UIText.Inspector.Backup.allOnThisMacToo
+                    ? UIText.Inspector.Backup.allOnToo(model.sourceName.inText)
                     : (away.count == files.count && away.count > 1
-                        ? UIText.Inspector.Backup.noneOnThisMac : UIText.Inspector.Backup.notOnThisMac(away.count)))
+                        ? UIText.Inspector.Backup.noneOn(model.sourceName.inText)
+                        : UIText.Inspector.Backup.notOn(model.sourceName.inText, away.count)))
         } content: {
             let free = model.shownFree ?? 0
             RoomBar(
-                icon: "internaldrive.fill", place: UIText.Shared.thisMac, capacity: model.shownCapacity, free: free, adds: awayBytes,
+                icon: "internaldrive.fill", place: model.sourceName.title, capacity: model.shownCapacity, free: free, adds: awayBytes,
                 trailing: UIText.Inspector.freeAfter(formatBytes(free &- min(free, awayBytes))))
             Divider().overlay(Kit.Fill.hairline)
             content()
@@ -139,7 +140,7 @@ struct BackupPickList: View {
                 .help(pick.help)
                 .contextMenu {
                     Button(UIText.Shared.showInFinder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: pick.path)]) }
-                    if let keep = pick.keep { Button(UIText.Inspector.Backup.keepOnMac, action: keep) }
+                    if let keep = pick.keep { Button(UIText.Inspector.Backup.keepOn(SourceName(of: pick.path).inAction), action: keep) }
                 }
             })
     }

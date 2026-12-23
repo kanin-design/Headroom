@@ -68,6 +68,7 @@ final class AppModel {
         didSet {
             guard oldValue != focus else { return }
             pointedThing = nil
+            dropCursor()
             showHover(atOnce: true)
             closeLook()
             refreshShownRows()
@@ -317,7 +318,16 @@ final class AppModel {
     @ObservationIgnored var lastCleanFrame = Date.distantPast
     @ObservationIgnored var lastCleanSave = Date.distantPast
     var otherCopies: [String: OtherCopy] = [:]
-    var cursorRow: String?
+    /// The row in the inspector's list the keyboard is on, by its `ListStop`. The panel scrolls to it; a row asks
+    /// `listCursor` whether it's the one.
+    var cursorRow: String? { didSet { listCursor.light(cursorRow) } }
+    @ObservationIgnored let listCursor = LitRow()
+    /// Where the pointer lay when the cursor last moved.
+    @ObservationIgnored var cursorMouse = CGPoint.zero
+
+    /// What Select recommended left out because something was using it. Offered again once you've been away, or the
+    /// suggestions are worked out anew.
+    var recommendedInUse: Set<String> = []
 
     // Changes
     var changeWindow: ChangeWindow = .days(7)
@@ -328,6 +338,8 @@ final class AppModel {
     var changeSince = ""
     /// What got smaller, when there's an earlier scan to compare with.
     var changeShrank: [ChangeRow] = []
+    /// Which of the two lists shows all it has: "grew" (or what's new, or untouched), "shrank".
+    var changesListedInFull: Set<String> = []
     /// Whether Changes compares with an earlier scan, or goes by file dates.
     var changeUsesHistory = false
     var history: [HistoryPoint] = []

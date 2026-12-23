@@ -58,16 +58,17 @@ struct NextStepBar: View {
         let ready = model.readyItems
         let partial = model.tree?.isPartial == true
         let onlyTrash = model.plan.items.allSatisfy(\.isEmptyTrash)
+        let frees = model.cleanFrees
         let label =
             partial
-            ? UIText.Shared.waitingForScan
+            ? model.hasFullAccess ? UIText.Shared.waitingForScan : UIText.Shared.needsFullDiskAccess
             : ready.isEmpty
                 ? UIText.Shared.needsAttention
                 : onlyTrash
-                    ? UIText.BottomBar.emptyTrash(formatBytes(cleanBytes(ready)))
+                    ? UIText.BottomBar.emptyTrash(formatBytes(frees))
                     : ready.count == count
-                        ? UIText.BottomBar.clean(formatBytes(model.planNumbers.total))
-                        : UIText.BottomBar.clean(ready.count, of: count, formatBytes(cleanBytes(ready)))
+                        ? UIText.BottomBar.clean(formatBytes(frees))
+                        : UIText.BottomBar.clean(ready.count, of: count, formatBytes(frees))
         return bar {
             Button {
                 model.cleanNow()
@@ -78,7 +79,7 @@ struct NextStepBar: View {
             .disabled(partial || ready.isEmpty || model.isCleaning)
             .buttonStyle(GoButton())
             .help(onlyTrash ? "" : UIText.BottomBar.cleanHelp)
-            .animation(.snappy(duration: 0.25), value: model.planNumbers.total)
+            .animation(.snappy(duration: 0.25), value: frees)
         } second: {
             HStack(spacing: Kit.Space.medium) {
                 Spacer(minLength: 0)
@@ -86,10 +87,6 @@ struct NextStepBar: View {
                     .buttonStyle(.textLink)
             }
         }
-    }
-
-    private func cleanBytes(_ items: [PlanItem]) -> UInt64 {
-        items.reduce(0) { $0 &+ (model.planNumbers.byItem[$1.id] ?? $1.lastKnownBytes) }
     }
 
     /// While it cleans: Stop, as Backup has while it moves.
@@ -109,12 +106,9 @@ struct NextStepBar: View {
         case .waiting:
             bar {
                 HStack(spacing: Kit.Space.regular) {
-                    Button {
+                    DeleteForGoodButton(title: after.includesOldTrash ? UIText.BottomBar.emptyTrash : UIText.BottomBar.deletePermanently) {
                         model.emptyNow()
-                    } label: {
-                        Text(after.includesOldTrash ? UIText.BottomBar.emptyTrash : UIText.BottomBar.deletePermanently)
                     }
-                    .buttonStyle(GoButton())
                     Button(after.things.isEmpty ? UIText.BottomBar.cancel : UIText.Shared.undo) { model.undoClean() }
                         .buttonStyle(SoftButton())
                         .fixedSize()
@@ -135,7 +129,7 @@ struct NextStepBar: View {
         case .emptying:
             bar {
                 Button(after.includesOldTrash ? UIText.BottomBar.emptyTrash : UIText.BottomBar.deletePermanently) {}
-                    .buttonStyle(GoButton())
+                    .buttonStyle(GoButton(kind: .deletes))
                     .disabled(true)
             }
         case .done:

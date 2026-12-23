@@ -70,6 +70,9 @@ struct WinRow: Identifiable, Equatable {
     /// What Select recommended takes: safe without a second thought, and not in use right now.
     var isRecommended: Bool { isQuick && inUse == nil && isPlannable }
 
+    /// Whether there's anything to open: what it holds, or where it is.
+    var hasContents: Bool { !nodes.isEmpty || !extraPaths.isEmpty }
+
     var isPlannable: Bool { action == .trash || action == .uninstall || action == .emptyTrash }
     /// What this could give back, counting another copy of the same files if there is one.
     var gain: UInt64 { otherCopies.isEmpty ? bytes : paperBytes }
@@ -153,6 +156,7 @@ enum JustListed {
 
 enum Wins {
     private static let smallestRow: UInt64 = 50_000_000
+    private static let headroomID = "local.headroom.app"
     /// Junk shows from this little: clearing it is about tidying as much as space.
     private static let smallestJunk: UInt64 = 1_000_000
     /// A download that hasn't moved for this long isn't going to finish.
@@ -160,7 +164,16 @@ enum Wins {
     private static let unfinishedEndings: Set<String> = ["crdownload", "download", "part", "partial", "opdownload"]
     static let smallerCachesID = "group:smaller-caches"
 
+    /// The name of Squirrel's updater, which is inside many apps and has a cache of its own next to its app's.
+    private static let updaterEnding = ".ShipIt"
+
+    /// What a cache folder is a cache of: an app, or the updater inside one.
+    static func cacheOwner(forFolder name: String) -> String {
+        name.hasSuffix(updaterEnding) ? UIText.RingNames.updater(of: appName(forFolder: name)) : appName(forFolder: name)
+    }
+
     static func appName(forFolder name: String) -> String {
+        if name.hasSuffix(updaterEnding), name.count > updaterEnding.count { return appName(forFolder: String(name.dropLast(updaterEnding.count))) }
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: name) {
             return Titles.withoutAppEnding(FileManager.default.displayName(atPath: url.path))
         }
@@ -224,6 +237,8 @@ enum Wins {
             if rule.box == .trash { trashNode = id; continue }
             // macOS's own caches can be in use by parts of the system that can't be asked to quit.
             if rule.namedByBundleID && (tree.rawName(id).hasPrefix("com.apple.") || macOSCaches.contains(tree.rawName(id))) { continue }
+            // Headroom's own: it's open for as long as you're looking, so it could only ever be held back.
+            if rule.namedByBundleID, tree.rawName(id) == headroomID { continue }
             // Named like a project's environment, but it isn't one: Python itself has a folder called venv.
             if let marker = rule.marker, let path = tree.path(id),
                 !JustLooked.answer(path + "/" + marker, { FileManager.default.fileExists(atPath: path + "/" + marker) })
@@ -336,7 +351,7 @@ enum Wins {
         var subtitle = DiskTree.friendly(parentPath(tree, id))
         var bundle = rule.appBundleID
         if rule.namedByBundleID {
-            title = UIText.RingNames.appCache(appName(forFolder: shown))
+            title = UIText.RingNames.appCache(cacheOwner(forFolder: shown))
             if folder.contains(".") { bundle = folder }
         } else if rule.usesFolderName {
             // A bare version number means nothing on its own.

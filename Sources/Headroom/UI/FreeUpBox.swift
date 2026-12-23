@@ -24,7 +24,7 @@ struct BoxView: View {
     private var showsAll: Bool { model.boxesListedInFull.contains(box.id) }
     private var color: Color { box.color.swiftUI }
     private var isLit: Bool {
-        isHovered || model.litBox.isLit(box.id) || model.cursorRow == box.id || (model.recommendedHot && !box.recommended.isEmpty)
+        isHovered || model.litBox.isLit(box.id) || model.listCursor.isLit(box.id) || (model.recommendedHot && !box.recommended.isEmpty)
     }
 
     private var thing: NamedThing {
@@ -37,16 +37,8 @@ struct BoxView: View {
         // Worked out once for the heading: its size, its line and its button all ask.
         let short = state == .none ? nil : model.shortfall(of: box)
         return BoxHead(title: box.title, isLarge: !nested) {
-            // A category is a heading that opens, in its own colour. What's ticked is the things inside it.
-            DisclosureChevron(isOpen: isOpen, isLarge: !nested)
-                .foregroundStyle(color.opacity(isLit || isOpen ? 1 : 0.8))
-                .frame(width: BoxInset.mark(large: !nested), height: BoxInset.mark(large: !nested))
+            if box.hasTick { tick(state) }
         } value: {
-            if state != .none {
-                // Something in here is selected: all of it, or part. The same tick as the things inside, small.
-                TickMark(state: state, color: color, size: nested ? 11 : 12)
-                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
-            }
             size(state, short)
         } line: {
             detail(state, short)
@@ -57,6 +49,10 @@ struct BoxView: View {
                 }
                 .buttonStyle(.pill(nil, size: .small))
                 .help(UIText.Inspector.FreeUp.includeOtherCopiesHelp)
+            }
+            // The arrow every row that opens has. A click anywhere else on the box does the same.
+            DisclosureButton(isOpen: isOpen, isLit: isLit, help: (UIText.Inspector.FreeUp.hideContents, UIText.Inspector.FreeUp.showContents)) {
+                openOrClose()
             }
         } bar: {
             if !box.isShortlist {
@@ -89,7 +85,7 @@ struct BoxView: View {
         .accessibilityValue(isOpen ? UIText.VoiceOver.boxOpen : UIText.VoiceOver.boxClosed)
         .accessibilityAction { openOrClose() }
         .accessibilityActions {
-            if !box.isShortlist {
+            if box.hasTick {
                 Button((model.rowStates[box.id] ?? .none) == .all ? UIText.Inspector.FreeUp.deselectAllInBox : UIText.Inspector.FreeUp.selectAllInBox)
                 {
                     model.toggle(box)
@@ -97,14 +93,28 @@ struct BoxView: View {
             }
             if short != nil { Button(UIText.Inspector.FreeUp.includeOtherCopies) { model.includeOtherCopies(of: box) } }
         }
+        .help(box.help ?? "")
         .named(thing, in: model)
         .animation(.easeOut(duration: 0.14), value: isLit)
     }
 
     private func openOrClose() {
-        Motion.animate(.snappy(duration: 0.2)) {
-            if isOpen { model.openBoxes.remove(box.id) } else { model.openBoxes.insert(box.id) }
+        model.dropCursor()
+        model.toggleOpen(box)
+    }
+
+    /// All of the box at once, but what's in use.
+    private func tick(_ state: TickState) -> some View {
+        Button {
+            model.dropCursor()
+            Motion.animate(.snappy(duration: 0.18)) { model.toggle(box) }
+        } label: {
+            TickMark(state: state, color: color, size: BoxInset.mark(large: !nested), isLit: isLit)
+                // Pressed over a little more than the tick, so a click a few points off doesn't open the box instead.
+                .contentShape(HitArea(width: 32, height: 30))
         }
+        .buttonStyle(.plain)
+        .help(state != .all && box.rowsATickTakes.count < box.rows.count ? UIText.Inspector.FreeUp.skipsHelp : "")
     }
 
     @ViewBuilder
@@ -155,22 +165,6 @@ struct BoxView: View {
         }
     }
 
-    /// Everything in the category at once, said in so many words, for when that's what you mean. It skips what's in use.
-    private var selectAll: some View {
-        let all = (model.rowStates[box.id] ?? .none) == .all
-        return HStack {
-            Spacer(minLength: 0)
-            Button(all ? UIText.Inspector.FreeUp.deselectAllInBox : UIText.Inspector.FreeUp.selectAllInBox) {
-                Motion.animate(.snappy(duration: 0.18)) { model.toggle(box) }
-            }
-            .buttonStyle(.textLink)
-            .help(box.rowsATickTakes.count < box.rows.count ? UIText.Inspector.FreeUp.skipsHelp : "")
-        }
-        .padding(.trailing, Kit.rowInset)
-        .padding(.top, Kit.Space.hairline)
-        .padding(.bottom, Kit.Space.tight)
-    }
-
     @ViewBuilder
     private var inside: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -178,17 +172,17 @@ struct BoxView: View {
                 let most = max(box.kids.map(\.bytes).max() ?? 1, 1)
                 ForEach(box.kids) { kid in
                     BoxView(model: model, box: kid, scale: most, nested: true)
+                        .id(kid.id)
                 }
             } else {
-                if box.rows.count > 1, !box.isShortlist { selectAll }
-                let limit = showsAll ? box.rows.count : 10
-                let shown = Array(box.rows.prefix(limit))
+                let shown = box.listed(inFull: showsAll)
                 let forms = ListNames.forms(shown.map(\.title))
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, row in
                     ThingRow(model: model, row: row, color: box.color, box: box, titles: forms[index])
+                        .id(ListStop.id(of: row, in: box))
                 }
-                if box.rows.count > limit {
-                    let rest = box.rows.dropFirst(limit)
+                if box.rows.count > shown.count {
+                    let rest = box.rows.dropFirst(shown.count)
                     Button(UIText.Inspector.moreWithSize(rest.count, formatBytes(rest.reduce(UInt64(0)) { $0 &+ $1.gain }))) {
                         Motion.animate(.snappy(duration: 0.2)) { _ = model.boxesListedInFull.insert(box.id) }
                     }
@@ -199,7 +193,7 @@ struct BoxView: View {
                 }
             }
         }
-        // The things start where the box's arrow ends: a thing's tick, past its own edge, comes right after the arrow's slot.
+        // The things start where the box's tick ends: a thing's tick, past its own edge, comes right after the box's slot.
         .padding(.leading, BoxInset.edge(large: !nested) + BoxInset.mark(large: !nested) - BoxInset.edge(large: false))
         .padding(.top, Kit.Space.hairline)
         .padding(.bottom, 3)

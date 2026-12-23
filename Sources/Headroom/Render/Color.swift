@@ -124,7 +124,7 @@ func freesText(_ bytes: UInt64, on place: String? = nil) -> String {
 }
 
 func formatCount(_ n: Int) -> String {
-    if n >= 1_000_000 { return UIText.Shared.countMillions(String(format: "%.1f", Double(n) / 1_000_000)) }
+    if n >= 1_000_000 { return UIText.Shared.countMillions(SunburstFormat.decimal(Double(n) / 1_000_000, places: 1)) }
     if n >= 10_000 { return UIText.Shared.countThousands(n / 1000) }
     return n.formatted()
 }

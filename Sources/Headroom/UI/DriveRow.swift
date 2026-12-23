@@ -53,7 +53,7 @@ private struct DriveCapsuleLabel: View {
             }
             Image(systemName: "chevron.up.chevron.down")
                 .font(.system(size: 8, weight: .bold))
-                .foregroundStyle(.white.opacity(0.4))
+                .foregroundStyle(Kit.Text.faint)
         }
         .padding(.leading, 12)
         .padding(.trailing, 10)

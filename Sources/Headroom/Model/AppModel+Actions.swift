@@ -139,8 +139,19 @@ extension AppModel {
             list.append(ThingAction(title: UIText.Shared.delete, symbol: "trash", startsGroup: true, submenu: deleting))
         }
         if node != 0, let raw = tree.path(node), Safety.canTrash(raw) {
-            for disk in otherDisks(for: raw) {
+            let disks = otherDisks(for: raw), away = disks.filter { !$0.isPluggedIn }
+            for disk in disks where disk.isPluggedIn {
                 add(UIText.Shared.moveTo(disk.name), "externaldrive") { self.planMove(node: node, to: disk) }
+            }
+            if !away.isEmpty {
+                let names = away.map { disk in
+                    ThingAction(
+                        title: disk.name, symbol: "externaldrive.badge.xmark", run: stillThisScan(tree) { self.planMove(node: node, to: disk) })
+                }
+                let forget = ThingAction(
+                    title: UIText.ContextMenu.forgetTheseDisks, symbol: "minus.circle", startsGroup: true,
+                    run: { [weak self] in self?.forgetDisksAway() })
+                list.append(ThingAction(title: UIText.ContextMenu.moveToNotConnected, symbol: "externaldrive", submenu: names + [forget]))
             }
         }
         return list

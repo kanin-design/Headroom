@@ -19,14 +19,23 @@ public enum SunburstFormat {
         }
         let text: String
         if index == 0 || value >= 99.95 {
-            text = String(format: "%.0f", value)
+            text = decimal(value, places: 0)
         } else if value >= 9.995 {
-            text = String(format: "%.1f", value)
+            text = decimal(value, places: 1)
         } else {
-            text = String(format: "%.2f", value)
+            text = decimal(value, places: 2)
         }
         return (text, units[index])
     }
+
+    /// A number with this many decimals, with the decimal sign of where you are, as the Finder writes its sizes.
+    public static func decimal(_ value: Double, places: Int) -> String {
+        let text = String(format: "%.\(places)f", value)
+        return decimalSign == "." ? text : text.replacingOccurrences(of: ".", with: decimalSign)
+    }
+
+    /// "." or ",", by the region this Mac is set to.
+    public static let decimalSign = Locale.current.decimalSeparator ?? "."
 
     private static let units = SunburstText.Sizes.units
 }

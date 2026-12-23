@@ -426,10 +426,11 @@ final class ChartTests: XCTestCase {
     func testSizesAreWrittenInThreeDigits() {
         XCTAssertEqual(SunburstFormat.bytes(0), "0 B")
         XCTAssertEqual(SunburstFormat.bytes(999), "999 B")
-        XCTAssertEqual(SunburstFormat.bytes(3_200_000_000), "3.20 GB")
-        XCTAssertEqual(SunburstFormat.bytes(92_000_000_000), "92.0 GB")
+        let sign = SunburstFormat.decimalSign
+        XCTAssertEqual(SunburstFormat.bytes(3_200_000_000), "3\(sign)20 GB")
+        XCTAssertEqual(SunburstFormat.bytes(92_000_000_000), "92\(sign)0 GB")
         XCTAssertEqual(SunburstFormat.bytes(812_000_000), "812 MB")
-        XCTAssertEqual(SunburstFormat.bytes(999_500_000), "1.00 GB", "what would round to four digits takes the next unit")
-        XCTAssertEqual(SunburstFormat.bytes(UInt64.max), "18.4 EB")
+        XCTAssertEqual(SunburstFormat.bytes(999_500_000), "1\(sign)00 GB", "what would round to four digits takes the next unit")
+        XCTAssertEqual(SunburstFormat.bytes(UInt64.max), "18\(sign)4 EB")
     }
 }

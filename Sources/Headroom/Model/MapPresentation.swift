@@ -62,14 +62,15 @@ struct RingGeometry: Equatable {
             center: CGPoint(x: usable / 2, y: top + height / 2), radius: radius, mapWidth: usable, windowHeight: size.height, top: top)
     }
 
-    /// Room at each side of the ring for the names around it, as the map gets wider: 40 points up to 700, then up by half of
-    /// each point to 100 at 820 (the names at the sides need more than 100), then more slowly to 168 at 1040 and after.
+    /// Room at each side of the ring for the names around it, as the map gets wider: 40 points up to 676, then up by half of
+    /// each point to 102 at 800, the narrowest the map gets beside the inspector (the names at the sides need more than
+    /// 100), then more slowly to 168 at 1040 and after.
     /// It never grows faster than half the width does, so the ring never gets smaller as the window gets wider, and it
     /// changes size smoothly, with no jump as the inspector slides or its edge is dragged.
     static func sideRoom(mapWidth width: CGFloat) -> CGFloat {
-        if width <= 700 { return 40 }
-        if width <= 820 { return 40 + (width - 700) / 2 }
-        if width <= 1040 { return 100 + (width - 820) * 68 / 220 }
+        if width <= 676 { return 40 }
+        if width <= 800 { return 40 + (width - 676) / 2 }
+        if width <= 1040 { return 102 + (width - 800) * 66 / 240 }
         return 168
     }
 }

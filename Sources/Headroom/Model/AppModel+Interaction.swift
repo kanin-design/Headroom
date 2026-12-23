@@ -26,6 +26,8 @@ extension AppModel {
         }
         let index = pointed.piece
         let p = layout.pieces[index]
+        // What's lit while the card is open is what the card is about, not what the pointer is on.
+        if look == nil { pointerTookOver(onMap: true) }
         // The list says so too: one set of data, shown two ways.
         if mode == .freeUp, let at = reclaim?.rowIndex(of: p.node), let id = reclaim?.rowIDs[at] {
             litRow.light(id)
@@ -119,9 +121,9 @@ extension AppModel {
         return true
     }
 
-    /// The map's keys. In Free Up the keyboard steps through the list: nothing here does anything until you clean.
+    /// The map's keys, which are the list's too: ↓ and ↑ step through whichever list is on screen.
     func mapKey(_ event: NSEvent) -> Bool {
-        if mode == .freeUp, handlePlanKey(event) { return true }
+        if handleListKey(event) { return true }
         // Escape and Delete are the chart's: they go back, through `onBack`.
         switch event.keyCode {
         case 49:  // space selects; with shift, the card
@@ -148,7 +150,7 @@ extension AppModel {
             }
             return HoverInfo(
                 pieceIndex: index, node: p.node, title: displayName(piece: p), bytes: p.size, share: "",
-                note: place.title(drive: pair.driveName))
+                note: place.title(drive: pair.driveName, source: pair.source))
         }
         // A moved file, drawn from its note: where it is now.
         if !p.isSmaller, let ghost = tree.ghosts[p.node], tree.isGhost(p.node) {
@@ -167,7 +169,7 @@ extension AppModel {
         let n = tree.nodes[Int(p.node)]
         let base = tree.totals[Int(focus)]
         let percent = base > 0 ? Double(p.size) / Double(base) * 100 : 0
-        let percentText = percent >= 10 ? String(format: "%.0f%%", percent) : String(format: "%.1f%%", percent)
+        let percentText = SunburstFormat.decimal(percent, places: percent >= 10 ? 0 : 1) + "%"
         var share = focus == 0 ? UIText.Middle.shareOfDisk(percentText) : UIText.Middle.shareOf(percentText, ringName(focus))
         if tree.isPartial, !p.isSmaller {
             if p.node == tree.hidden { share = UIText.Middle.notScannedYet } else if tree.isStillGrowing(p.node) { share = UIText.Middle.soFar }
@@ -300,7 +302,8 @@ extension AppModel {
             // A half is that side alone: the Mac's map, or the drive's backup folder. The middle goes back to both.
             if p.node == pair.macSide || p.node == pair.driveSide {
                 if tree.totals[Int(p.node)] == 0 {
-                    showTip(p.node == pair.driveSide ? UIText.Messages.nothingHereOn(pair.driveName) : UIText.Messages.nothingHereOnThisMac)
+                    showTip(
+                        p.node == pair.driveSide ? UIText.Messages.nothingHereOn(pair.driveName) : UIText.Messages.nothingHereOn(pair.source.inText))
                 } else {
                     zoom(into: p.node, from: p)
                 }
@@ -393,6 +396,7 @@ extension AppModel {
     func setView(_ new: Lens) {
         guard !new.isAction, new != view else { return }
         closeLook()
+        dropCursor()
         view = new
         // A search for duplicates carries on in another view, so coming back to Copies doesn't start it again.
         rememberWindow()
@@ -417,6 +421,7 @@ extension AppModel {
     func setMode(_ new: Lens) {
         guard new.isAction, new != mode else { return }
         closeLook()
+        dropCursor()
         mode = new
         rememberWindow()
         selected = nil

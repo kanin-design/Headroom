@@ -44,7 +44,7 @@ extension AppModel {
         // Opening a row sends the ring into its folder so its files can be seen. The list you opened it in stays put.
         var focus = focus
         if expandedRow != nil, let opened = expandedFocus, tree.isInside(focus, opened) { focus = focusBeforeExpanding ?? focus }
-        var page = Sections.boxes(from: suggestions.sections, tree: tree, focus: focus, kept: kept)
+        var page = Sections.boxes(from: suggestions.sections, others: suggestions.others, tree: tree, focus: focus, kept: kept)
         // While a clean is waiting to be emptied, the Trash is that step, not one more suggestion.
         if afterClean != nil {
             for at in page.indices { page[at].rows.removeAll { $0.action == .emptyTrash } }
@@ -52,8 +52,7 @@ extension AppModel {
         }
         page.insert(contentsOf: pickedByHand(in: tree, besides: page.flatMap(\.rows)), at: 0)
         boxes = page
-        let others = suggestions.others.compactMap { kept.contains($0.id) ? nil : Sections.scoped($0, tree: tree, focus: focus) }
-        shownRows = page.flatMap(\.rows) + others
+        shownRows = page.flatMap(\.rows)
         rowsOfferingOtherCopies = Set(shownRows.filter { $0.otherCopiesTitle != nil }.map(\.id))
         rowOfNode = [:]
         for (at, row) in shownRows.enumerated() {
@@ -204,6 +203,14 @@ extension AppModel {
         Motion.animate(.easeOut(duration: 0.14)) {
             chart.namer = HeadroomNames(model: self, only: picks.prefix(7).map(\.name))
         }
+    }
+
+    /// The same with nothing to put out: the ring has let go of the list's light already.
+    func forgetPointing() {
+        pointingTask?.cancel()
+        if let lit = pointing?.lit { _ = panelLight.release(lit) }
+        pointing = nil
+        Motion.animate(.easeOut(duration: 0.16)) { chart.namer = HeadroomNames(model: self) }
     }
 
     /// The pointer left the box or row `id` in the panel. What it pointed at goes, unless something else is pointed at by

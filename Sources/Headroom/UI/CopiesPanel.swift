@@ -7,9 +7,6 @@ import SwiftUI
 struct CopiesPanel: View {
     let model: AppModel
 
-    /// The most rows of copies shown before saying how many more there are.
-    private static let most = 60
-
     var body: some View {
         let groups = model.copyGroupsHere
         let sets = groups.filter { $0.kind == .duplicate }
@@ -18,19 +15,25 @@ struct CopiesPanel: View {
         let scale = max(sets.map(\.back).max() ?? 1, 1)
         ScrollView {
             VStack(alignment: .leading, spacing: Kit.Space.hairline) {
-                // A clean of duplicates is a clean like Free Up's, and shows as one.
-                FreeUpTopCard(model: model, showsSelection: false)
-                summary(sets)
-                    .padding(.horizontal, Kit.rowInset)
-                    .padding(.top, 3)
-                    .padding(.bottom, 9)
-                let shown = Array(sets.prefix(Self.most))
+                // The button at the bottom cleans all that's selected, so what that is shows here as it does in Free Up.
+                FreeUpTopCard(model: model)
+                NeedsALook(model: model)
+                if model.hasFullAccess {
+                    summary(sets)
+                        .padding(.horizontal, Kit.rowInset)
+                        .padding(.top, 3)
+                        .padding(.bottom, 9)
+                } else {
+                    AccessNote(model: model)
+                }
+                let shown = model.copySetsListed
                 let forms = ListNames.forms(shown.map(\.title))
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, set in
                     CopySetRow(model: model, group: set, scale: scale, titles: forms[index])
+                        .id(set.id)
                 }
-                if sets.count > Self.most {
-                    MoreLine(text: UIText.Inspector.moreSmaller(sets.count - Self.most))
+                if sets.count > shown.count {
+                    MoreLine(text: UIText.Inspector.moreSmaller(sets.count - shown.count))
                         .padding(.horizontal, Kit.rowInset)
                         .padding(.bottom, Kit.Space.small)
                 }
@@ -78,7 +81,6 @@ struct CopiesPanel: View {
     }
 
     private func sentence(_ sets: [CopyGroup]) -> String {
-        if !model.hasFullAccess { return UIText.Shared.needsFullDiskAccess }
         if model.tree?.isPartial != false { return UIText.Shared.waitingForScan }
         guard model.copies != nil else { return UIText.Inspector.Copies.lookingForDuplicates }
         let back = sets.reduce(UInt64(0)) { $0 &+ $1.back }

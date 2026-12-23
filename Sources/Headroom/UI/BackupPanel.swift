@@ -11,12 +11,10 @@ struct BackupPanel: View {
     @State private var driveFiles: [DriveFile] = []
     @State private var asksDriveFiles = false
 
-    /// The most files a list here shows before saying how many more.
-    private static let most = 80
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Kit.Space.section) {
+                if model.view == .changes { ChangesList(model: model) }
                 header
                 // What's selected turns into the run's card while it's moved, in the same place. Once the run is over, what's
                 // still selected (a file that failed, or something picked since) is back under it, with what can be done.
@@ -126,7 +124,8 @@ struct BackupPanel: View {
                 BackupPickList(
                     picks: files.map { file in
                         BackupPick(
-                            path: file.path, title: file.title, bytes: file.bytes, warning: nil, help: file.place.title(drive: file.driveName),
+                            path: file.path, title: file.title, bytes: file.bytes, warning: nil,
+                            help: file.place.title(drive: file.driveName, source: model.sourceName),
                             deselect: { model.deselectDriveFile(file) }, keep: nil)
                     }, enabled: !model.isCleaning, openAtFirst: model.drivePicksOpen,
                     deselect: { picks in
@@ -186,7 +185,9 @@ struct BackupPanel: View {
                 .padding(.leading, Kit.rowInset)
                 .padding(.bottom, Kit.Space.small)
             }
-            if rows.isEmpty {
+            if !model.hasFullAccess {
+                AccessNote(model: model)
+            } else if rows.isEmpty {
                 // Big files that are all selected, or on the drive already, leave nothing else to list.
                 EmptyNote(
                     title: model.workTree?.isPartial == true
@@ -194,7 +195,7 @@ struct BackupPanel: View {
                         : model.backupCandidates().isEmpty
                             ? UIText.Inspector.Backup.noFilesOverHere(formatBytes(BackupState.smallest)) : UIText.Inspector.Backup.nothingElseHere)
             }
-            let shown = Array(rows.prefix(Self.most))
+            let shown = Array(rows.prefix(BackupState.mostListed))
             let names = model.workTree.map { tree in shown.map { tree.name($0) } } ?? []
             let forms = Dictionary(zip(shown, ListNames.forms(names)), uniquingKeysWith: { a, _ in a })
             if !shown.isEmpty {
@@ -221,14 +222,21 @@ struct BackupPanel: View {
             title: tree?.name(node) ?? "", titles: titles,
             detail: line(folders[0]), details: folders.map(line),
             trailing: formatBytes(tree?.totals[Int(node)] ?? 0),
-            onTap: model.isCleaning ? nil : { model.selectForBackup([visible]) }
+            isLit: model.listCursor.isLit(ListStop.id(ofFile: node)),
+            onTap: model.isCleaning
+                ? nil
+                : {
+                    model.dropCursor()
+                    model.selectForBackup([visible])
+                }
         ) {
             TickMark(false, color: Kit.blue)
                 .help(UIText.Inspector.Backup.select)
         }
+        .id(ListStop.id(ofFile: node))
         .contextMenu {
             Button(UIText.Shared.showInFinder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: visible)]) }
-            Button(UIText.Inspector.Backup.keepOnMac) { model.keepOnMac(visible, true) }
+            Button(UIText.Inspector.Backup.keepOn(model.sourceName.inAction)) { model.keepOnMac(visible, true) }
         }
     }
 
@@ -257,7 +265,7 @@ struct BackupPanel: View {
                     .help(UIText.Inspector.Backup.verifyAllHelp)
                     .padding(.leading, Kit.rowInset)
                     .padding(.bottom, Kit.Space.tight)
-                let shown = Array(model.movedNotes.prefix(Self.most))
+                let shown = Array(model.movedNotes.prefix(BackupState.mostListed))
                 let forms = Dictionary(zip(shown.map(\.notePath), ListNames.forms(shown.map(\.name))), uniquingKeysWith: { a, _ in a })
                 LongRows(shown, id: \.notePath, name: "backup.moved", in: model) { note in
                     movedRow(note, titles: forms[note.notePath] ?? [])
@@ -312,7 +320,7 @@ struct BackupPanel: View {
     private var kept: some View {
         let keep = model.backup.keep
         if !keep.isEmpty {
-            Fold(title: UIText.Inspector.Backup.keptOnMac, count: "\(keep.count)", isOpen: model.fold("keptOnMac")) {
+            Fold(title: UIText.Inspector.Backup.keptOn(model.sourceName.inAction), count: "\(keep.count)", isOpen: model.fold("keptOnMac")) {
                 ForEach(keep.prefix(KeptLine.most), id: \.self) { path in
                     KeptLine(title: DiskTree.friendly(path)) { model.keepOnMac(path, false) }
                 }
@@ -331,9 +339,12 @@ private struct PairLegend: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if !pair.online {
-                Text(pair.readAt.map { UIText.Inspector.Backup.lastRead(LastUse.ago($0, now: Date())) } ?? UIText.Inspector.Backup.notReadYet)
-                    .font(Kit.Font.detail)
-                    .foregroundStyle(Kit.amber)
+                Text(
+                    pair.readAt.map { UIText.Inspector.Backup.lastRead(pair.driveName, LastUse.ago($0, now: Date())) }
+                        ?? UIText.Inspector.Backup.notReadYet(pair.driveName)
+                )
+                .font(Kit.Font.detail)
+                .foregroundStyle(Kit.amber)
             }
             ForEach(PairPlace.allCases, id: \.self) { place in
                 if let count = pair.counts[place], count.files > 0 {
@@ -344,14 +355,14 @@ private struct PairLegend: View {
                                 .fill(Color(linearP3: place.colour))
                                 .frame(width: 8, height: 8)
                         }
-                        Text(place.title(drive: pair.driveName))
+                        Text(place.title(drive: pair.driveName, source: pair.source))
                             .font(Kit.Font.detail)
                             .foregroundStyle(Kit.Text.secondary)
                         if place == .onlyMac {
                             Button(UIText.Inspector.Backup.select) { model.selectOnlyOnMac() }
                                 .buttonStyle(.textLink(Kit.blue))
                                 .disabled(model.isCleaning)
-                                .help(UIText.Inspector.Backup.selectOnlyOnThisMacHelp)
+                                .help(UIText.Inspector.Backup.selectOnlyOnHelp(pair.source.inText))
                         }
                         Spacer(minLength: Kit.Space.medium)
                         Text(UIText.Inspector.Backup.filesAndSize(count.files, formatBytes(count.bytes)))

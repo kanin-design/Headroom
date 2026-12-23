@@ -82,7 +82,8 @@ it being suggested, and Move sends it to another disk instead.
 Changes colours each folder and file by how much of it is new or changed since the last scan, or in the last 24 hours,
 7 days or 30 days: red for a little, yellow for all of it. The centre shows how much free space changed. Untouched shows
 the opposite, what hasn't changed in 1 month, 3 months or 1 year: deep blue for a little, pale blue for all of it. An
-app you opened, a film you watched or a game you played counts as touched, however old its files are.
+app you opened, a film you watched or a game you played counts as touched, however old its files are. The inspector lists
+the folders and files that grew and shrank the most.
 
 ### Copies
 
@@ -212,10 +213,14 @@ certificate, so Full Disk Access survives rebuilds.
 | ⌘Z | Undo the last Move to Trash or clean |
 | ⌘R | Rescan at full speed |
 | Hold ⌥ in Free Up | Preview the disk after cleaning |
-| ↓ ↑ in Free Up | Move through the list. Then ⌫ ticks, K keeps, M moves to another disk, Space opens Quick Look, Return cleans |
+| ↓ ↑ | Move through the inspector's list |
+| → ← in the list | Open or close a row |
+| ⌫, K, M in the list | Tick, keep, move to another disk |
+| Space in the list | Quick Look |
+| Return in Free Up's list | Clean |
 
 Keys apply to the item you're pointing to, otherwise to what's selected, otherwise to the folder you're in. In the
-search field, they apply to the lit match.
+inspector's list, they apply to the lit row, and in the search field, to the lit match.
 
 With Reduce Motion on, the map fades between folders instead of zooming. VoiceOver reads the map as a list of what's in
 the folder you're in, largest first.

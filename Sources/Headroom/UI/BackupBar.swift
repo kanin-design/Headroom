@@ -27,7 +27,7 @@ struct BackupBar: View {
                     Text(main.blocked ?? main.title)
                         .lineLimit(1)
                 }
-                .buttonStyle(GoButton(moves: true))
+                .buttonStyle(GoButton(kind: .moves))
                 .disabled(main.blocked != nil || model.isCleaning)
                 .help(main.blocked ?? "")
                 BarSecondRow {
@@ -36,7 +36,7 @@ struct BackupBar: View {
             } else {
                 Button(UIText.Shared.nothingSelected) {}
                     .disabled(true)
-                    .buttonStyle(GoButton(moves: true))
+                    .buttonStyle(GoButton(kind: .moves))
                 BarSecondRow {}
             }
         }

@@ -8,10 +8,10 @@ enum PairPlace: Int, CaseIterable, Codable, Sendable {
     /// On this Mac, and not something Backup moves: under `BackupState.smallest`, or part of macOS or an app.
     case leftOut
 
-    func title(drive: String) -> String {
+    func title(drive: String, source: SourceName = .mac) -> String {
         switch self {
         case .both: UIText.Inspector.Backup.onBoth
-        case .onlyMac: UIText.Inspector.Backup.onlyOnThisMac
+        case .onlyMac: UIText.Inspector.Backup.onlyOn(source.inText)
         case .onlyDrive: UIText.Inspector.Backup.onlyOn(drive)
         case .moved: UIText.Inspector.Backup.movedTo(drive)
         case .differs: UIText.Inspector.Backup.differentOnEach
@@ -67,6 +67,8 @@ struct PairPicture {
     let macPath: String
     let drivePath: String
     let driveName: String
+    /// What the Mac's half is called.
+    let source: SourceName
     let places: [UInt32: PairPlace]
     /// What's backed up: each file that's on both halves, or was moved to the drive, and each folder that's all such files.
     let backedUp: Set<UInt32>
@@ -215,21 +217,22 @@ struct PairPicture {
 
     /// An online comparison reads the drive. An offline one uses the last complete listing for that identity.
     static func build(
-        real: DiskTree, macFolder: UInt32, macPath: String, drivePath: String, driveName: String, notes: [MovedNote],
+        real: DiskTree, macFolder: UInt32, macPath: String, drivePath: String, driveName: String, source: SourceName = .mac, notes: [MovedNote],
         ghosts: Bool, online: Bool = true, listingDrive: DriveInfo? = nil, stop: LockedFlag? = nil
     ) -> PairPicture? {
         guard stop?.value != true, Int(macFolder) < real.count else { return nil }
         let builder = Builder()
-        let root = builder.add(parent: 0, name: UIText.RingNames.bothDisks(driveName), flags: NodeFlag.synthetic | NodeFlag.directory, isRoot: true)
+        let root = builder.add(
+            parent: 0, name: UIText.RingNames.bothDisks(source.title, driveName), flags: NodeFlag.synthetic | NodeFlag.directory, isRoot: true)
         // At the top of the disk the Mac's half is the disk itself, named as the map's own top is, so paths read from it are real.
         let mac = builder.add(parent: root, name: macPath == "/" ? "" : macPath, flags: NodeFlag.anchor | NodeFlag.directory | NodeFlag.projects)
         let drive = builder.add(parent: root, name: drivePath, flags: NodeFlag.anchor | NodeFlag.directory)
         let tree = builder.tree
-        tree.displayNames[mac] = UIText.Shared.thisMac
+        tree.displayNames[mac] = source.title
         tree.displayNames[drive] = driveName
         tree.free = builder.add(parent: root, name: UIText.RingNames.free, flags: NodeFlag.synthetic | NodeFlag.free)
         tree.hidden = builder.add(parent: root, name: UIText.RingNames.hidden, flags: NodeFlag.synthetic | NodeFlag.hidden)
-        tree.volumeName = UIText.RingNames.bothDisks(driveName)
+        tree.volumeName = UIText.RingNames.bothDisks(source.title, driveName)
         tree.rootPath = macPath
         tree.scanID = UUID()
 
@@ -501,7 +504,8 @@ struct PairPicture {
         for (rel, file) in driveFiles { indexDrive(rel, node: file.node) }
         let picture = PairPicture(
             tree: tree, macSide: mac, driveSide: drive, macPath: macPath, drivePath: drivePath, driveName: driveName,
-            places: places, backedUp: backedUp, counts: counts, macBytes: macTotal &- min(ghostBytes, macTotal), driveBytes: tree.totals[Int(drive)],
+            source: source, places: places, backedUp: backedUp, counts: counts, macBytes: macTotal &- min(ghostBytes, macTotal),
+            driveBytes: tree.totals[Int(drive)],
             driveSizes: driveFiles.reduce(into: [:]) { $0[$1.value.node] = $1.value.size }, macFiles: macFiles.values.map(\.node),
             online: online, readAt: readAt, realFolder: macFolder, realOf: realOfNode, macByKey: KeyTable(macByKey), driveByKey: KeyTable(driveByKey),
             movedRel: ghostRel)

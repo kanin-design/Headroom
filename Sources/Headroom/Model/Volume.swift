@@ -1,6 +1,32 @@
 import Darwin
 import Foundation
 
+/// What Backup calls the disk things are moved from and back to: the Mac, or an external disk by its name.
+struct SourceName: Equatable, Sendable {
+    /// Alone, or first in a sentence: "This Mac".
+    let title: String
+    /// Inside a sentence: "on this Mac".
+    let inText: String
+    /// In an action: "Copy to Mac".
+    let inAction: String
+
+    static let mac = SourceName(title: UIText.Shared.thisMac, inText: UIText.Shared.thisMacInText, inAction: UIText.Shared.macInAction)
+
+    init(disk name: String) { self.init(title: name, inText: name, inAction: name) }
+
+    /// The disk this path is on.
+    init(of path: String) {
+        let parts = path.split(separator: "/", maxSplits: 2)
+        self = parts.count > 1 && parts[0] == "Volumes" ? SourceName(disk: HiddenNames.name(ofDisk: String(parts[1]), isBoot: false)) : .mac
+    }
+
+    private init(title: String, inText: String, inAction: String) {
+        self.title = title
+        self.inText = inText
+        self.inAction = inAction
+    }
+}
+
 /// The numbers the disk itself reports. Everything Headroom draws has to add up to these.
 struct VolumeFacts {
     var name: String
@@ -18,6 +44,8 @@ struct VolumeFacts {
     var vm: UInt64 = 0
     var data: UInt64 = 0
 
+    /// What to call it as the disk Backup moves from.
+    var sourceName: SourceName { isBoot ? .mac : SourceName(disk: shownName) }
     /// What to call this disk on screen. `name` is what it's filed under.
     var shownName: String { HiddenNames.name(ofDisk: name, isBoot: isBoot) }
     var used: UInt64 { capacity > free ? capacity - free : 0 }

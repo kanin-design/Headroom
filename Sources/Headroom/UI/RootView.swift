@@ -5,6 +5,8 @@ struct RootView: View {
     @State private var model = AppModel.shared
     /// How much of the map's top the toolbar covers: the window's top inset, none with the toolbar hidden.
     @State private var toolbarHeight: CGFloat = 0
+    /// How wide the window is, map and inspector.
+    @State private var windowWidth: CGFloat = 0
     @Environment(\.openWindow) private var openWindow
 
     /// The narrowest the map gets beside the inspector: the toolbar over it holds back and forward, the two switches in
@@ -12,6 +14,14 @@ struct RootView: View {
     static let mapMinWidth: CGFloat = 800
     /// The narrowest the inspector gets.
     static let inspectorMinWidth: CGFloat = 340
+    private static let inspectorMaxWidth: CGFloat = 520
+
+    /// The widest the inspector may be in a window this wide: what the narrowest map leaves. Without it, a window narrowed
+    /// past the two kept the inspector as wide as it was, and the content, wider than the window, lost its edges.
+    static func inspectorWidest(in window: CGFloat) -> CGFloat {
+        window == 0 ? inspectorMaxWidth : min(max(window - mapMinWidth, inspectorMinWidth), inspectorMaxWidth)
+    }
+
     /// The narrowest the window gets: with the inspector closed, the map and, at the toolbar's end, the inspector's button
     /// and search; with it open, the narrowest map beside the narrowest inspector, or the screen's width on a screen less
     /// wide than that.
@@ -67,7 +77,10 @@ struct RootView: View {
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { _, width in model.noteInspectorWidth(width) }
                 // From 340 to 520 points wide, opening as wide as you left it. On the inspector's content, or SwiftUI doesn't
                 // see it and the inspector is its own default 270 points wide.
-                .inspectorColumnWidth(min: Self.inspectorMinWidth, ideal: AppModel.savedInspectorWidth, max: 520)
+                .inspectorColumnWidth(
+                    min: Self.inspectorMinWidth, ideal: min(AppModel.savedInspectorWidth, Self.inspectorWidest(in: windowWidth)),
+                    max: Self.inspectorWidest(in: windowWidth)
+                )
                 .toolbar {
                     // Just before the search field, whether the inspector is open or not, as in Apple's apps.
                     ToolbarItem(placement: .primaryAction) {
@@ -83,6 +96,7 @@ struct RootView: View {
         // The window's narrowest, the outermost width it's given, or macOS doesn't see it. With the inspector open neither
         // the map nor the inspector is squeezed: opening it in a narrower window widens the window (`showPanel`).
         .frame(minWidth: Self.windowMinWidth(panelOpen: model.panelOpen))
+        .background { Color.clear.onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { _, width in windowWidth = width } }
         // With Reduce Motion, nothing springs past where it's going, and everything is quick.
         .transaction { transaction in
             if transaction.animation != nil, Motion.isReduced { transaction.animation = .easeInOut(duration: 0.2) }

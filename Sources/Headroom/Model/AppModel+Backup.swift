@@ -31,10 +31,13 @@ extension AppModel {
 
     func saveBackup() {
         guard !HiddenNames.isOn else { return }
-        BackupStore.save(backup) { [weak self] name in
-            self?.showTip(UIText.Inspector.Backup.couldntWrite(name), for: 8)
+        BackupStore.save(backup) { [weak self] _ in
+            self?.showTip(UIText.Messages.couldntSaveSelection, for: 8)
         }
     }
+
+    /// What the disk on screen is called as the one things are moved from.
+    var sourceName: SourceName { volume?.sourceName ?? .mac }
 
     // MARK: Drives
 
@@ -234,6 +237,9 @@ extension AppModel {
             return !backup.has(PathMath.visible(path)) && !isBackedUp(path)
         }
     }
+
+    /// The files the list shows: past the first eighty, it says how many more there are.
+    var backupFilesListed: [UInt32] { Array(backupCandidatesWaiting().prefix(BackupState.mostListed)) }
 
     /// Files in the folder you're in that Backup offers: at least `BackupState.smallest`, yours to move, and at least as old as
     /// the age chosen. Largest first.
@@ -517,7 +523,7 @@ extension AppModel {
                 BackupAction(
                     kind: .copy, title: UIText.Inspector.Backup.copyTo(drive), files: going.count, bytes: goingBytes, blocked: ready.problem,
                     partial: going.count < items.count))
-            out.append(BackupAction(kind: .keep, title: UIText.Inspector.Backup.keepOnMac, files: items.count, bytes: bytes))
+            out.append(BackupAction(kind: .keep, title: UIText.Inspector.Backup.keepOn(sourceName.inAction), files: items.count, bytes: bytes))
         }
         let picks = driveSelection
         if let first = picks.first {
@@ -526,7 +532,8 @@ extension AppModel {
             if !back.isEmpty {
                 out.append(
                     BackupAction(
-                        kind: .copyToMac, title: UIText.Inspector.Backup.copyToMac, files: back.count, bytes: back.reduce(0) { $0 &+ $1.bytes },
+                        kind: .copyToMac, title: UIText.Inspector.Backup.copyBack(to: sourceName.inAction), files: back.count,
+                        bytes: back.reduce(0) { $0 &+ $1.bytes },
                         blocked: unplugged,
                         partial: back.count < picks.count))
             }

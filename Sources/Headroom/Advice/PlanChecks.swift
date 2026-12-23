@@ -214,6 +214,15 @@ enum PlanChecks {
         item.paths.contains { PathMath.isInside(path, $0) } && !item.excluded.contains { PathMath.isInside(path, $0) }
     }
 
+    /// Which of these a check would hold back because their app is open, or something is using all of it.
+    static func inUse(_ items: [PlanItem], runningApps: [RunningApp]) -> Set<String> {
+        let open = OpenFiles.snapshot(), running = Set(runningApps.map(\.bundleID))
+        let busy = items.filter { item in
+            item.bundleID.map(running.contains) == true || (!item.paths.isEmpty && item.paths.allSatisfy { open.users(of: $0) != nil })
+        }
+        return Set(busy.map(\.id))
+    }
+
     /// Looks at every planned thing as it is right now. Nothing is changed.
     /// `otherCopy` names what else holds the same files, and how much.
     /// A `fresh` check looks at everything again. The rest are for while you're ticking things, when a look from a moment ago is

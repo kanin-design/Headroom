@@ -150,7 +150,8 @@ extension SunburstChart {
 
     static func percent(_ share: Double) -> String {
         share >= 0.095 || share == 0
-            ? SunburstText.Readout.percent("\(Int((share * 100).rounded()))") : SunburstText.Readout.percent(String(format: "%.1f", share * 100))
+            ? SunburstText.Readout.percent("\(Int((share * 100).rounded()))")
+            : SunburstText.Readout.percent(SunburstFormat.decimal(share * 100, places: 1))
     }
 }
 

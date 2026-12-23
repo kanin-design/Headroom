@@ -4,8 +4,6 @@ import SwiftUI
 /// and how it ended. The same ring card Backup has, in Free Up's green, so the two modes read alike.
 struct FreeUpTopCard: View {
     let model: AppModel
-    /// Copies lists its own sets, so the selection's summary is Free Up's alone.
-    var showsSelection = true
     /// The room under it, when there is a card.
     private let gap = Kit.Space.regular
 
@@ -15,7 +13,7 @@ struct FreeUpTopCard: View {
                 .bottom, gap)
         } else if let after = model.afterClean {
             AfterCleanCard(model: model, after: after).padding(.bottom, gap)
-        } else if showsSelection, !model.plan.isEmpty {
+        } else if !model.plan.isEmpty {
             FreeUpSelectionCard(model: model).padding(.bottom, gap)
         }
     }
@@ -117,16 +115,17 @@ private struct FreeUpSelectionCard: View {
 
     var body: some View {
         let items = model.plan.items
-        let frees = model.planNumbers.total
-        let bytes = max(items.reduce(UInt64(0)) { $0 &+ $1.lastKnownBytes }, frees)
+        let frees = model.cleanFrees, held = model.bytes(of: model.heldBackItems)
+        let bytes = max(items.reduce(UInt64(0)) { $0 &+ $1.lastKnownBytes }, frees &+ held)
         let share = bytes == 0 ? 1 : min(Double(frees) / Double(bytes), 1)
         let short = model.boxes.filter { model.shortfall(of: $0) != nil }
-        let diskName = model.volume.map { $0.isBoot ? UIText.Shared.thisMacInText : $0.shownName } ?? UIText.Shared.thisMacInText
+        let diskName = model.sourceName.inText
         RingCard(title: UIText.Inspector.selectedTitle(formatBytes(bytes))) {
             CardRing(fraction: share, upTo: 1, accent: Kit.green, text: "\(items.count)")
                 .help(UIText.Inspector.FreeUp.selectedCount(items.count))
         } lines: {
             CardLine(text: freesText(frees, on: diskName))
+            if held > 0 { CardLine(text: UIText.Inspector.FreeUp.heldBack(formatBytes(held)), colour: Kit.amber) }
             if let chip = AgentChip(agents: items.compactMap(\.agent), of: items.count) { chip }
         } content: {
             if let free = model.shownFree, model.shownCapacity > 0 {

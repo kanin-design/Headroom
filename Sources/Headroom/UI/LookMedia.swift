@@ -76,6 +76,6 @@ enum LookMedia {
     static func frames(_ rate: Float) -> String {
         let rounded = (rate * 100).rounded() / 100
         return rounded == rounded.rounded()
-            ? UIText.Card.framesPerSecond("\(Int(rounded))") : UIText.Card.framesPerSecond(String(format: "%.2f", rounded))
+            ? UIText.Card.framesPerSecond("\(Int(rounded))") : UIText.Card.framesPerSecond(SunburstFormat.decimal(Double(rounded), places: 2))
     }
 }

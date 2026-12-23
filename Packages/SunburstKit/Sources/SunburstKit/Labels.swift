@@ -38,13 +38,19 @@ public struct SunburstLabel: Identifiable, Equatable, Sendable {
     public var value: String
     /// Where the name's middle goes, inside a piece; for one at the side, where its column meets its line.
     public var position: CGPoint
-    /// For a name at the side: where its line starts, at the edge of its piece.
+    /// For a name at the side: where its line leaves the ring, along its piece's own middle.
     public var anchor: CGPoint
+    /// For a name at the side: the outer edge of the piece itself, where the line's dot is. Nearer the middle than
+    /// `anchor` when there's more of the ring outside the piece. Nil: at `anchor`.
+    public var start: CGPoint?
     /// For a name at the side: where its line turns level.
     public var elbow: CGPoint
     public var place: Place
     /// Written in dark text, on a light piece.
     public var dark: Bool
+    /// On a striped piece: written light with a dark edge around the letters, whatever the piece's colour, so it reads on
+    /// the bright stripes and the dark ones.
+    public var striped = false
     /// Written larger, as on free space.
     public var large: Bool
     /// For a name set along its piece's arc (`.along`): how.
@@ -88,6 +94,7 @@ extension SunburstLabel {
             let lift = new.center.y - old.center.y
             out.position = CGPoint(x: new.center.x + side * (new.radius + gap), y: position.y + lift)
             out.anchor = moved(anchor)
+            out.start = start.map(moved)
             let elbowGap = abs(elbow.x - old.center.x) - old.radius
             out.elbow = CGPoint(x: new.center.x + side * (new.radius + elbowGap), y: out.position.y)
         } else {
@@ -477,7 +484,8 @@ public enum LabelPlacer {
             // Free space reads best out in the open part of the wedge, away from the crowded middle.
             let outward: CGFloat = isFree ? 1.08 : 1
             let halfSpot: CGFloat? = halves && layout.focus == 0 && p.ring == 0 ? sideSpot(p, sides: sides) : nil
-            let dark = !isFree && !isHidden && isBright(p.color)
+            let striped = p.marked > 0
+            let dark = !isFree && !isHidden && !striped && isBright(p.color)
             // The first ring is named straight, as it always was. From the second ring out the pieces are bands, and a
             // name runs clockwise along its band, as its neighbours' do, or isn't written on it: a straight one there would
             // be in the first ring's larger type (DESIGN.md, *Names*). A big piece left unnamed is named at the side.
@@ -487,7 +495,7 @@ public enum LabelPlacer {
                 return SunburstLabel(
                     id: p.key, pieceIndex: i, node: p.node, title: title, value: value,
                     position: point(area, arc.angle, arc.radius), anchor: .zero, elbow: .zero, place: .along,
-                    dark: dark, large: false, arc: arc)
+                    dark: dark, striped: striped, large: false, arc: arc)
             }
             // Free space's name is written larger, and measured as it's drawn.
             let w =
@@ -500,7 +508,7 @@ public enum LabelPlacer {
             return SunburstLabel(
                 id: p.key, pieceIndex: i, node: p.node, title: title, value: value,
                 position: point(area, angle, rm), anchor: .zero, elbow: .zero, place: .inside,
-                dark: dark, large: isFree)
+                dark: dark, striped: striped, large: isFree)
         }
 
         // How far each name has to be cut to fit: all of it, or cut around what tells it apart from its neighbours.
@@ -631,8 +639,10 @@ public enum LabelPlacer {
         let maxPerSide = min(max(Int((area.bottom - area.top) / spacing) + 1, 0), 7)
         var rightSide: [Pick] = [], leftSide: [Pick] = []
         // What's near six o'clock is as near one side as the other. It's named on its own side while there's room, and
-        // on the other when its own is full.
-        func isLow(_ c: Pick) -> Bool { abs(layout.pieces[c.index].midAngle - .pi) < 0.6 }
+        // on the other when its own is full. Not with two halves beside each other: a name on the other half's side would
+        // read as something in that half.
+        let keepsToItsHalf = layout.showsSplit
+        func isLow(_ c: Pick) -> Bool { !keepsToItsHalf && abs(layout.pieces[c.index].midAngle - .pi) < 0.6 }
         for c in candidates {
             let onRight = layout.pieces[c.index].midAngle < .pi
             if onRight ? rightSide.count < maxPerSide : leftSide.count < maxPerSide {
@@ -739,7 +749,8 @@ public enum LabelPlacer {
                     SunburstLabel(
                         id: p.key ^ (right ? 0xABCD : 0xDCBA) ^ slot.c.salt, pieceIndex: slot.c.index, node: p.node, title: title,
                         value: slot.c.value,
-                        position: CGPoint(x: columnX, y: slot.y), anchor: anchor, elbow: CGPoint(x: bend, y: slot.y),
+                        position: CGPoint(x: columnX, y: slot.y), anchor: anchor, start: point(area, slot.mid, CGFloat(p.r1) * R + 2),
+                        elbow: CGPoint(x: bend, y: slot.y),
                         place: right ? .right : .left, dark: false, large: false, room: room))
             }
         }
@@ -901,11 +912,18 @@ private struct LeaderMark: View {
             )
             .stroke(.white, lineWidth: isOn ? 1 : 0.75)
             .opacity(isOn ? 0.7 : 0.26)
+            // Over the rings outside its piece, to the piece itself: what's named is where the dot is.
+            if let start = label.start, start != label.anchor {
+                LeaderLine(anchor: start, elbow: label.anchor, end: label.anchor)
+                    .stroke(.white, lineWidth: isOn ? 1 : 0.75)
+                    .shadow(color: .black.opacity(0.6), radius: 1)
+                    .opacity(isOn ? 0.7 : 0.4)
+            }
             Circle()
                 .fill(.white)
                 .frame(width: 3.2, height: 3.2)
                 .opacity(isOn ? 1 : 0.7)
-                .position(label.anchor)
+                .position(label.start ?? label.anchor)
         }
     }
 }
@@ -926,11 +944,28 @@ private struct InsideLabel: View {
         // New numbers replace the old ones at once. Fading between them would leave both on screen as the label moves.
         .contentTransition(.identity)
         .foregroundStyle(label.dark ? Color.black.opacity(0.84) : Color.white.opacity(0.96))
-        .shadow(color: label.dark ? .clear : .black.opacity(0.45), radius: 2, y: 0.5)
+        .modifier(LabelEdge(label: label))
         .lineLimit(1)
         .fixedSize()
         .opacity(state == .steppedBack ? 0.5 : 1)
         .animation(light.fades ? .easeOut(duration: 0.14) : nil, value: state)
+    }
+}
+
+/// What sets a name on the ring apart from its piece: nothing under dark text, a soft shadow under light text, and on
+/// stripes a dark edge all round, close and nearly solid, so no stripe runs through a letter.
+private struct LabelEdge: ViewModifier {
+    let label: SunburstLabel
+
+    func body(content: Content) -> some View {
+        if label.striped {
+            content
+                .shadow(color: .black.opacity(0.9), radius: 1)
+                .shadow(color: .black.opacity(0.9), radius: 2)
+                .shadow(color: .black.opacity(0.75), radius: 4)
+        } else {
+            content.shadow(color: label.dark ? .clear : .black.opacity(0.45), radius: 2, y: 0.5)
+        }
     }
 }
 
@@ -954,7 +989,7 @@ private struct ArcLabel: View {
                 .opacity(line.isValue ? (label.dark ? 0.72 : 0.78) : 1)
             }
         }
-        .shadow(color: label.dark ? .clear : .black.opacity(0.45), radius: 2, y: 0.5)
+        .modifier(LabelEdge(label: label))
         .opacity(state == .steppedBack ? 0.5 : 1)
         .animation(light.fades ? .easeOut(duration: 0.14) : nil, value: state)
     }

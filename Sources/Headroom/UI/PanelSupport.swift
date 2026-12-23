@@ -34,13 +34,19 @@ private struct KeepsItsPlace: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content
-            .scrollPosition($position)
-            .onScrollGeometryChange(for: CGFloat.self) {
-                $0.contentOffset.y + $0.contentInsets.top
-            } action: { _, y in
-                model.panelScroll[panel] = y
-            }
+        ScrollViewReader { proxy in
+            content
+                .scrollPosition($position)
+                // The row the keyboard is on is kept in sight. A turn later, as the box under the pointer on the ring is.
+                .onChange(of: model.cursorRow) { _, row in
+                    if let row { Task { @MainActor in Motion.animate(.snappy(duration: 0.15)) { proxy.scrollTo(row) } } }
+                }
+                .onScrollGeometryChange(for: CGFloat.self) {
+                    $0.contentOffset.y + $0.contentInsets.top
+                } action: { _, y in
+                    model.panelScroll[panel] = y
+                }
+        }
     }
 }
 

@@ -84,7 +84,7 @@ struct HeadroomNames: SunburstNamer {
                         ? group.extras.filter { tree.nodes[Int($0)].parent == node }.reduce(UInt64(0)) { $0 &+ tree.nodes[Int($1)].bytes } : n.bytes
                     let value =
                         switch group.kind {
-                        case .duplicate: stays ? UIText.RingNames.keep : formatBytes(bytes)
+                        case .duplicate: stays ? UIText.RingNames.kept : formatBytes(bytes)
                         case .sameFile: UIText.RingNames.hardlink
                         case .sharedCopy: UIText.RingNames.clone
                         case .alias, .broken: stays ? UIText.RingNames.target : UIText.RingNames.symlink

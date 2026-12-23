@@ -883,7 +883,7 @@ final class BackupTests: XCTestCase {
         XCTAssertEqual(job.fraction, 40.0 / 360.0, accuracy: 0.0001)
         job.progress(0, phase: .checking, bytes: 10, of: 100)
         XCTAssertEqual(job.landed, 100)
-        job.finish(0, .done("Moved"), freed: 100)
+        job.finish(0, .done("Moved"), released: 100)
         job.begin(1)
         job.progress(1, phase: .copying, bytes: 50, of: 50)
         job.finish(1, .done("Moved"))
@@ -894,7 +894,7 @@ final class BackupTests: XCTestCase {
         job.end()
         XCTAssertEqual(job.landed, 150)
         XCTAssertEqual(job.doneBytes, 150)
-        XCTAssertEqual(job.freed, 100)
+        XCTAssertEqual(job.released, 100)
     }
 
     @MainActor
@@ -1096,12 +1096,14 @@ final class BackupTests: XCTestCase {
     // MARK: What a run says when it can't
 
     func testAFullDiskIsCalledWhatItIs() {
-        XCTAssertEqual(DriveMover.fullText(toMac: false), "The drive is full.")
-        XCTAssertEqual(DriveMover.fullText(toMac: true), "This Mac is full.", "bringing a file back fills the Mac, not the drive")
+        XCTAssertEqual(DriveMover.fullText(nil), "The drive is full.")
+        XCTAssertEqual(DriveMover.fullText(.mac), "This Mac is full.", "bringing a file back fills the Mac, not the drive")
         XCTAssertEqual(
-            DriveMover.Failure.noRoom(needed: 12_000_000_000, free: 3_000_000_000, onMac: true).text, "Needs 12.0 GB. This Mac has 3.00 GB free.")
+            DriveMover.Failure.noRoom(needed: 12_000_000_000, free: 3_000_000_000, on: .mac).text,
+            "Needs \(formatBytes(12_000_000_000)). This Mac has \(formatBytes(3_000_000_000)) free.")
         XCTAssertEqual(
-            DriveMover.Failure.noRoom(needed: 12_000_000_000, free: 3_000_000_000, onMac: false).text, "Needs 12.0 GB. The drive has 3.00 GB free.")
+            DriveMover.Failure.noRoom(needed: 12_000_000_000, free: 3_000_000_000).text,
+            "Needs \(formatBytes(12_000_000_000)). The drive has \(formatBytes(3_000_000_000)) free.")
     }
 
     /// A file that can't fit isn't started: the room is looked at before anything is written.
@@ -1113,10 +1115,10 @@ final class BackupTests: XCTestCase {
         defer { try? FileManager.default.removeItem(atPath: onDrive) }
         let source = try file(folder + "/Mac/Films/big.mkv", bytes: 30_000_000)
         XCTAssertThrowsError(try DriveMover.copy(source, to: onDrive + "/Films/big.mkv", stop: LockedFlag()) { _ in }) { error in
-            guard case DriveMover.Failure.noRoom(let needed, let free, let onMac) = error else { return XCTFail("\(error)") }
+            guard case DriveMover.Failure.noRoom(let needed, let free, let source) = error else { return XCTFail("\(error)") }
             XCTAssertEqual(needed, 30_000_000)
             XCTAssertLessThan(free, needed)
-            XCTAssertFalse(onMac)
+            XCTAssertNil(source, "it's the drive that has no room")
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: onDrive), "not even its folder was made")
     }

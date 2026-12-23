@@ -69,6 +69,7 @@ struct AgentsConnected: View {
 struct AgentsView: View {
     private let agents = Agents.shared
     @State private var copied = false
+    @State private var helpShown = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -77,9 +78,20 @@ struct AgentsView: View {
                 .foregroundStyle(Kit.Text.primary)
                 .frame(maxWidth: .infinity)
             if agents.allowed.isEmpty && agents.connected.isEmpty {
-                Text(UIText.Windows.Agents.noAgents)
-                    .font(Kit.Font.note)
-                    .foregroundStyle(Kit.Text.primary)
+                HStack(alignment: .firstTextBaseline, spacing: Kit.Space.regular) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(UIText.Windows.Agents.noAgents)
+                            .font(Kit.Font.note)
+                            .foregroundStyle(Kit.Text.primary)
+                        Text(UIText.Windows.Agents.addAsMCPServer)
+                            .font(Kit.Font.detail)
+                            .foregroundStyle(Kit.Text.tertiary)
+                    }
+                    Spacer(minLength: 0)
+                    HelpButton(
+                        isShown: $helpShown, help: UIText.Windows.Agents.helpButton, rows: UIText.Windows.Agents.helpRows,
+                        footer: UIText.Windows.Agents.helpFooter)
+                }
             }
             if !agents.connected.isEmpty {
                 section(UIText.Windows.Agents.connected) {

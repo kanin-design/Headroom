@@ -112,7 +112,7 @@ public struct SunburstNumber: View {
         HStack(alignment: .firstTextBaseline, spacing: d * 0.016) {
             ZStack(alignment: .trailing) {
                 if let room { Text(room.0).font(digits).hidden() }
-                Text(value)
+                Text(Self.styled(value, diameter: d))
                     .font(digits)
                     .contentTransition(reducesMotion ? .opacity : .numericText(value: Double(size)))
             }
@@ -127,6 +127,17 @@ public struct SunburstNumber: View {
         .lineLimit(1)
         .minimumScaleFactor(0.5)
         .animation(pace.rolls(to: size, about: subject) ? .snappy(duration: 0.32) : nil, value: size)
+    }
+
+    /// The digits with a decimal comma a little smaller and higher than the font has it: at this size its tail would reach
+    /// down into the line under the number, and nothing there has room to move.
+    private static func styled(_ value: String, diameter: CGFloat) -> AttributedString {
+        var text = AttributedString(value)
+        if let comma = text.range(of: ",") {
+            text[comma].font = Font.system(size: diameter * 0.235 * 0.8, weight: .semibold, design: .rounded)
+            text[comma].baselineOffset = diameter * 0.015
+        }
+        return text
     }
 
     /// "4.2 GB" as "4.2" and "GB". Text without a unit at its end stays whole.

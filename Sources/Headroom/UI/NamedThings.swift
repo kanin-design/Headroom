@@ -87,6 +87,7 @@ private struct Named: ViewModifier {
                 here.thing = thing
                 here.isInside = inside
                 if inside {
+                    model.pointerTookOver(onMap: false)
                     model.pointedThing = thing
                 } else {
                     model.pointedThing = PointedAt.afterLeaving(thing, pointed: model.pointedThing, enclosing: enclosing)

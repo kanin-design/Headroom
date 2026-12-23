@@ -153,7 +153,7 @@ extension Facts {
             let parts = root.split(separator: "/")
             if parts.count >= 2 { known.insert(String(parts[1])) }
         }
-        facts.knownDisks = known.sorted()
+        facts.knownDisks = known.subtracting(KnownDisks.forgotten()).sorted()
         return facts
     }
 

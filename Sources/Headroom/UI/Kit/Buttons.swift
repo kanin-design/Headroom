@@ -3,13 +3,30 @@ import SwiftUI
 // MARK: The bar's buttons
 
 /// The button that does what the ticks say. It's green in any window, focused or not, so it never looks switched off when it isn't.
-/// Backup's is blue: it moves things rather than throwing them away, and the two must never look alike.
+/// Backup's is blue: it moves things rather than throwing them away. The one that deletes for good is red. No two look alike.
 struct GoButton: ButtonStyle {
-    var moves = false
+    enum Kind {
+        case cleans, moves, deletes
+    }
+
+    var kind = Kind.cleans
     @Environment(\.isEnabled) private var isEnabled
 
-    private var top: Color { moves ? Color(red: 0.25, green: 0.56, blue: 0.96) : Color(red: 0.15, green: 0.70, blue: 0.47) }
-    private var bottom: Color { moves ? Color(red: 0.16, green: 0.42, blue: 0.82) : Color(red: 0.10, green: 0.54, blue: 0.35) }
+    private var top: Color {
+        switch kind {
+        case .cleans: Color(red: 0.15, green: 0.70, blue: 0.47)
+        case .moves: Color(red: 0.25, green: 0.56, blue: 0.96)
+        case .deletes: Color(red: 0.80, green: 0.27, blue: 0.25)
+        }
+    }
+
+    private var bottom: Color {
+        switch kind {
+        case .cleans: Color(red: 0.10, green: 0.54, blue: 0.35)
+        case .moves: Color(red: 0.16, green: 0.42, blue: 0.82)
+        case .deletes: Color(red: 0.63, green: 0.18, blue: 0.18)
+        }
+    }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -33,6 +50,26 @@ struct GoButton: ButtonStyle {
             .shadow(color: bottom.opacity(isEnabled ? 0.28 : 0), radius: 11, y: 6)
             .brightness(configuration.isPressed ? -0.06 : 0)
             .contentShape(Rectangle())
+    }
+}
+
+/// The big button that deletes for good. It takes Clean's place the moment a clean ends, so for its first second it can't be
+/// pressed: a second click meant for Clean lands on nothing. Every time it comes on screen, the second starts again.
+struct DeleteForGoodButton: View {
+    let title: String
+    let action: () -> Void
+    @State private var isReady = false
+
+    static let wait = Duration.seconds(1)
+
+    var body: some View {
+        Button(title, action: action)
+            .buttonStyle(GoButton(kind: .deletes))
+            .disabled(!isReady)
+            .task {
+                try? await Task.sleep(for: Self.wait)
+                if !Task.isCancelled { isReady = true }
+            }
     }
 }
 

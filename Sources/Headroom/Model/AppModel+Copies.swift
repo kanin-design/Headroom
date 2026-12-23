@@ -120,6 +120,9 @@ extension AppModel {
         copyGroupsHere = copies.groups(under: focus, in: tree)
     }
 
+    /// The sets the list shows, the biggest first: past the first sixty, it says how many more there are.
+    var copySetsListed: [CopyGroup] { Array(copyGroupsHere.lazy.filter { $0.kind == .duplicate }.prefix(60)) }
+
     /// The sets worked out again from what the last search found, with nothing read: after something went to the Trash or came
     /// back, or you picked a different copy to stay.
     func rebuildCopies() {
@@ -173,6 +176,14 @@ extension AppModel {
         chart.relabel(after: 0.05)
     }
 
+    /// The same with nothing to put out: the ring has let go of the set's light already.
+    func forgetPointedCopies() {
+        pointedCopy = 0
+        pointedCopyGroup = nil
+        hotCopyGroup = nil
+        chart.relabel(after: 0.05)
+    }
+
     /// The pointer left a set's row: unless another set, or one copy, is pointed at by now. Going straight from one row to
     /// the next, the next one's arrival can come first.
     func stopPointing(atCopyGroup group: CopyGroup) {
@@ -217,8 +228,8 @@ extension AppModel {
         }
         keptCopies.insert(path)
         if !HiddenNames.isOn {
-            Self.keptStore.save(keptCopies.sorted()) { [weak self] name in
-                self?.showTip(UIText.Inspector.Backup.couldntWrite(name), for: 8)
+            Self.keptStore.save(keptCopies.sorted()) { [weak self] _ in
+                self?.showTip(UIText.Messages.couldntSaveKeptCopies, for: 8)
             }
         }
         rebuildCopies()
