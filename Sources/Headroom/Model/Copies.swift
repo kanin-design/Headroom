@@ -561,6 +561,12 @@ struct CopiesMap {
         return names
     }
 
+    /// `summary`, and a shorter way to say it when the folders' names don't fit: how many there are.
+    static func summaryForms(of group: CopyGroup, in tree: DiskTree) -> [String] {
+        let whole = summary(of: group, in: tree)
+        return group.files > 1 && group.homes.count > 1 ? [whole, UIText.Inspector.Copies.originalsIn(folders: group.homes.count)] : [whole]
+    }
+
     /// The line under a row of duplicates: how many copies and where, the one to keep first, so the row says it without being
     /// opened. A row of many files says where their originals are; its title says where the duplicates are.
     static func summary(of group: CopyGroup, in tree: DiskTree) -> String {

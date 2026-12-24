@@ -64,6 +64,9 @@ enum BoxInset {
     static func mark(large: Bool) -> CGFloat { large ? 20 : Kit.markSlot }
     /// Between the mark and the title.
     static func gap(large: Bool) -> CGFloat { large ? Kit.rowInset : Kit.Space.regular }
+    /// The slot of the arrow at the end of the line under the title: as wide as the arrow is when it's open, so it ends where
+    /// the size over it does.
+    static let arrow: CGFloat = 10
     /// From the head's leading edge to its title.
     static func title(large: Bool) -> CGFloat { mark(large: large) + gap(large: large) }
 }

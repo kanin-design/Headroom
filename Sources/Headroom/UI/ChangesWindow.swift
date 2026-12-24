@@ -9,25 +9,28 @@ struct ChangesWindow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Kit.Space.medium) {
-            picker(windows, name: UIText.Inspector.Changes.changedIn)
-            HStack(spacing: Kit.Space.regular) {
-                PickerLabel(text: UIText.Inspector.untouched)
-                    .padding(.leading, Kit.rowInset)
-                picker(ChangeWindow.untouchedWindows, name: UIText.Inspector.untouchedFor)
+            Grid(alignment: .leading, horizontalSpacing: Kit.Space.regular, verticalSpacing: Kit.Space.medium) {
+                GridRow {
+                    PickerLabel(text: UIText.Inspector.Changes.changed)
+                    picker(windows, name: UIText.Inspector.Changes.changedIn)
+                }
+                GridRow {
+                    PickerLabel(text: UIText.Inspector.untouched)
+                    picker(ChangeWindow.untouchedWindows, name: UIText.Inspector.untouchedFor)
+                }
             }
             scale
-                .padding(.leading, Kit.rowInset)
                 .padding(.top, Kit.Space.tight)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Kit.panelInset)
+        .padding(.horizontal, Kit.panelInset + Kit.rowInset)
         .padding(.top, 12)
         .padding(.bottom, 10)
     }
 
     /// Both rows choose the one window: each lights only when it's one of its own.
     private func picker(_ windows: [ChangeWindow], name: String) -> some View {
-        Segmented(name: name, options: windows, selection: model.changeWindow, title: \.title) { model.setChangeWindow($0) }
+        Segmented(name: name, options: windows, selection: model.changeWindow, title: \.title, fills: true) { model.setChangeWindow($0) }
     }
 
     /// The ring's colours as a scale, taken from the ring itself: how much of each piece is new or changed, or untouched. None

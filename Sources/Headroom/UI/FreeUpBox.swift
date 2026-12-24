@@ -37,7 +37,13 @@ struct BoxView: View {
         // Worked out once for the heading: its size, its line and its button all ask.
         let short = state == .none ? nil : model.shortfall(of: box)
         return BoxHead(title: box.title, isLarge: !nested) {
-            if box.hasTick { tick(state) }
+            if box.hasTick {
+                tick(state)
+            } else {
+                // Nothing to tick, but its files wear its colour on the ring all the same.
+                ListDot(colour: color)
+                    .frame(height: BoxInset.mark(large: !nested))
+            }
         } value: {
             size(state, short)
         } line: {
@@ -51,11 +57,14 @@ struct BoxView: View {
                 .help(UIText.Inspector.FreeUp.includeOtherCopiesHelp)
             }
             // The arrow every row that opens has. A click anywhere else on the box does the same.
-            DisclosureButton(isOpen: isOpen, isLit: isLit, help: (UIText.Inspector.FreeUp.hideContents, UIText.Inspector.FreeUp.showContents)) {
+            DisclosureButton(
+                isOpen: isOpen, isLit: isLit, help: (UIText.Inspector.FreeUp.hideContents, UIText.Inspector.FreeUp.showContents),
+                width: BoxInset.arrow
+            ) {
                 openOrClose()
             }
         } bar: {
-            if !box.isShortlist {
+            if box.hasTick {
                 BoxBar(
                     model: model, box: box, scale: scale, height: nested ? 3 : 5, isLit: isLit,
                     hovered: { row in

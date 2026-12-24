@@ -28,7 +28,8 @@ extension AppModel {
             entries: items.map { DriveJob.Entry(id: $0.path, title: $0.title, bytes: $0.bytes) })
         // The card it's shown on carries on from the one that was selected: the drive's room, what frees nothing, who picked it.
         job.room = DriveJob.Room(
-            place: UIText.Inspector.Backup.place(destination.title, BackupPaths.macFolder), capacity: drive.capacity, free: drive.free)
+            place: UIText.Inspector.Backup.place(destination.title, BackupPaths.macFolder), shortPlace: destination.title,
+            capacity: drive.capacity, free: drive.free)
         job.source = sourceName
         job.agent = items.compactMap(\.agent).first
         let stop = copyOnly ? job.stop : beginRemoval(CleanProgress(done: 0, total: items.count, title: job.title))
@@ -166,7 +167,8 @@ extension AppModel {
                     if self.quitIfWaiting() { return }
                 }
                 self.refreshDrives()
-                self.applyGhosts()
+                // A copy leaves both disks on screen while it runs: what's on the drive now is read again.
+                self.applyGhosts(refreshed: copyOnly)
             }
         }
     }

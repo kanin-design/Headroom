@@ -657,7 +657,7 @@ enum UIText {
             /// The card's title after a clean, before the Trash is emptied. inTheTrash("9.6 GB") → "9.6 GB in the Trash"
             static func inTheTrash(_ size: String) -> String { "\(size) in the Trash" }
             /// The note under that title.
-            static let notFreedUntilEmptied = "Not freed until the Trash is emptied"
+            static let notFreedUntilEmptied = "Not freed until emptied"
             /// The note instead, when the Trash already held files. includesOldTrash("1.2 GB") →
             /// "Includes 1.2 GB that was already in the Trash"
             static func includesOldTrash(_ size: String) -> String { "Includes \(size) that was already in the Trash" }
@@ -667,6 +667,8 @@ enum UIText {
             static func couldntBeMoved(_ count: Int) -> String { "\(count) couldn't be moved" }
             /// A line on the card when the checks held some back. skipped(2) → "2 skipped"
             static func skipped(_ count: Int) -> String { "\(count) skipped" }
+            /// A line on the card after a clean: what's still selected. stillSelected(2) → "2 still selected"
+            static func stillSelected(_ count: Int) -> String { "\(count) still selected" }
             /// A line on the selection's card: what won't go until what needs attention is seen to. heldBack("310 MB") → "310 MB held back"
             static func heldBack(_ size: String) -> String { "\(size) held back" }
             /// The card's title while the Trash is emptied.
@@ -926,15 +928,13 @@ enum UIText {
 
             // What can be done
 
-            /// The heading of the actions besides the big button.
-            static let actions = "Actions"
-            /// The action and the big button that move what's selected. moveTo("Spare") → "Move to Spare"; with no location → "Move to Drive"
+            /// The big button that moves what's selected. moveTo("Spare") → "Move to Spare"; with no location → "Move to Drive"
             static func moveTo(_ drive: String?) -> String { drive.map { "Move to \($0)" } ?? "Move to Drive" }
             /// The action that copies it and leaves it on the Mac. copyTo("Spare") → "Copy to Spare"; with no location → "Copy to Drive"
             static func copyTo(_ drive: String?) -> String { drive.map { "Copy to \($0)" } ?? "Copy to Drive" }
             /// The action for files picked on the drive's half: copies them back.
             static func copyBack(to mac: String) -> String { "Copy to \(mac)" }
-            /// An action's line when it's for some of what's selected. actionFiles(3, "2 GB") → "3 files · 2 GB"
+            /// An action's tooltip when it's for some of what's selected. actionFiles(3, "2 GB") → "3 files · 2 GB"
             static func actionFiles(_ count: Int, _ size: String) -> String {
                 count == 1 ? "1 file · \(size)" : "\(count.formatted()) files · \(size)"
             }
@@ -981,7 +981,7 @@ enum UIText {
             static func freesNothingWith(_ place: String?) -> String {
                 place.map { "Frees nothing: hardlinked or cloned with \($0)" } ?? "Frees nothing: hardlinked or cloned"
             }
-            /// The bar's line when some selected files can't go. cantMove(2, to: "Spare") → "2 can't move to Spare"; with no name →
+            /// The card's line when some selected files can't go. cantMove(2, to: "Spare") → "2 can't move to Spare"; with no name →
             /// "2 can't move to this drive"
             static func cantMove(_ count: Int, to drive: String?) -> String {
                 drive.map { "\(count) can't move to \($0)" } ?? "\(count) can't move to this drive"
@@ -1186,6 +1186,8 @@ enum UIText {
 
         /// The panel in Changes: which changes the ring colours.
         enum Changes {
+            /// The label before the picker of how far back, over Untouched's.
+            static let changed = "Changed"
             /// What VoiceOver calls the picker of how far back.
             static let changedIn = "Changed in"
             /// That picker's choice: against the last scan.
@@ -1313,6 +1315,8 @@ enum UIText {
                 let list = places.joined(separator: ", ")
                 return more > 0 ? "Originals in \(list) +\(more)" : "Originals in \(list)"
             }
+            /// The same when their names don't fit: how many folders. originalsIn(folders: 2) → "Originals in 2 folders"
+            static func originalsIn(folders count: Int) -> String { "Originals in \(count) folders" }
             /// Under a set in one folder. copiesIn(3, "Movies") → "3 copies in Movies"
             static func copiesIn(_ count: Int, _ place: String) -> String { "\(count) copies in \(place)" }
             /// Under a set across folders: the first two, and how many more. copiesAt(3, "Movies", "Desktop", more: 0) →
@@ -1413,8 +1417,6 @@ enum UIText {
         static let deletePermanently = "Delete permanently"
         /// Takes back a clean that moved nothing.
         static let cancel = "Cancel"
-        /// What's still selected because it couldn't go. stillSelected(2) → "2 still selected"
-        static func stillSelected(_ count: Int) -> String { "\(count) still selected" }
         /// Leaves what was cleaned in the Trash for now.
         static let notNow = "Not now"
         /// Not now's tooltip.

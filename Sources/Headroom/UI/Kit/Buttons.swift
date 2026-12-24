@@ -231,7 +231,7 @@ extension ButtonStyle where Self == CardButtonStyle {
 
 // MARK: Links
 
-/// Words that do something, with nothing round them: Deselect all, Not now, Open Trash, Select, Undo. White and quiet unless
+/// Words that do something, with nothing round them: Open Trash, Select, Undo. White and quiet unless
 /// it's given a tint, and brighter under the pointer. (SwiftUI's own `LinkButtonStyle` is a different thing, hence the name.)
 struct TextLinkStyle: ButtonStyle {
     var tint: Color? = nil

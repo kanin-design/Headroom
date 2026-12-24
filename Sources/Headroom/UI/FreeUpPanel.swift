@@ -7,8 +7,8 @@ struct FreeUpPanel: View {
 
     var body: some View {
         let boxes = model.boxes
-        // The shortlist's total isn't a suggestion, so it doesn't set the scale of the bars.
-        let scale = max(boxes.filter { !$0.isShortlist }.map(\.bytes).max() ?? 1, 1)
+        // The bars say how much each box can free from here, to scale with each other. What can't be ticked has none.
+        let scale = max(boxes.filter(\.hasTick).map(\.bytes).max() ?? 1, 1)
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: Kit.Space.hairline) {
@@ -75,9 +75,11 @@ private struct RecommendedButton: View {
             Button {
                 model.selectRecommended()
             } label: {
-                HStack(spacing: 7) {
+                // Its mark and its words over the boxes' ticks and titles.
+                HStack(spacing: BoxInset.gap(large: true)) {
                     Image(systemName: "sparkles")
                         .font(Kit.Font.label)
+                        .frame(width: BoxInset.mark(large: true))
                     Text(UIText.Inspector.FreeUp.selectRecommended)
                         .font(Kit.Font.strong)
                     Spacer(minLength: Kit.Space.small)

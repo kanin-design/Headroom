@@ -30,15 +30,16 @@ struct DriveJobCard: View {
         } lines: {
             CardLine(text: job.status)
             if job.kind == .move, job.released > 0 { originals }
-            if let agent = job.agent { AgentChip(name: agent) }
-        } content: {
             if let room = job.room {
                 // Afterwards, the drive's own count of what's free, which knows what its blocks took.
                 let after = job.isRunning ? nil : model.backup.destination.flatMap { model.connected($0.drive) }.map(\.free)
                 RoomBar(
-                    place: room.place, capacity: room.capacity, free: room.free, adds: job.totalBytes, landed: job.landed,
+                    place: room.place, shortPlace: room.shortPlace, capacity: room.capacity, free: room.free, adds: job.totalBytes,
+                    landed: job.landed,
                     trailing: UIText.Inspector.Backup.free(formatBytes(after ?? room.free &- min(room.free, job.landed))))
             }
+            if let agent = job.agent { AgentChip(name: agent) }
+        } content: {
             if job.isRunning, let index = job.current, index < job.entries.count {
                 let entry = job.entries[index]
                 VStack(alignment: .leading, spacing: Kit.Space.small) {

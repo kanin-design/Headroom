@@ -17,12 +17,11 @@ struct BackupPanel: View {
                 if model.view == .changes { ChangesList(model: model) }
                 header
                 // What's selected turns into the run's card while it's moved, in the same place. Once the run is over, what's
-                // still selected (a file that failed, or something picked since) is back under it, with what can be done.
+                // still selected (a file that failed, or something picked since) is back under it.
                 if let job = model.driveJob { DriveJobCard(model: model, job: job) }
                 if model.driveJob?.isRunning != true {
                     selected
                     driveSelected
-                    actions
                 }
                 candidates
                 moved
@@ -98,7 +97,17 @@ struct BackupPanel: View {
         let items = model.backup.items
         if !items.isEmpty {
             let summary = model.backupSummary()
-            BackupSelectionCard(model: model, summary: summary, agents: items.compactMap(\.agent)) {
+            let move = model.backupActions.first { $0.kind == .move }
+            BackupSelectionCard(
+                model: model, summary: summary, agents: items.compactMap(\.agent),
+                warning: move.flatMap { move -> String? in
+                    if let blocked = move.blocked { return model.destinationDrive == nil ? nil : blocked }
+                    let stay = items.count - move.files
+                    return stay > 0 ? UIText.Inspector.Backup.cantMove(stay, to: model.backup.destination?.drive.name) : nil
+                }
+            ) {
+                actions(onDrive: false)
+            } content: {
                 BackupPickList(
                     picks: items.map { item in
                         let nothing = summary.freesNothing.contains(item.path)
@@ -121,6 +130,8 @@ struct BackupPanel: View {
         let files = model.driveSelection
         if let first = files.first {
             DriveSelectionCard(model: model, files: files, driveName: first.driveName) {
+                actions(onDrive: true)
+            } content: {
                 BackupPickList(
                     picks: files.map { file in
                         BackupPick(
@@ -139,28 +150,20 @@ struct BackupPanel: View {
 
     // MARK: What can be done
 
-    /// Everything that fits what's selected, but the one the big button below does: that one is pressed there, and why it
-    /// can't run now is said there too.
-    @ViewBuilder
-    private var actions: some View {
+    /// Everything that fits what's selected on one side, but the one the big button below does: that one is pressed there, and
+    /// why it can't run now is said there too.
+    private func actions(onDrive: Bool) -> some View {
         let all = model.backupActions
         let main = BackupBar.main(of: all)
-        let list = all.filter { $0.id != main?.id }
-        if !list.isEmpty {
-            PanelSection(title: UIText.Inspector.Backup.actions) {
-                VStack(spacing: Kit.Space.medium) {
-                    ForEach(list) { action in
-                        BackupActionCard(action: action, enabled: !model.isCleaning, saidBelow: main?.blocked) {
-                            // Deleting what this Mac doesn't also have is asked about first.
-                            if action.kind == .delete, model.deleteNeedsAsking {
-                                driveFiles = model.driveSelection
-                                asksDriveFiles = true
-                            } else {
-                                model.perform(action)
-                            }
-                        }
-                    }
-                }
+        return BackupActionButtons(
+            actions: all.filter { $0.id != main?.id && $0.kind.isForDrive == onDrive }, enabled: !model.isCleaning, said: main?.blocked
+        ) { action in
+            // Deleting what this Mac doesn't also have is asked about first.
+            if action.kind == .delete, model.deleteNeedsAsking {
+                driveFiles = model.driveSelection
+                asksDriveFiles = true
+            } else {
+                model.perform(action)
             }
         }
     }
@@ -177,12 +180,13 @@ struct BackupPanel: View {
                     PickerLabel(text: UIText.Inspector.untouched)
                     Segmented(
                         name: UIText.Inspector.untouchedFor, options: [0, 30, 182, 365], selection: model.backupAge, title: Self.ageTitle,
-                        help: { $0 == 0 ? UIText.Inspector.Backup.showEveryLargeFile : UIText.Inspector.Backup.showUnchangedFor(Self.ageTitle($0)) }
+                        help: { $0 == 0 ? UIText.Inspector.Backup.showEveryLargeFile : UIText.Inspector.Backup.showUnchangedFor(Self.ageTitle($0)) },
+                        fills: true
                     ) { age in
                         model.backupAge = age
                     }
                 }
-                .padding(.leading, Kit.rowInset)
+                .padding(.horizontal, Kit.rowInset)
                 .padding(.bottom, Kit.Space.small)
             }
             if !model.hasFullAccess {

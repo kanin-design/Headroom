@@ -57,6 +57,7 @@ final class DriveJob {
     /// Where a move or a copy goes, and the drive's room when it began, for the bar that fills as files land.
     struct Room: Equatable {
         var place: String
+        var shortPlace: String
         var capacity: UInt64
         var free: UInt64
     }

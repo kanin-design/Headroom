@@ -100,7 +100,7 @@ struct RingCard<Ring: View, Lines: View, Content: View>: View {
                         .contentTransition(.numericText())
                     lines()
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             content()
         }
@@ -161,6 +161,8 @@ struct CardNote<Action: View>: View {
 struct RoomBar: View {
     var icon = "externaldrive.fill"
     let place: String
+    /// What it's called when there's no room for `place`: the drive, without the folder on it.
+    var shortPlace: String? = nil
     let capacity: UInt64
     let free: UInt64
     let adds: UInt64
@@ -177,14 +179,19 @@ struct RoomBar: View {
                 Image(systemName: icon)
                     .font(Kit.Font.caption)
                     .foregroundStyle(Kit.Text.tertiary)
-                Text(place)
-                    .font(Kit.Font.detail.weight(.medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                ViewThatFits(in: .horizontal) {
+                    Text(place).lineLimit(1)
+                    Text(shortPlace ?? place).lineLimit(1).truncationMode(.middle)
+                }
+                .font(Kit.Font.detail.weight(.medium))
+                .layoutPriority(1)
+                .help(shortPlace == nil ? "" : place)
                 Spacer(minLength: Kit.Space.medium)
+                // The place gives way to it, however long its name.
                 Text(trailing)
                     .font(Kit.Font.detail.monospacedDigit())
                     .foregroundStyle(trailingColour)
+                    .fixedSize()
             }
             if capacity > 0 {
                 GeometryReader { geometry in

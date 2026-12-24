@@ -23,18 +23,11 @@ struct NextStepBar: View {
         .animation(.snappy(duration: 0.22), value: model.plan.count)
     }
 
-    /// The big button, and the row under it. The row keeps its room when it's empty, so the bar is as tall whatever it
-    /// holds and the list above it never moves.
-    private func bar<Main: View, Second: View>(@ViewBuilder _ main: () -> Main, @ViewBuilder second: () -> Second) -> some View {
-        VStack(alignment: .leading, spacing: Kit.Space.regular) {
-            main()
-            BarSecondRow(content: second)
-        }
-        .modifier(BarChrome())
-    }
-
-    private func bar<Main: View>(@ViewBuilder _ main: () -> Main) -> some View {
-        bar(main) { EmptyView() }
+    /// One row: the big button, and beside it what else can be done. It's as tall whatever it holds, so the list above it
+    /// never moves.
+    private func bar<Buttons: View>(@ViewBuilder _ buttons: () -> Buttons) -> some View {
+        HStack(spacing: Kit.Space.regular) { buttons() }
+            .modifier(BarChrome())
     }
 
     /// Nothing ticked yet, so nothing to do. What you just unticked can come back from here.
@@ -43,11 +36,10 @@ struct NextStepBar: View {
             Button(UIText.Shared.nothingSelected) {}
                 .disabled(true)
                 .buttonStyle(GoButton())
-        } second: {
             if !model.clearedItems.isEmpty {
-                Button(UIText.BottomBar.restoreSelection) { Motion.animate(.snappy(duration: 0.2)) { model.restoreCleared() } }
-                    .buttonStyle(.textLink)
-                    .frame(maxWidth: .infinity)
+                BarSideButton(title: UIText.BottomBar.restoreSelection) {
+                    Motion.animate(.snappy(duration: 0.2)) { model.restoreCleared() }
+                }
             }
         }
     }
@@ -74,18 +66,14 @@ struct NextStepBar: View {
                 model.cleanNow()
             } label: {
                 Text(label)
+                    .lineLimit(1)
                     .contentTransition(Motion.rolling())
             }
             .disabled(partial || ready.isEmpty || model.isCleaning)
             .buttonStyle(GoButton())
             .help(onlyTrash ? "" : UIText.BottomBar.cleanHelp)
             .animation(.snappy(duration: 0.25), value: frees)
-        } second: {
-            HStack(spacing: Kit.Space.medium) {
-                Spacer(minLength: 0)
-                Button(UIText.Shared.deselectAll) { Motion.animate(.snappy(duration: 0.2)) { model.clearPlan() } }
-                    .buttonStyle(.textLink)
-            }
+            BarSideButton(title: UIText.Shared.deselectAll) { Motion.animate(.snappy(duration: 0.2)) { model.clearPlan() } }
         }
     }
 
@@ -105,26 +93,12 @@ struct NextStepBar: View {
         switch after.state {
         case .waiting:
             bar {
-                HStack(spacing: Kit.Space.regular) {
-                    DeleteForGoodButton(title: after.includesOldTrash ? UIText.BottomBar.emptyTrash : UIText.BottomBar.deletePermanently) {
-                        model.emptyNow()
-                    }
-                    Button(after.things.isEmpty ? UIText.BottomBar.cancel : UIText.Shared.undo) { model.undoClean() }
-                        .buttonStyle(SoftButton())
-                        .fixedSize()
+                DeleteForGoodButton(title: after.includesOldTrash ? UIText.BottomBar.emptyTrash : UIText.BottomBar.deletePermanently) {
+                    model.emptyNow()
                 }
-            } second: {
-                HStack(spacing: Kit.Space.medium) {
-                    if !model.plan.isEmpty {
-                        Text(UIText.BottomBar.stillSelected(model.plan.count))
-                            .font(Kit.Font.detail)
-                            .foregroundStyle(Kit.Text.tertiary)
-                    }
-                    Spacer(minLength: 0)
-                    Button(UIText.BottomBar.notNow) { Motion.animate(.snappy(duration: 0.2)) { model.leaveInTrash() } }
-                        .buttonStyle(.textLink)
-                        .help(UIText.BottomBar.leaveInTrashHelp)
-                }
+                BarSideButton(title: after.things.isEmpty ? UIText.BottomBar.cancel : UIText.Shared.undo) { model.undoClean() }
+                BarSideButton(title: UIText.BottomBar.notNow) { Motion.animate(.snappy(duration: 0.2)) { model.leaveInTrash() } }
+                    .help(UIText.BottomBar.leaveInTrashHelp)
             }
         case .emptying:
             bar {
@@ -138,22 +112,14 @@ struct NextStepBar: View {
     }
 }
 
-/// The row under the bar's big button: a text link and what goes with it, or, when there's nothing to say, its room. The bar
-/// is then as tall in every state, so the list above it doesn't move as the row comes and goes.
-struct BarSecondRow<Content: View>: View {
-    let content: Content
-
-    init(@ViewBuilder content: () -> Content) { self.content = content() }
+/// A quieter button at the end of the bar, as wide as its words: Deselect all, Undo, Not now. The big one takes the rest.
+struct BarSideButton: View {
+    let title: String
+    let action: () -> Void
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            // As tall as a text link, whether one is there or not.
-            Button(UIText.Shared.deselectAll) {}
-                .buttonStyle(.textLink)
-                .hidden()
-                .accessibilityHidden(true)
-            content
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        Button(title, action: action)
+            .buttonStyle(SoftButton())
+            .fixedSize()
     }
 }

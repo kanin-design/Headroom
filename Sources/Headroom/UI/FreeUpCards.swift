@@ -76,6 +76,7 @@ private struct AfterCleanCard: View {
                 }
                 if after.failed > 0 { CardLine(text: UIText.Inspector.FreeUp.couldntBeMoved(after.failed), colour: Kit.amber) }
                 if after.heldBack > 0 { CardLine(text: UIText.Inspector.FreeUp.skipped(after.heldBack)) }
+                if !model.plan.isEmpty { CardLine(text: UIText.Inspector.FreeUp.stillSelected(model.plan.count)) }
             }
         case .emptying:
             RingCard(title: UIText.Inspector.FreeUp.emptyingTheTrash) {
@@ -108,8 +109,8 @@ private struct AfterCleanCard: View {
 }
 
 /// What's selected in Free Up, as Backup's selection is shown: a ring of how much of it really frees space, with what frees
-/// less because another copy stays in amber, what it comes to, who picked it, and the disk's room after. The boxes below are
-/// the list.
+/// less because another copy stays in amber, what it comes to, the disk's room after, and who picked it. What it frees is said
+/// only when that's less than what's selected. The boxes below are the list.
 private struct FreeUpSelectionCard: View {
     let model: AppModel
 
@@ -124,10 +125,8 @@ private struct FreeUpSelectionCard: View {
             CardRing(fraction: share, upTo: 1, accent: Kit.green, text: "\(items.count)")
                 .help(UIText.Inspector.FreeUp.selectedCount(items.count))
         } lines: {
-            CardLine(text: freesText(frees, on: diskName))
+            if formatBytes(frees) != formatBytes(bytes) { CardLine(text: freesText(frees, on: diskName)) }
             if held > 0 { CardLine(text: UIText.Inspector.FreeUp.heldBack(formatBytes(held)), colour: Kit.amber) }
-            if let chip = AgentChip(agents: items.compactMap(\.agent), of: items.count) { chip }
-        } content: {
             if let free = model.shownFree, model.shownCapacity > 0 {
                 RoomBar(
                     icon: model.volume?.isBoot == false ? "externaldrive.fill" : "internaldrive.fill",
@@ -135,6 +134,8 @@ private struct FreeUpSelectionCard: View {
                     capacity: model.shownCapacity, free: free, adds: frees, frees: true,
                     trailing: UIText.Inspector.freeAfter(formatBytes(free &+ frees)), accent: Kit.green)
             }
+            if let chip = AgentChip(agents: items.compactMap(\.agent), of: items.count) { chip }
+        } content: {
             if !short.isEmpty {
                 CardNote(text: UIText.Inspector.FreeUp.otherCopiesRemain, colour: Kit.amber, symbol: "exclamationmark.triangle.fill") {
                     Button(UIText.Inspector.FreeUp.includeOtherCopies) {

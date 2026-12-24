@@ -47,7 +47,9 @@ struct ThingRow: View {
             extra
             if isOpen { details(tint) }
         }
-        .padding(.horizontal, BoxInset.edge(large: isLarge))
+        .padding(.leading, BoxInset.edge(large: isLarge))
+        // The sizes in an open box end where the box's own does.
+        .padding(.trailing, Kit.rowInset)
         .padding(.vertical, isLarge ? 7 : Kit.Space.medium)
         .card(state.rowFill(tint, isLit: isLit, small: !isLarge), hairline: false, radius: isLarge ? Kit.Radius.card : Kit.Radius.row)
         .contentShape(Rectangle())
@@ -190,7 +192,10 @@ struct ThingRow: View {
 
     /// Always there on a row that opens, so you can see that it does. The tick is the row; this is what's inside it.
     private var chevron: some View {
-        DisclosureButton(isOpen: isOpen, isLit: isHovered, help: (UIText.Inspector.FreeUp.hideContents, UIText.Inspector.FreeUp.showContents)) {
+        DisclosureButton(
+            isOpen: isOpen, isLit: isHovered, help: (UIText.Inspector.FreeUp.hideContents, UIText.Inspector.FreeUp.showContents),
+            width: BoxInset.arrow
+        ) {
             model.toggleExpanded(row)
         }
     }

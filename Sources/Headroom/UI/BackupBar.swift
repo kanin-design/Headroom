@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Backup's bar under the inspector: the Move button, which says where to, and what to do first when it can't.
+/// Backup's bar under the inspector: the Move button, which says where to, and with no drive to move to, what to do first.
+/// What else is in the way, as too little room on the drive, is on the card with the drive's room.
 struct BackupBar: View {
     let model: AppModel
 
@@ -11,97 +12,67 @@ struct BackupBar: View {
     }
 
     var body: some View {
-        let count = model.backup.items.count
         let main = Self.main(of: model.backupActions)
-        VStack(alignment: .leading, spacing: Kit.Space.regular) {
+        let first = model.destinationDrive == nil ? main?.blocked : nil
+        HStack(spacing: Kit.Space.regular) {
             if let job = model.driveJob, job.isRunning {
                 Button(UIText.Shared.stop) { job.stop.value = true }
                     .buttonStyle(SoftButton())
                     .frame(maxWidth: .infinity)
-                BarSecondRow {}
             } else if let main {
                 Button {
                     model.perform(main)
                 } label: {
-                    // At the button's size, as every bar button's words are; what doesn't fit is in the tooltip.
-                    Text(main.blocked ?? main.title)
+                    // A drive's long name is cut here, and whole in the tooltip.
+                    Text(first ?? main.title)
                         .lineLimit(1)
                 }
                 .buttonStyle(GoButton(kind: .moves))
                 .disabled(main.blocked != nil || model.isCleaning)
-                .help(main.blocked ?? "")
-                BarSecondRow {
-                    secondRow(main, count: count)
-                }
+                .help(main.blocked ?? main.title)
+                BarSideButton(title: UIText.Shared.deselectAll) { Motion.animate(.snappy(duration: 0.2)) { model.clearBackup() } }
+                    .disabled(model.isCleaning)
             } else {
                 Button(UIText.Shared.nothingSelected) {}
                     .disabled(true)
                     .buttonStyle(GoButton(kind: .moves))
-                BarSecondRow {}
             }
         }
         .modifier(BarChrome())
     }
-
-    private func secondRow(_ main: AppModel.BackupAction, count: Int) -> some View {
-        HStack {
-            if main.kind == .move, main.blocked == nil, main.files < count {
-                Text(
-                    UIText.Inspector.Backup.cantMove(count - main.files, to: model.backup.destination?.drive.name)
-                )
-                .font(Kit.Font.detail)
-                .foregroundStyle(Kit.amber)
-            }
-            Spacer(minLength: Kit.Space.medium)
-            Button(UIText.Shared.deselectAll) { Motion.animate(.snappy(duration: 0.2)) { model.clearBackup() } }
-                .buttonStyle(.textLink)
-                .disabled(model.isCleaning)
-        }
-    }
 }
 
-/// One action in the panel: what it does, for how many files and how much, or why it can't run now.
-struct BackupActionCard: View {
-    let action: AppModel.BackupAction
+/// What else can be done with what a card shows, as small buttons in the card: Copy and Keep for files on this Mac, Copy to
+/// Mac, Verify and Delete for files on the drive. The big button's own action isn't among them. One that's for only some of the
+/// files says how many in its tooltip, and one that can't run now says why there.
+struct BackupActionButtons: View {
+    let actions: [AppModel.BackupAction]
     let enabled: Bool
-    /// Why the big button can't run now, which it says itself: an action held up by the same thing doesn't say it again.
-    let saidBelow: String?
-    let run: () -> Void
+    /// Why the big button can't run now, which it or the card says: an action held up by the same thing doesn't say it again.
+    let said: String?
+    let run: (AppModel.BackupAction) -> Void
 
-    private var symbol: String {
-        switch action.kind {
-        case .move: "arrow.right.circle"
-        case .copy: "doc.on.doc"
-        case .keep: "pin"
-        case .copyToMac: "arrow.left.circle"
-        case .verify: "checkmark.shield"
-        case .delete: "trash"
+    var body: some View {
+        if !actions.isEmpty {
+            VStack(alignment: .leading, spacing: Kit.Space.medium) {
+                // Beside each other, or under each other when a drive's name is long.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Kit.Space.medium) { buttons }
+                    VStack(alignment: .leading, spacing: Kit.Space.small) { buttons }
+                }
+                if let why = actions.compactMap(\.blocked).first(where: { $0 != said }) {
+                    CardLine(text: why, colour: Kit.amber)
+                }
+            }
         }
     }
 
-    var body: some View {
-        let isOn = enabled && action.blocked == nil
-        let blocked = action.blocked == saidBelow ? nil : action.blocked
-        Button(action: run) {
-            HStack(spacing: Kit.rowInset) {
-                VStack(alignment: .leading, spacing: Kit.Space.tight) {
-                    Text(action.title)
-                        .font(Kit.Font.strong)
-                        .foregroundStyle(action.kind == .delete ? Kit.red : Kit.Text.primary)
-                    // How many only when it's not all of what's selected: the summary above says that.
-                    if let line = blocked ?? (action.partial ? action.detail : nil) {
-                        Text(line)
-                            .font(Kit.Font.detail.monospacedDigit())
-                            .foregroundStyle(blocked == nil ? Kit.Text.tertiary : Kit.amber)
-                    }
-                }
-                Spacer(minLength: Kit.Space.medium)
-                Image(systemName: symbol)
-                    .font(Kit.Font.headline.weight(.regular))
-                    .foregroundStyle(Kit.Text.tertiary)
-            }
+    private var buttons: some View {
+        ForEach(actions) { action in
+            Button(action.title) { run(action) }
+                .buttonStyle(.pill(action.kind == .delete ? Kit.red : Kit.blue))
+                .disabled(!enabled || action.blocked != nil)
+                .help(action.blocked ?? (action.partial ? action.detail : ""))
         }
-        .buttonStyle(.card)
-        .disabled(!isOn)
     }
 }

@@ -20,6 +20,8 @@ struct Segmented<Value: Hashable>: View {
     /// Its own glass, as the toolbar draws round an item: for the toolbar's two switches, which share one item so that the
     /// room between them is the app's, and so get none from the toolbar. It's round the control as macOS draws it.
     var glass = false
+    /// As wide as it's given, in equal segments: for pickers in the inspector, which start and end with the rows under them.
+    var fills = false
     let select: (Value) -> Void
 
     var body: some View {
@@ -38,21 +40,23 @@ struct Segmented<Value: Hashable>: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        if let widest = Self.widest(allTitles) {
+        if fills {
+            steady
+        } else if let widest = Self.widest(allTitles) {
             // A stand-in that's never seen, SwiftUI's own control with the widest title on every segment, gives the size,
             // as the toolbar lays such a control out. The control fills it, in equal segments.
             WidestSegments(name: name, title: widest, count: options.count)
-                .overlay {
-                    SteadySegments(
-                        name: name, titles: options.map(title), helps: options.map { help?($0) ?? "" },
-                        selected: options.firstIndex(of: selection)
-                    ) { index in
-                        if options.indices.contains(index) { select(options[index]) }
-                    }
-                    .glassRound(glass)
-                }
+                .overlay { steady.glassRound(glass) }
         } else {
             picker.fixedSize().glassRound(glass)
+        }
+    }
+
+    private var steady: some View {
+        SteadySegments(
+            name: name, titles: options.map(title), helps: options.map { help?($0) ?? "" }, selected: options.firstIndex(of: selection)
+        ) { index in
+            if options.indices.contains(index) { select(options[index]) }
         }
     }
 
@@ -130,6 +134,9 @@ private struct SteadySegments: NSViewRepresentable {
         context.coordinator.select = select
         let size = Self.size(context.environment.controlSize)
         if control.controlSize != size { control.controlSize = size }
+        // A small control keeps the regular size's words unless it's told: SwiftUI's own small picker has them at 11.
+        let words = NSFont.systemFontSize(for: size)
+        if size == .small, control.font?.pointSize != words { control.font = .systemFont(ofSize: words) }
         // Only what changed: a title set again, the same, has the toolbar laid out again.
         for (index, title) in titles.enumerated() where index < control.segmentCount {
             if control.label(forSegment: index) != title { control.setLabel(title, forSegment: index) }

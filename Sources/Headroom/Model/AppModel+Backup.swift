@@ -491,7 +491,11 @@ extension AppModel {
     /// One thing Backup can do with what's selected, and how many files and how much it's for. `blocked` says why it can't
     /// run now.
     struct BackupAction: Identifiable {
-        enum Kind: String { case move, copy, keep, copyToMac, verify, delete }
+        enum Kind: String {
+            case move, copy, keep, copyToMac, verify, delete
+            /// For files picked on the drive's half, not on this Mac.
+            var isForDrive: Bool { self == .copyToMac || self == .verify || self == .delete }
+        }
         var kind: Kind
         var title: String
         var files: Int

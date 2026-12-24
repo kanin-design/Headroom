@@ -31,7 +31,8 @@ extension AppModel {
 
     /// Draws moved files where they were, in Backup, when Show Moved Files is on, or takes them away again. The picture
     /// with them is for looking at: a clean, a move, a scan or another view puts the real map back first.
-    /// Says whether it drew a new picture. `refreshed`: the map was just read again, so both disks of the same folder glide.
+    /// Says whether it drew a new picture. `refreshed`: the map was just read again, or the drive has new files, so both
+    /// disks of the same folder glide.
     @discardableResult func applyGhosts(refreshed: Bool = false) -> Bool {
         guard let real = workTree else { return false }
         // Both disks are Backup's own picture, in Map and Backed Up.
@@ -84,7 +85,8 @@ extension AppModel {
     @discardableResult private func showPair(of real: DiskTree, on destination: BackupDestination, online: Bool, refreshed: Bool = false) -> Bool {
         guard let place = pairPlace(of: real, on: destination) else { return false }
         let notes = movedNotes, ghosts = showGhosts
-        if let shown = pairWork.pairShown, tree === shown.picture.tree,
+        // Read again, what's on screen is what was there before.
+        if !refreshed, let shown = pairWork.pairShown, tree === shown.picture.tree,
             shown.fits(real: real, place: place, online: online, ghosts: ghosts, notes: notes)
         {
             pairWork.pairTask?.cancel()
@@ -116,7 +118,8 @@ extension AppModel {
                 guard let self, let built, !Task.isCancelled, self.workTree === real, self.mode == .backup, self.view == .map || self.view == .copies,
                     self.showDriveSide, !self.isCleaning
                 else { return }
-                self.installPair(ReadyPair(real: real, place: place, online: online, ghosts: ghosts, notes: notes, picture: built))
+                self.installPair(
+                    ReadyPair(real: real, place: place, online: online, ghosts: ghosts, notes: notes, picture: built), refreshed: refreshed)
                 // For a check: how long both disks took to be on screen after they were asked for.
                 if ScriptRunner.path != nil { print(String(format: "both disks on screen after %.0f ms", (CACurrentMediaTime() - asked) * 1000)) }
             } onCancel: {

@@ -115,7 +115,8 @@ sunburst in the reference:
   many it left out. What's only partly in use is ticked, and the files in use stay. A tick on a box skips what's in use too. **Largest files** is a shortlist under
   the boxes: the 20 biggest files over 1 GB in your own folders that no box covers. It has no tick of its own and no
   total, and it's never recommended. **Other actions**, what only a restart, an update or its own app clears, is a box like
-  the rest, in its place by size, without a tick.
+  the rest, in its place by size, without a tick. A box without a tick has a dot in its colour on the ring where the tick
+  would be, so every title starts at one edge, and no bar: the bars compare what can be ticked, to one scale.
 
   Boxes span folders, so `node_modules` in 14 projects lights up all 14 places at once. Name-based rules only apply inside
   your own folders. The same name inside an app, Homebrew or a tool's install is part of something that would stop
@@ -170,7 +171,13 @@ inside a folder shows as partly ticked from the whole disk.
 
 **One button, in one place.** It does what the ticks say: clean, then empty. A safe cleanup is the same spot pressed twice,
 with the ring showing what each press did. The second press deletes for good, so there the button is red, says Delete
-permanently, and doesn't take a click for its first second: a double-click on Clean can't empty the Trash.
+permanently, and doesn't take a click for its first second: a double-click on Clean can't empty the Trash. What else can
+be done is beside it in the same row, quieter: Deselect all, Restore selection after that, and Undo and Not now after a
+clean. The bar is one row and one height in every state, so the list above it doesn't move.
+
+**The selection is one card, at the top.** A ring with how many things, what they come to, and the disk's free space after,
+with its bar, all beside the ring. A number is on it once: what's freed is said only when it's less than what's selected.
+The same card shows the clean while it runs and what it left in the Trash.
 
 **The keys go through the list.** ↓ and ↑ go through the rows of the list on screen, in Free Up, Backup, Copies and
 Changes, and light each on the ring. → opens a row and ← closes it, or goes back to the box it's in. ⌫ ticks, K keeps,
@@ -309,9 +316,12 @@ duplicates instead of the suggestions.
   half is drawn from that, dimmed, with when it was last read ("Spare last read 3 hours ago"); selecting works, and what needs
   the drive says so.
 - **One selection, the actions that fit.** Files can be picked on either half, and both are kept between launches, as
-  Free Up's list is; with anything picked, the middle of both disks says how much. The panel lists what can be done with
-  them, with how many and how much: for files on this Mac Move, Copy and Keep on Mac; for files on the drive Copy to Mac
-  (checked against the hash kept on the Mac), Verify and Delete. Select beside "Only on this Mac" picks
+  Free Up's list is; with anything picked, the middle of both disks says how much. Each half's selection is a card, and what
+  can be done with it is on it: for files on this Mac Move, Copy and Keep on Mac; for files on the drive Copy to Mac
+  (checked against the hash kept on the Mac), Verify and Delete. The first that fits is the big button at the bottom, the
+  rest are pills on the card; one that's for only some of the files says how many in its tooltip. What's in the way, as too
+  little room on the drive, is on the card in amber; with no drive connected the big button says what to do first.
+  Select beside "Only on this Mac" picks
   everything the drive lacks, as far as Backup takes it (10 MB and up). Delete reads both disks again first: a file the
   Mac also has goes only when the Mac's copy matches, by the hash kept on the Mac or by reading both; anything else is
   asked about.
@@ -955,8 +965,10 @@ the empty part of a bar 0.08, a control at rest 0.1, under the pointer 0.17, wha
 card 12, a row 9, a file's line inside a row 6, the big buttons 15, a pane of glass 18.
 
 **Controls.** One of a few choices is macOS's own segmented control, in one wrapper (`Segmented`): the toolbar's View and
-Mode at the toolbar's size, and in the inspector, small: Changes' two rows of time windows (sharing one choice, so a value
-from the other row lights none), Large Files' Untouched age, and an agent's access (the Agents window is 480 points wide so its row still fits). Buttons are the Kit's: the big button
+Mode at the toolbar's size, and in the inspector, small: Changes' two rows of time windows, Changed and Untouched (sharing
+one choice, so a value from the other row lights none), Large Files' Untouched age, and an agent's access (the Agents window
+is 480 points wide so its row still fits). In the inspector the pickers start after their labels, in one column, and end
+where the sizes under them end, in equal segments. Buttons are the Kit's: the big button
 (`GoButton`: green to clean, blue to move, red to delete for good), the quieter one beside it (`SoftButton`), pills, text links, and symbols (Close, Back).
 
 **Building blocks.** One list row (`ListRow`): a mark in a slot of its own, a name, a line under it, a warning, and a value
@@ -972,3 +984,5 @@ how in a comment where it's written.
 | 2026-11-24 | The sizes 18, 13, 12, 11 and 10, and the tints 0.92, 0.7, 0.5 and 0.35 (Claude's proposal) | Taken from the values used most, a clear step apart; each text moved at most a point (but About's stand-in for its logo, shown only when the logo can't be read: 24 to 18). 12 and 11 are the names' specced sizes in lists |
 | 2026-11-26 | A fix, not a change: a row's value stands on its name's baseline, and About's version line takes `Kit.Text.secondary`. Proposal: the play mark on a film in the card (a symbol at 26 points on its 64-point glass button) is a Kit value, `Kit.Font.playMark`, beside the type rather than one of its sizes | Found in a review of the layout code: a size sat a point below its name; the version line had the system's own grey, and the play mark was the one size written in a view, which *Never* above rules out |
 | 2026-12-24 | Red for the button that deletes for good; `faint` 0.46 for the map's text; Increase Contrast | From the review of the interface, which the owner asked to have fixed: "everything really". Delete permanently was the same green as Clean, in the same place; text at 0.36 to 0.45 was under 4.5 to 1; the system's setting changed nothing. The values are Claude's proposals |
+| 2026-12-24 | The inspector tidied: the selection's card compact, with the room beside the ring and each number once; the bar one row, with Deselect all, Restore selection, Undo and Not now beside the big button; Backup's other actions as pills on the card they act on; a dot where a box has no tick, and bars only for what can be ticked; titles, sizes, arrows and pickers on the same edges; Changes' pickers labelled Changed and Untouched | The owner: "can you make the right toolbar better? You have inspected it in detail now". The card said the same size three times, the bar kept an empty row under its button, Backup's actions were a list of cards away from what they act on, and Other actions, which can't be ticked, set the scale of every bar. The layout is Claude's proposal |
+| 2026-12-24 | A fix: when a copy to the drive ends, both disks are read again | The files just copied still counted as only on the Mac until the next scan, or until you left Backup and came back |

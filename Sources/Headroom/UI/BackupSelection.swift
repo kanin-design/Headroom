@@ -1,13 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// What's selected for Backup: a ring of how much of it frees space on the Mac, what it comes to, who picked it, where it
-/// goes and the room left there, then the files by folder. Moving it turns this card into the run's, in the same place.
-struct BackupSelectionCard<Content: View>: View {
+/// What's selected for Backup: a ring of how much of it frees space on the Mac, what it comes to, where it goes and the room
+/// left there, who picked it, what else can be done with it, then the files by folder. What it frees is said only when that's
+/// less than what's selected. Moving it turns this card into the run's, in the same place.
+struct BackupSelectionCard<Actions: View, Content: View>: View {
     let model: AppModel
     let summary: BackupSummary
     /// Each selected file's agent, for those an agent picked.
     let agents: [String]
+    /// What's in the way of moving them, or some of them, to the drive as it is.
+    let warning: String?
+    @ViewBuilder let actions: () -> Actions
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -16,19 +20,24 @@ struct BackupSelectionCard<Content: View>: View {
             CardRing(fraction: share, upTo: 1, accent: Kit.blue, text: "\(summary.files)")
                 .help(UIText.Inspector.Backup.selectedCount(summary.files))
         } lines: {
-            CardLine(text: freesText(summary.frees, on: model.sourceName.inText))
-            if let chip = AgentChip(agents: agents, of: summary.files) { chip }
-        } content: {
+            if formatBytes(summary.frees) != formatBytes(summary.bytes) {
+                CardLine(text: freesText(summary.frees, on: model.sourceName.inText))
+            }
+            if let warning { CardLine(text: warning, colour: Kit.amber) }
             if let destination = model.backup.destination {
                 let drive = model.connected(destination.drive)
                 RoomBar(
-                    place: UIText.Inspector.Backup.place(destination.title, BackupPaths.macFolder), capacity: drive?.capacity ?? 0,
+                    place: UIText.Inspector.Backup.place(destination.title, BackupPaths.macFolder), shortPlace: destination.title,
+                    capacity: drive?.capacity ?? 0,
                     free: drive?.free ?? 0,
                     adds: summary.bytes,
-                    trailing: drive.map { UIText.Inspector.freeAfter(formatBytes($0.free &- min($0.free, summary.bytes))) }
+                    // More than fits leaves nothing to say here: the warning says what it needs.
+                    trailing: drive.map { $0.free > summary.bytes ? UIText.Inspector.freeAfter(formatBytes($0.free &- summary.bytes)) : "" }
                         ?? UIText.Shared.notConnected,
                     trailingColour: drive == nil ? Kit.amber : Kit.Text.tertiary)
             }
+            if let chip = AgentChip(agents: agents, of: summary.files) { chip }
+        } content: {
             if !summary.freesNothing.isEmpty {
                 CardNote(
                     text: UIText.Inspector.Backup.filesFreeNothing(summary.freesNothing.count),
@@ -41,6 +50,7 @@ struct BackupSelectionCard<Content: View>: View {
                     .disabled(model.isCleaning)
                 }
             }
+            actions()
             Divider().overlay(Kit.Fill.hairline)
             content()
                 .padding(.horizontal, -Kit.rowInset)
@@ -49,11 +59,12 @@ struct BackupSelectionCard<Content: View>: View {
 }
 
 /// What's picked on the drive's half, as the Mac's selection is shown: a ring of how much of it isn't on this Mac, what it
-/// comes to, and this Mac's room for what copying it back would add, then the files by folder.
-struct DriveSelectionCard<Content: View>: View {
+/// comes to, and this Mac's room for what copying it back would add, what can be done with it, then the files by folder.
+struct DriveSelectionCard<Actions: View, Content: View>: View {
     let model: AppModel
     let files: [DriveFile]
     let driveName: String
+    @ViewBuilder let actions: () -> Actions
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -71,11 +82,15 @@ struct DriveSelectionCard<Content: View>: View {
                     : (away.count == files.count && away.count > 1
                         ? UIText.Inspector.Backup.noneOn(model.sourceName.inText)
                         : UIText.Inspector.Backup.notOn(model.sourceName.inText, away.count)))
+            // Only when copying back would add something here.
+            if awayBytes > 0 {
+                let free = model.shownFree ?? 0
+                RoomBar(
+                    icon: "internaldrive.fill", place: model.sourceName.title, capacity: model.shownCapacity, free: free, adds: awayBytes,
+                    trailing: UIText.Inspector.freeAfter(formatBytes(free &- min(free, awayBytes))))
+            }
         } content: {
-            let free = model.shownFree ?? 0
-            RoomBar(
-                icon: "internaldrive.fill", place: model.sourceName.title, capacity: model.shownCapacity, free: free, adds: awayBytes,
-                trailing: UIText.Inspector.freeAfter(formatBytes(free &- min(free, awayBytes))))
+            actions()
             Divider().overlay(Kit.Fill.hairline)
             content()
                 .padding(.horizontal, -Kit.rowInset)

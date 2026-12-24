@@ -45,12 +45,9 @@ struct CopySetRow: View {
         } value: {
             BoxValue(text: formatBytes(group.back), isLarge: true)
         } line: {
-            // Where the one that stays is comes first and is kept whole; a row of many files keeps its count at the end.
-            Text(detail)
-                .font(Kit.Font.detail)
+            // Where the one that stays is comes first and is kept whole. Folders that don't fit are counted, not cut.
+            FittedText(forms: details, font: FittedText.detail)
                 .foregroundStyle(Kit.Text.tertiary)
-                .lineLimit(1)
-                .truncationMode(group.files > 1 ? .middle : .tail)
         } accessory: {
             chevron
         } bar: {
@@ -73,8 +70,9 @@ struct CopySetRow: View {
     }
 
     private var chevron: some View {
-        DisclosureButton(isOpen: isOpen, isLit: isHovered, help: (UIText.Inspector.Copies.hideCopies, UIText.Inspector.Copies.showCopies), width: 20)
-        {
+        DisclosureButton(
+            isOpen: isOpen, isLit: isHovered, help: (UIText.Inspector.Copies.hideCopies, UIText.Inspector.Copies.showCopies), width: BoxInset.arrow
+        ) {
             model.toggleOpen(group)
         }
     }
@@ -124,6 +122,8 @@ struct CopySetRow: View {
                 }
             }
             .padding(.top, 7)
+            // Under the copies' marks, past a copy's own edge.
+            .padding(.leading, Kit.Space.regular)
         }
         // The copies' marks line up under the set's name, past its tick, less a copy's own edge.
         .padding(.leading, BoxInset.edge(large: true) + BoxInset.title(large: true) - Kit.Space.regular)
@@ -131,9 +131,9 @@ struct CopySetRow: View {
         .padding(.bottom, Kit.rowInset)
     }
 
-    private var detail: String {
-        guard let tree = model.tree else { return "" }
-        return CopiesMap.summary(of: group, in: tree)
+    private var details: [String] {
+        guard let tree = model.tree else { return [""] }
+        return CopiesMap.summaryForms(of: group, in: tree)
     }
 
     private static let help: [AppModel.CopyAction: String] = [
