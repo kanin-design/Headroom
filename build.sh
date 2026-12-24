@@ -5,7 +5,8 @@
 set -e
 cd "${0:A:h}"
 LOG=$(mktemp)
-if ! swift build -c release ${HEADROOM_RELEASE:+-Xswiftc -DHEADROOM_RELEASE} > "$LOG" 2>&1; then
+# Two options: zsh keeps what one expansion gives as one word.
+if ! swift build -c release ${HEADROOM_RELEASE:+-Xswiftc} ${HEADROOM_RELEASE:+-DHEADROOM_RELEASE} > "$LOG" 2>&1; then
   grep -E 'error' "$LOG"
   rm -f "$LOG"
   echo "build failed"
