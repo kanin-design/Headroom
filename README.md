@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>See where your disk space went, and get it back.</b><br>
-  A disk space analyzer for macOS, written in Swift and Metal. Version 0.0.12, an early beta.
+  A disk space analyzer for macOS, written in Swift and Metal. Version 0.0.13, an early beta.
 </p>
 
 ![Headroom's map of a whole disk: folders in rings around the centre, each group in its own colour, free space as an empty segment, and the largest folders labelled around the map](docs/map.jpg)
@@ -71,9 +71,9 @@ models, Games, Unused apps, iPhone backups, Old installers, Screenshots and more
 files no category covers. Point to a category to see its files on the map.
 
 Select recommended ticks caches not in use and junk. To select something on the map, point to it and press Space. The
-top of the inspector sums up the selection: its size, the space it frees and the free space after. Nothing happens
-until you click Clean. Then Delete permanently frees the space, and Undo puts it all back. A row's Keep button stops
-it being suggested, and Move sends it to another disk instead.
+top of the inspector sums up the selection: its size, the free space after, and the space it frees when that's less than
+its size. Nothing happens until you click Clean. Then Delete permanently frees the space, and Undo puts it all back. A
+row's Keep button stops it being suggested, and Move sends it to another disk instead.
 
 ### Changes
 
@@ -150,10 +150,10 @@ replaces Copies in Backup, colours each file by where it is: on both, only on th
 each, missing from the drive, moved, or not for Backup (under 10 MB, or part of macOS or an app). Moved files are drawn
 as outlines where they were. While the drive is disconnected, its side shows what was there last time, dimmed.
 
-The button at the bottom does the main action, Move to the drive or Copy to Mac, and the inspector lists the others that
-apply: Copy to the drive, Keep on Mac, Verify and Delete from the drive. Delete checks both copies again first, and
-keeps the drive's copy if this Mac's is different. Select, beside Only on this Mac, selects everything the drive
-doesn't have. Show Moved Files (⇧⌘M) lists what was moved; from there you can Move Back, Verify, Show Note in Finder,
+The button at the bottom does the main action, Move to the drive or Copy to Mac. The others that apply are on the
+selection's card: Copy to the drive, Keep on Mac, Verify and Delete from the drive. Delete checks both copies again
+first, and keeps the drive's copy if this Mac's is different. Select, beside Only on this Mac, selects everything the
+drive doesn't have. Show Moved Files (⇧⌘M) lists what was moved; from there you can Move Back, Verify, Show Note in Finder,
 Show on the drive, or Remove from List. A file can be on Free Up's list or Backup's, not both.
 
 ### Agents
